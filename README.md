@@ -65,7 +65,7 @@ alone does not provide a production backend.
 
 Subscribe at **https://patreon.com/masbandwidth**. The [license](MBSL.md) governs.
 
-- USD $1 a month, or USD $100 if your group's Revenue, as defined in section 1.8, exceeded USD $1,000,000 in the preceding 12 months. Within 30 days of your first USD $100 payment, send us your legal name by email or Patreon message.
+- USD $1 a month, or USD $100 a month if your group's Revenue, as defined in section 1.8, exceeded USD $1,000,000 in the preceding 12 months. Within 30 days of your first USD $100 payment, send us your legal name by email or Patreon message.
 - One subscription covers all MBSL-licensed code from Mas Bandwidth LLC, for you and every entity you control.
 - Pay from the first month you use rocketnet. Evaluation and development count.
 - Missed months are paid by invoice: email glenn@mas-bandwidth.com. An unpaid month is not licensed under the MBSL.
