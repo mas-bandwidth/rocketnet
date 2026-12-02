@@ -13,8 +13,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"golang.org/x/crypto/nacl/box"
 )
 
 const testNow = 1_800_000_000
@@ -186,14 +184,14 @@ type testBackend struct {
 
 func newTestBackend(t *testing.T, seal sealFunction) *testBackend {
 	t.Helper()
-	config, err := readServiceConfig(environment(map[string]string{}))
+	config, err := readServiceConfig(environment(map[string]string{"ROCKETNET_BACKEND_MASTER_KEY": testMasterKeyText()}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	backend := &testBackend{now: testNow}
 	backend.mock, backend.users = testUsers()
 	// always the last server id in order, so a test picks the server
-	backend.registry = newServerRegistry(func(max int) (int, error) { return max - 1, nil })
+	backend.registry = newServerRegistry(func(max int) (int, error) { return max - 1, nil }, config.keys)
 	now := func() uint64 { return backend.now }
 	backend.router = http.NewServeMux()
 	backend.router.HandleFunc("PUT /servers/{serverID}", registerHandler(backend.registry))
@@ -213,7 +211,7 @@ func (backend *testBackend) do(method string, path string, body string) *httptes
 
 func (backend *testBackend) register(t *testing.T, serverID string) {
 	t.Helper()
-	body := `{"addresses":["127.0.0.1:40000"],"public_key":"` + base64.StdEncoding.EncodeToString(devServerPublicKey[:]) + `"}`
+	body := `{"addresses":["127.0.0.1:40000"]}`
 	if response := backend.do("PUT", "/servers/"+serverID, body); response.Code != http.StatusNoContent {
 		t.Fatalf("register %s: %d %s", serverID, response.Code, response.Body)
 	}
@@ -245,22 +243,28 @@ func (backend *testBackend) whitelist(t *testing.T, serverID string) []uint64 {
 	return list
 }
 
-// the client id sealed in a token, read the way the server reads it
-func tokenClientID(t *testing.T, text string) uint64 {
+// the client id sealed in a token, read the way the server reads it: the
+// server is the one of serverIDs whose derived key opens it
+func tokenClientID(t *testing.T, text string, serverIDs ...string) uint64 {
 	t.Helper()
 	token, err := base64.StdEncoding.DecodeString(text)
 	if err != nil || len(token) != connectTokenBytes {
 		t.Fatalf("match answered %q, not a token", text)
 	}
-	block, ok := box.OpenAnonymous(nil, token[offsetSealedBlock:offsetSealedBlock+sealedBlockBytes], &devServerPublicKey, &devServerSecretKey)
-	if !ok {
-		t.Fatal("the token's private block does not open")
+	if len(serverIDs) == 0 {
+		serverIDs = []string{"one", "two"}
 	}
-	return binary.LittleEndian.Uint64(block[0:])
+	for _, id := range serverIDs {
+		if block, err := openConnectToken(token, testServerKey(t, id)); err == nil {
+			return binary.LittleEndian.Uint64(block[0:])
+		}
+	}
+	t.Fatal("the token's private block does not open under any registered server's key")
+	return 0
 }
 
 func TestMatchRoutes(t *testing.T) {
-	backend := newTestBackend(t, sealAnonymous)
+	backend := newTestBackend(t, sealXChaCha20Poly1305)
 	alice := mustHash(t, backend.users, "mock", "alice")
 	bob := mustHash(t, backend.users, "mock", "bob")
 
@@ -381,9 +385,9 @@ func TestCrossBackendVectors(t *testing.T) {
 }
 
 func TestMatchCommitsSeatAfterMint(t *testing.T) {
-	seal := sealFunction(sealAnonymous)
-	backend := newTestBackend(t, func(block []byte, key *[keyBytes]byte) ([]byte, error) {
-		return seal(block, key)
+	seal := sealFunction(sealXChaCha20Poly1305)
+	backend := newTestBackend(t, func(block []byte, nonce *[tokenNonceBytes]byte, ad []byte, key *[keyBytes]byte) ([]byte, error) {
+		return seal(block, nonce, ad, key)
 	})
 	backend.register(t, "one")
 	ticket := backend.ticket(t, "alice")
@@ -392,7 +396,9 @@ func TestMatchCommitsSeatAfterMint(t *testing.T) {
 		t.Fatalf("initial match: %d", response.Code)
 	}
 	backend.register(t, "two")
-	seal = func([]byte, *[keyBytes]byte) ([]byte, error) { return nil, errors.New("test mint failure") }
+	seal = func([]byte, *[tokenNonceBytes]byte, []byte, *[keyBytes]byte) ([]byte, error) {
+		return nil, errors.New("test mint failure")
+	}
 	if response := backend.do("POST", "/match", ticket); response.Code != http.StatusInternalServerError {
 		t.Fatalf("failed mint: %d", response.Code)
 	}
@@ -400,9 +406,9 @@ func TestMatchCommitsSeatAfterMint(t *testing.T) {
 		t.Fatal("failed mint moved the existing seat")
 	}
 
-	seal = func(block []byte, key *[keyBytes]byte) ([]byte, error) {
+	seal = func(block []byte, nonce *[tokenNonceBytes]byte, ad []byte, key *[keyBytes]byte) ([]byte, error) {
 		backend.users.setBanned(alice, true)
-		return sealAnonymous(block, key)
+		return sealXChaCha20Poly1305(block, nonce, ad, key)
 	}
 	if response := backend.do("POST", "/match", ticket); response.Code != http.StatusForbidden {
 		t.Fatalf("ban during mint: %d", response.Code)
@@ -410,5 +416,35 @@ func TestMatchCommitsSeatAfterMint(t *testing.T) {
 	backend.users.setBanned(alice, false)
 	if !slices.Equal(backend.whitelist(t, "one"), []uint64{alice}) || len(backend.whitelist(t, "two")) != 0 {
 		t.Fatal("ban during mint moved the existing seat")
+	}
+}
+
+// PUT /servers/{id}: addresses only is flow 1; a server_key outside
+// development mode is 403 and records nothing; a version 2 registration,
+// with a public_key, is 400
+func TestRegisterRoute(t *testing.T) {
+	backend := newTestBackend(t, sealXChaCha20Poly1305)
+	hostKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x22}, keyBytes))
+	for body, code := range map[string]int{
+		`{"addresses":["127.0.0.1:40000"],"server_key":"` + hostKey + `"}`: http.StatusForbidden,
+		`{"addresses":["127.0.0.1:40000"],"public_key":"` + hostKey + `"}`: http.StatusBadRequest,
+		`{"addresses":["127.0.0.1:0"]}`:                                    http.StatusBadRequest,
+		`{"addresses":["127.0.0.1:40000"]} {}`:                             http.StatusBadRequest,
+	} {
+		if response := backend.do("PUT", "/servers/host", body); response.Code != code {
+			t.Fatalf("%s: %d, not %d", body, response.Code, code)
+		}
+	}
+	if backend.registry.has("host") {
+		t.Fatal("a refused registration was recorded")
+	}
+	if response := backend.do("PUT", "/servers/"+strings.Repeat("x", maxServerIDBytes+1), `{"addresses":["127.0.0.1:40000"]}`); response.Code != http.StatusBadRequest {
+		t.Fatalf("a long server id: %d", response.Code)
+	}
+	backend.register(t, "host")
+	if response := backend.do("POST", "/match", backend.ticket(t, "alice")); response.Code != http.StatusOK {
+		t.Fatalf("match: %d", response.Code)
+	} else if tokenClientID(t, response.Body.String(), "host") != mustHash(t, backend.users, "mock", "alice") {
+		t.Fatal("the token for host does not open under host's derived key")
 	}
 }

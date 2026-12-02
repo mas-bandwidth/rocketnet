@@ -3,20 +3,29 @@
    Licensed under the GNU Affero General Public License v3.0 or later, or the Más Bandwidth Source License 1.0 (MBSL-1.0). See LICENSE and MBSL.md.
 
    A very simple backend: it mints a RocketNet connect token for a
-   signed-in player and returns it as base64. The client passes the string to rocketnet_client_connect, and
-   the token sends it to the one server it names.
+   signed-in player and returns it as base64. The client passes the string to
+   rocketnet_client_connect, and the token sends it to the one server it names.
 
-   The token is the 576 byte connect token of STANDARD.md, byte for byte the
-   one sdk/rocketnet_connect_token.cpp writes: the backend signs the signed
-   connect data with its Ed25519 key, and the private block inside it is
-   sealed (crypto_box_seal) to the server's X25519 public key, so only that
-   server can read the session keys.
+   The token is the 312 byte version 3 connect token of standard/TRANSPORT.md
+   t6, byte for byte the one the C library writes. It is symmetric: the
+   private block is sealed with XChaCha20-Poly1305 under the one server's own
+   32 byte server key, with the token's public fields as associated data. No
+   signature and no public-key encryption is involved. Earlier token versions
+   are never written: this backend writes version 3 only, and refuses the
+   settings of the version 2 backend (a signing key, a server public key)
+   rather than run without them.
 
-   Keys and settings come from the environment (see README.md). With none
-   set, the backend uses the published development backend key, which the
-   standard prints, so ANYONE can mint tokens a server using it accepts. It
-   is for local runs only, and a production server (built with
-   ROCKETNET_DEV=0) refuses it at start.
+   Server keys (t6.6, docs/KEYS.md). With ROCKETNET_BACKEND_MASTER_KEY set,
+   each server's key is derived from the master key and the server's id, so
+   a server registers only its addresses. With
+   ROCKETNET_BACKEND_DEVELOPMENT=1 the backend also takes a key a host
+   registers for its own server (PUT /servers/{id} with server_key), over an
+   unauthenticated local route that is for development only, and a server
+   registered without a key in development mode with no master key gets the
+   published development server key, so ANYONE can mint tokens it accepts;
+   a production server (built with ROCKETNET_DEV=0) refuses that key at
+   start. With neither set, the backend refuses to start: it never falls
+   back to a development credential on its own.
 
    The player signs in with an auth provider (here a mock, users.go) and
    sends the ticket to POST /match. The backend checks the ticket, refuses a
@@ -27,8 +36,8 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -47,45 +56,87 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/crypto/nacl/box"
+	"golang.org/x/crypto/blake2b"
+	"golang.org/x/crypto/chacha20poly1305"
 )
 
-// The connect token wire format (sdk/rocketnet_connect_token.h).
+// The version 3 connect token wire format (standard/TRANSPORT.md t3, t6).
 
 const (
-	wireVersion            = 0x065014D9
-	connectTokenBytes      = 576
-	signedConnectDataBytes = 384
-	privateBlockBytes      = 192
-	sealedBlockBytes       = 240
-	signatureBytes         = 64
-	keyBytes               = 32
-	userDataBytes          = 64
-	addressFlagIPv4        = 1 << 0
-	addressFlagIPv6        = 1 << 1
-	offsetSealedBlock      = 89
+	wireVersion        = 0x1737BC9C
+	connectTokenBytes  = 312
+	connectDataBytes   = 248
+	tokenADBytes       = 72 // the token associated data: connect data bytes 0 to 71
+	privateBlockBytes  = 136
+	sealedBlockBytes   = 152
+	keyBytes           = 32 // a master key, a server key and a token key
+	serverKeyIDBytes   = 8
+	tokenNonceBytes    = 24
+	userDataBytes      = 64
+	maxServerIDBytes   = 64
+	addressFlagIPv4    = 1 << 0
+	addressFlagIPv6    = 1 << 1
+	offsetZeroPad      = 57
+	offsetServerKeyID  = 64
+	offsetTokenNonce   = 72
+	offsetSealedBlock  = 96
+	offsetClientKeys   = connectDataBytes
+	serverKeyLabel     = "RKTNSKEY"
+	serverKeyIDLabel   = "RKTNKYID"
+	tokenStringLength  = 416
+	developmentSetting = "ROCKETNET_BACKEND_DEVELOPMENT"
 )
 
-// The published development backend key, from the standard. DEVELOPMENT
-// ONLY: its secret half is public, so a server that accepts it accepts
-// tokens from anyone. Its public half is ROCKETNET_DEV_BACKEND_PUBLIC_KEY.
+// The published development server key (standard/TRANSPORT.md t19.2,
+// ROCKETNET_DEV_SERVER_KEY). DEVELOPMENT ONLY: it is printed in the
+// standard, so anyone can mint a token a server using it accepts and open
+// every token sealed under it.
 
-var devBackendPrivateKey = []byte{
-	0x75, 0x29, 0x02, 0x15, 0xe1, 0xff, 0x4d, 0xf2, 0x09, 0x92, 0x57, 0x8a,
-	0x22, 0x3c, 0x7c, 0xd4, 0x63, 0xb9, 0xa2, 0x7c, 0xf8, 0x3a, 0xa7, 0x1c,
-	0x7a, 0x16, 0x93, 0x1c, 0x01, 0x9b, 0x7c, 0x30, 0xb0, 0xab, 0x03, 0xb3,
-	0xe2, 0x6e, 0xf1, 0x7c, 0x72, 0xe3, 0xbd, 0x99, 0x29, 0xa5, 0xb4, 0xbf,
-	0x48, 0xbd, 0xba, 0x50, 0x57, 0x3f, 0x1b, 0x8d, 0x08, 0x4a, 0x08, 0xd8,
-	0x58, 0xbd, 0x24, 0x2c,
+var devServerKey = [keyBytes]byte{
+	0xd7, 0x80, 0x35, 0x84, 0xca, 0x62, 0x86, 0x1b, 0x1f, 0x23, 0x22, 0x1b,
+	0xc1, 0xc0, 0xac, 0xde, 0xb0, 0x48, 0x17, 0x51, 0x11, 0xea, 0x1b, 0xda,
+	0x15, 0x4f, 0x74, 0x8e, 0x65, 0x08, 0x4e, 0x80,
 }
 
 // the examples' protocol id (examples/dev_keys.h)
 const exampleProtocolID = 0x52434b544e455431
 
-// The fields the backend signs: everything a server checks before it opens
-// the sealed private block.
+// deriveServerKey is t6.6 form 1: BLAKE2b with a 32 byte output, keyed by
+// the master key, over "RKTNSKEY" || server id, the id 1 to 64 bytes.
+func deriveServerKey(masterKey *[keyBytes]byte, serverID string) ([keyBytes]byte, error) {
+	var key [keyBytes]byte
+	if len(serverID) < 1 || len(serverID) > maxServerIDBytes {
+		return key, fmt.Errorf("a server id is 1 to %d bytes, not %d", maxServerIDBytes, len(serverID))
+	}
+	hash, err := blake2b.New256(masterKey[:])
+	if err != nil {
+		return key, err
+	}
+	io.WriteString(hash, serverKeyLabel)
+	io.WriteString(hash, serverID)
+	copy(key[:], hash.Sum(nil))
+	return key, nil
+}
 
-type signedConnectData struct {
+// serverKeyID is t6.6 rule 3: the first 8 bytes of unkeyed BLAKE2b-256 over
+// "RKTNKYID" || server key. It is public, and reveals nothing of the key.
+func serverKeyID(serverKey *[keyBytes]byte) [serverKeyIDBytes]byte {
+	hash, _ := blake2b.New256(nil)
+	io.WriteString(hash, serverKeyIDLabel)
+	hash.Write(serverKey[:])
+	var id [serverKeyIDBytes]byte
+	copy(id[:], hash.Sum(nil))
+	return id
+}
+
+func isZeroKey(key *[keyBytes]byte) bool {
+	return subtle.ConstantTimeCompare(key[:], make([]byte, keyBytes)) == 1
+}
+
+// The public fields of the connect data (t6.2): everything a server reads
+// before it opens the sealed block, and the associated data of that seal.
+
+type connectData struct {
 	ProtocolID      uint64
 	CreateTimestamp uint64
 	ExpireTimestamp uint64
@@ -93,11 +144,9 @@ type signedConnectData struct {
 	AddressFlags    uint8
 	IPv4Address     [6]byte  // a,b,c,d octets then the port little-endian
 	IPv6Address     [18]byte // 8 uint16 groups little-endian then the port little-endian
-	ServerPublicKey [keyBytes]byte
 }
 
-// The fields sealed to the server. The private block's protocol id and
-// expire are always the signed ones.
+// The private block (t6.1), sealed under the server key.
 
 type connectTokenPrivate struct {
 	ClientID          uint64
@@ -106,30 +155,52 @@ type connectTokenPrivate struct {
 	UserData          [userDataBytes]byte
 }
 
-// seals the private block to the server public key: box.SealAnonymous, which
-// is crypto_box_seal, in production; the known-answer tests pass a seal with
-// a fixed ephemeral key
+// seals the private block under the server key: XChaCha20-Poly1305 (IETF),
+// libsodium's crypto_aead_xchacha20poly1305_ietf_encrypt, in production; the
+// unit tests pass a seal that fails, to check a failed mint changes nothing
 
-type sealFunction func(block []byte, serverPublicKey *[keyBytes]byte) ([]byte, error)
+type sealFunction func(block []byte, nonce *[tokenNonceBytes]byte, associatedData []byte, serverKey *[keyBytes]byte) ([]byte, error)
 
-func sealAnonymous(block []byte, serverPublicKey *[keyBytes]byte) ([]byte, error) {
-	return box.SealAnonymous(nil, block, serverPublicKey, rand.Reader)
+func sealXChaCha20Poly1305(block []byte, nonce *[tokenNonceBytes]byte, associatedData []byte, serverKey *[keyBytes]byte) ([]byte, error) {
+	aead, err := chacha20poly1305.NewX(serverKey[:])
+	if err != nil {
+		return nil, err
+	}
+	return aead.Seal(nil, nonce[:], block, associatedData), nil
 }
 
-func writeConnectTokenPrivate(signed *signedConnectData, private *connectTokenPrivate) []byte {
+func writeConnectTokenPrivate(private *connectTokenPrivate) []byte {
 	block := make([]byte, privateBlockBytes)
 	binary.LittleEndian.PutUint64(block[0:], private.ClientID)
-	binary.LittleEndian.PutUint64(block[8:], signed.ProtocolID)
-	binary.LittleEndian.PutUint64(block[16:], signed.ExpireTimestamp)
-	copy(block[24:], private.ClientToServerKey[:])
-	copy(block[24+keyBytes:], private.ServerToClientKey[:])
-	copy(block[24+keyBytes*2:], private.UserData[:])
+	copy(block[8:], private.ClientToServerKey[:])
+	copy(block[8+keyBytes:], private.ServerToClientKey[:])
+	copy(block[8+keyBytes*2:], private.UserData[:])
 	return block
 }
 
-func writeConnectToken(signed *signedConnectData, private *connectTokenPrivate, backendPrivateKey ed25519.PrivateKey, seal sealFunction) ([]byte, error) {
-	block := writeConnectTokenPrivate(signed, private)
-	sealed, err := seal(block, &signed.ServerPublicKey)
+// writeConnectToken writes the 312 byte token of t6.3 with the token nonce
+// given: the connect data, the private block sealed under serverKey with
+// connect data bytes 0 to 71 as associated data, then the clear token keys
+func writeConnectToken(data *connectData, private *connectTokenPrivate, serverKey *[keyBytes]byte, nonce *[tokenNonceBytes]byte, seal sealFunction) ([]byte, error) {
+	if isZeroKey(serverKey) {
+		return nil, errors.New("the server key is all zero")
+	}
+	token := make([]byte, connectTokenBytes)
+	binary.LittleEndian.PutUint32(token[0:], wireVersion)
+	binary.LittleEndian.PutUint64(token[4:], data.ProtocolID)
+	binary.LittleEndian.PutUint64(token[12:], data.CreateTimestamp)
+	binary.LittleEndian.PutUint64(token[20:], data.ExpireTimestamp)
+	binary.LittleEndian.PutUint32(token[28:], uint32(data.TimeoutSeconds))
+	token[32] = data.AddressFlags
+	copy(token[33:], data.IPv4Address[:])
+	copy(token[39:], data.IPv6Address[:])
+	// token[57:64] is the zero pad
+	keyID := serverKeyID(serverKey)
+	copy(token[offsetServerKeyID:], keyID[:])
+	copy(token[offsetTokenNonce:], nonce[:])
+
+	block := writeConnectTokenPrivate(private)
+	sealed, err := seal(block, nonce, token[:tokenADBytes], serverKey)
 	clear(block)
 	if err != nil {
 		return nil, fmt.Errorf("failed to seal the private block: %w", err)
@@ -137,30 +208,16 @@ func writeConnectToken(signed *signedConnectData, private *connectTokenPrivate, 
 	if len(sealed) != sealedBlockBytes {
 		return nil, fmt.Errorf("sealed block is %d bytes, not %d", len(sealed), sealedBlockBytes)
 	}
-
-	token := make([]byte, connectTokenBytes)
-	binary.LittleEndian.PutUint32(token[0:], wireVersion)
-	binary.LittleEndian.PutUint64(token[4:], signed.ProtocolID)
-	binary.LittleEndian.PutUint64(token[12:], signed.CreateTimestamp)
-	binary.LittleEndian.PutUint64(token[20:], signed.ExpireTimestamp)
-	binary.LittleEndian.PutUint32(token[28:], uint32(signed.TimeoutSeconds))
-	token[32] = signed.AddressFlags
-	copy(token[33:], signed.IPv4Address[:])
-	copy(token[39:], signed.IPv6Address[:])
-	copy(token[57:], signed.ServerPublicKey[:])
 	copy(token[offsetSealedBlock:], sealed)
-
-	signature := ed25519.Sign(backendPrivateKey, token[:signedConnectDataBytes])
-	copy(token[signedConnectDataBytes:], signature)
-	copy(token[signedConnectDataBytes+signatureBytes:], private.ClientToServerKey[:])
-	copy(token[signedConnectDataBytes+signatureBytes+keyBytes:], private.ServerToClientKey[:])
+	copy(token[offsetClientKeys:], private.ClientToServerKey[:])
+	copy(token[offsetClientKeys+keyBytes:], private.ServerToClientKey[:])
 	return token, nil
 }
 
 // one server's addresses: at most one IPv4 and one IPv6, as "a.b.c.d:port"
 // and "[ipv6]:port"
 
-func writeServerAddresses(signed *signedConnectData, addresses []string) error {
+func writeServerAddresses(data *connectData, addresses []string) error {
 	if len(addresses) < 1 || len(addresses) > 2 {
 		return fmt.Errorf("a token names one server by one or two addresses, not %d", len(addresses))
 	}
@@ -171,69 +228,115 @@ func writeServerAddresses(signed *signedConnectData, addresses []string) error {
 		}
 		ip := address.Addr()
 		if ip.Is4() {
-			if signed.AddressFlags&addressFlagIPv4 != 0 {
+			if data.AddressFlags&addressFlagIPv4 != 0 {
 				return errors.New("more than one IPv4 server address")
 			}
-			signed.AddressFlags |= addressFlagIPv4
+			data.AddressFlags |= addressFlagIPv4
 			octets := ip.As4()
-			copy(signed.IPv4Address[:], octets[:])
-			binary.LittleEndian.PutUint16(signed.IPv4Address[4:], address.Port())
+			copy(data.IPv4Address[:], octets[:])
+			binary.LittleEndian.PutUint16(data.IPv4Address[4:], address.Port())
 		} else {
-			if signed.AddressFlags&addressFlagIPv6 != 0 {
+			if data.AddressFlags&addressFlagIPv6 != 0 {
 				return errors.New("more than one IPv6 server address")
 			}
-			signed.AddressFlags |= addressFlagIPv6
+			data.AddressFlags |= addressFlagIPv6
 			octets := ip.As16()
 			for i := 0; i < 8; i++ {
-				binary.LittleEndian.PutUint16(signed.IPv6Address[i*2:], binary.BigEndian.Uint16(octets[i*2:]))
+				binary.LittleEndian.PutUint16(data.IPv6Address[i*2:], binary.BigEndian.Uint16(octets[i*2:]))
 			}
-			binary.LittleEndian.PutUint16(signed.IPv6Address[16:], address.Port())
+			binary.LittleEndian.PutUint16(data.IPv6Address[16:], address.Port())
 		}
 	}
 	return nil
 }
 
+// serverKeys says where a server's key comes from: derived from the master
+// key when there is one, else, in development mode only, the published
+// development server key
+
+type serverKeys struct {
+	masterKey   *[keyBytes]byte
+	development bool
+}
+
+func (keys serverKeys) keyFor(serverID string) ([keyBytes]byte, error) {
+	if len(serverID) < 1 || len(serverID) > maxServerIDBytes {
+		return [keyBytes]byte{}, fmt.Errorf("a server id is 1 to %d bytes, not %d", maxServerIDBytes, len(serverID))
+	}
+	if keys.masterKey != nil {
+		return deriveServerKey(keys.masterKey, serverID)
+	}
+	if keys.development {
+		return devServerKey, nil
+	}
+	return [keyBytes]byte{}, errors.New("no master key, and not in development mode")
+}
+
 type config struct {
-	port              int
-	listenAddress     string // an IP address; loopback unless set explicitly
-	backendPrivateKey ed25519.PrivateKey
-	protocolID        uint64
-	serverAddresses   []string
-	serverPublicKey   [keyBytes]byte
-	expireSeconds     uint64
-	timeoutSeconds    int32
-	developmentKey    bool
-	serverConfigured  bool
+	port             int
+	listenAddress    string // an IP address; loopback unless set explicitly
+	keys             serverKeys
+	protocolID       uint64
+	serverID         string
+	serverAddresses  []string
+	serverKey        [keyBytes]byte
+	expireSeconds    uint64
+	timeoutSeconds   int32
+	serverConfigured bool
 }
 
 type registeredServer struct {
 	addresses []string
-	publicKey [keyBytes]byte
+	key       [keyBytes]byte
 }
 
 type serverRegistry struct {
 	mutex   sync.Mutex
 	servers map[string]registeredServer
 	choose  func(int) (int, error)
+	keys    serverKeys
 }
 
-func newServerRegistry(choose func(int) (int, error)) *serverRegistry {
-	return &serverRegistry{servers: make(map[string]registeredServer), choose: choose}
+func newServerRegistry(choose func(int) (int, error), keys serverKeys) *serverRegistry {
+	return &serverRegistry{servers: make(map[string]registeredServer), choose: choose, keys: keys}
 }
 
-func (registry *serverRegistry) register(id string, addresses []string, publicKeyText string) error {
-	if id == "" || len(id) > 128 {
-		return errors.New("server id is empty or longer than 128 bytes")
-	}
-	if err := writeServerAddresses(&signedConnectData{}, addresses); err != nil {
+// a key registered over the example's unauthenticated route outside
+// development mode: refused, never stored
+var errKeyRegistrationRefused = errors.New("server_key registration is for development only (" + developmentSetting + "=1): a host registers its key over TLS 1.3 with X25519MLKEM768 and its own authentication (docs/KEYS.md, flow 2); with a master key, register addresses only and the backend derives the key")
+
+// register records a server's addresses under id. With serverKeyText empty
+// the key is the one keys gives for id (derived from the master key, or the
+// development server key); otherwise it is the base64 of the host's own key,
+// taken in development mode only
+func (registry *serverRegistry) register(id string, addresses []string, serverKeyText string) error {
+	if err := writeServerAddresses(&connectData{}, addresses); err != nil {
 		return err
 	}
-	decoded, err := base64.StdEncoding.DecodeString(publicKeyText)
-	if err != nil || len(decoded) != keyBytes {
-		return errors.New("public_key is not the base64 of a 32 byte server public key")
-	}
 	server := registeredServer{addresses: append([]string(nil), addresses...)}
-	copy(server.publicKey[:], decoded)
+	if serverKeyText == "" {
+		key, err := registry.keys.keyFor(id)
+		if err != nil {
+			return err
+		}
+		server.key = key
+	} else {
+		if !registry.keys.development {
+			return errKeyRegistrationRefused
+		}
+		if len(id) < 1 || len(id) > maxServerIDBytes {
+			return fmt.Errorf("a server id is 1 to %d bytes, not %d", maxServerIDBytes, len(id))
+		}
+		decoded, err := base64.StdEncoding.DecodeString(serverKeyText)
+		if err != nil || len(decoded) != keyBytes {
+			return errors.New("server_key is not the base64 of a 32 byte server key")
+		}
+		copy(server.key[:], decoded)
+		clear(decoded)
+		if isZeroKey(&server.key) {
+			return errors.New("server_key is all zero")
+		}
+	}
 	registry.mutex.Lock()
 	registry.servers[id] = server
 	registry.mutex.Unlock()
@@ -245,22 +348,21 @@ func (registry *serverRegistry) random() (registeredServer, bool, error) {
 	return server, found, err
 }
 
-// mints a token for clientID with fresh session keys, created at
-// createTimestamp (unix seconds)
+// mints a token for clientID with fresh token keys and a fresh token nonce,
+// created at createTimestamp (unix seconds), for the server config names
 
 func generateConnectToken(config *config, clientID uint64, createTimestamp uint64, random io.Reader, seal sealFunction) ([]byte, error) {
-	signed := signedConnectData{
+	data := connectData{
 		ProtocolID:      config.protocolID,
 		CreateTimestamp: createTimestamp,
 		ExpireTimestamp: createTimestamp + config.expireSeconds,
 		TimeoutSeconds:  config.timeoutSeconds,
-		ServerPublicKey: config.serverPublicKey,
 	}
-	if err := writeServerAddresses(&signed, config.serverAddresses); err != nil {
+	if err := writeServerAddresses(&data, config.serverAddresses); err != nil {
 		return nil, err
 	}
 	private := connectTokenPrivate{ClientID: clientID}
-	// the session keys travel on in the token; this copy is wiped on every
+	// the token keys travel on in the token; this copy is wiped on every
 	// return, a failed read of either key included
 	defer func() {
 		clear(private.ClientToServerKey[:])
@@ -272,7 +374,11 @@ func generateConnectToken(config *config, clientID uint64, createTimestamp uint6
 	if _, err := io.ReadFull(random, private.ServerToClientKey[:]); err != nil {
 		return nil, fmt.Errorf("failed to generate the server to client key: %w", err)
 	}
-	return writeConnectToken(&signed, &private, config.backendPrivateKey, seal)
+	var nonce [tokenNonceBytes]byte
+	if _, err := io.ReadFull(random, nonce[:]); err != nil {
+		return nil, fmt.Errorf("failed to generate the token nonce: %w", err)
+	}
+	return writeConnectToken(&data, &private, &config.serverKey, &nonce, seal)
 }
 
 // the backend listens on loopback unless ROCKETNET_BACKEND_LISTEN_ADDRESS says
@@ -288,6 +394,10 @@ func listenHostPort(config *config) string {
 	return net.JoinHostPort(config.listenAddress, strconv.Itoa(config.port))
 }
 
+// the settings of the version 2 backend: refused by name, so a deployment
+// that still sets them stops here instead of running on other keys
+var version2Settings = []string{"ROCKETNET_BACKEND_PRIVATE_KEY", "ROCKETNET_BACKEND_SERVER_PUBLIC_KEY"}
+
 // reads the config from the environment through getenv, so tests pass a map
 
 func readConfigMode(getenv func(string) string, requireServer bool) (*config, error) {
@@ -298,6 +408,12 @@ func readConfigMode(getenv func(string) string, requireServer bool) (*config, er
 		serverAddresses: []string{"127.0.0.1:40000"},
 		expireSeconds:   30,
 		timeoutSeconds:  10,
+	}
+
+	for _, name := range version2Settings {
+		if getenv(name) != "" {
+			return nil, fmt.Errorf("%s is a setting of the version 2 connect token, which this backend no longer writes: unset it, set ROCKETNET_BACKEND_MASTER_KEY (--keygen prints one), and give each server the key derived for its id (docs/KEYS.md)", name)
+		}
 	}
 
 	if text := getenv("ROCKETNET_BACKEND_PORT"); text != "" {
@@ -316,19 +432,28 @@ func readConfigMode(getenv func(string) string, requireServer bool) (*config, er
 		config.listenAddress = address.String()
 	}
 
-	if text := getenv("ROCKETNET_BACKEND_PRIVATE_KEY"); text != "" {
-		key, err := base64.StdEncoding.DecodeString(text)
-		if err != nil || len(key) != ed25519.PrivateKeySize {
-			return nil, errors.New("ROCKETNET_BACKEND_PRIVATE_KEY is not the base64 of a 64 byte Ed25519 secret key (keygen prints one)")
-		}
-		config.backendPrivateKey = ed25519.PrivateKey(key)
-	} else {
-		config.backendPrivateKey = ed25519.PrivateKey(devBackendPrivateKey)
-		config.developmentKey = true
+	switch text := getenv(developmentSetting); text {
+	case "", "0":
+	case "1":
+		config.keys.development = true
+	default:
+		return nil, fmt.Errorf("%s is 0 or 1, not %q", developmentSetting, text)
 	}
-	// a 64 byte Ed25519 secret key is its seed then its public key; refuse one whose halves disagree
-	if !ed25519.NewKeyFromSeed(config.backendPrivateKey.Seed()).Equal(config.backendPrivateKey) {
-		return nil, errors.New("ROCKETNET_BACKEND_PRIVATE_KEY: the public half does not match the seed")
+
+	if text := getenv("ROCKETNET_BACKEND_MASTER_KEY"); text != "" {
+		key, err := base64.StdEncoding.DecodeString(text)
+		if err != nil || len(key) != keyBytes {
+			return nil, errors.New("ROCKETNET_BACKEND_MASTER_KEY is not the base64 of a 32 byte master key (--keygen prints one)")
+		}
+		var masterKey [keyBytes]byte
+		copy(masterKey[:], key)
+		clear(key)
+		if isZeroKey(&masterKey) {
+			return nil, errors.New("ROCKETNET_BACKEND_MASTER_KEY is all zero")
+		}
+		config.keys.masterKey = &masterKey
+	} else if !config.keys.development {
+		return nil, fmt.Errorf("ROCKETNET_BACKEND_MASTER_KEY is not set: set it (--keygen prints one), or set %s=1 to run with the published development server key", developmentSetting)
 	}
 
 	if text := getenv("ROCKETNET_BACKEND_PROTOCOL_ID"); text != "" {
@@ -341,26 +466,25 @@ func readConfigMode(getenv func(string) string, requireServer bool) (*config, er
 
 	addressesText := getenv("ROCKETNET_BACKEND_SERVER_ADDRESSES")
 	if addressesText != "" {
-		text := addressesText
-		config.serverAddresses = strings.Split(text, ",")
+		config.serverAddresses = strings.Split(addressesText, ",")
 	}
 
-	// each server makes its own keypair at create; the backend needs its public half
-	text := getenv("ROCKETNET_BACKEND_SERVER_PUBLIC_KEY")
-	if text == "" {
+	// the initial server: its id, from which its key comes, and its addresses
+	config.serverID = getenv("ROCKETNET_BACKEND_SERVER_ID")
+	if config.serverID == "" {
 		if requireServer || addressesText != "" {
-			return nil, errors.New("ROCKETNET_BACKEND_SERVER_PUBLIC_KEY is not the base64 of the server's 32 byte public key (example_backend_server prints it)")
+			return nil, fmt.Errorf("ROCKETNET_BACKEND_SERVER_ID is not set: the id of the server to mint for, 1 to %d bytes (example_backend_server prints it)", maxServerIDBytes)
 		}
 		config.serverAddresses = nil
 	} else {
-		key, err := base64.StdEncoding.DecodeString(text)
-		if err != nil || len(key) != keyBytes {
-			return nil, errors.New("ROCKETNET_BACKEND_SERVER_PUBLIC_KEY is not the base64 of the server's 32 byte public key (example_backend_server prints it)")
+		key, err := config.keys.keyFor(config.serverID)
+		if err != nil {
+			return nil, fmt.Errorf("ROCKETNET_BACKEND_SERVER_ID: %w", err)
 		}
-		if err := writeServerAddresses(&signedConnectData{}, config.serverAddresses); err != nil {
+		if err := writeServerAddresses(&connectData{}, config.serverAddresses); err != nil {
 			return nil, fmt.Errorf("ROCKETNET_BACKEND_SERVER_ADDRESSES: %w", err)
 		}
-		copy(config.serverPublicKey[:], key)
+		config.serverKey = key
 		config.serverConfigured = true
 	}
 
@@ -394,10 +518,14 @@ var stderrLogger = log.New(os.Stderr, "rocketnet-backend: ", log.LstdFlags)
 
 const registrationBodyBytes = 4096
 
+// PUT /servers/{serverID}: {"addresses": [...]} registers a server whose key
+// the backend derives from its id; {"addresses": [...], "server_key": "..."}
+// registers a host's own key, in development mode only (403 otherwise). A
+// version 2 registration, with a public_key, is an unknown field: 400
 func registerHandler(registry *serverRegistry) http.HandlerFunc {
 	type requestBody struct {
 		Addresses []string `json:"addresses"`
-		PublicKey string   `json:"public_key"`
+		ServerKey string   `json:"server_key"`
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, registrationBodyBytes)
@@ -410,10 +538,16 @@ func registerHandler(registry *serverRegistry) http.HandlerFunc {
 		}
 		var extra any
 		if err := decoder.Decode(&extra); err != io.EOF {
+			clear([]byte(request.ServerKey))
 			http.Error(w, "invalid server registration", http.StatusBadRequest)
 			return
 		}
-		if err := registry.register(r.PathValue("serverID"), request.Addresses, request.PublicKey); err != nil {
+		err := registry.register(r.PathValue("serverID"), request.Addresses, request.ServerKey)
+		if errors.Is(err, errKeyRegistrationRefused) {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -421,22 +555,24 @@ func registerHandler(registry *serverRegistry) http.HandlerFunc {
 	}
 }
 
-// writeBackendKeys emits the environment used by the backend and its servers.
-// The caller supplies entropy so the unit fixture can use a known signing seed.
+// writeBackendKeys emits a fresh master key as the backend's environment,
+// one line. The caller supplies entropy so the unit test can use a known key.
 func writeBackendKeys(output io.Writer, random io.Reader) error {
-	publicKey, privateKey, err := ed25519.GenerateKey(random)
-	if err != nil {
+	var masterKey [keyBytes]byte
+	defer clear(masterKey[:])
+	if _, err := io.ReadFull(random, masterKey[:]); err != nil {
 		return err
 	}
-	defer clear(privateKey)
-	_, err = fmt.Fprintf(output, "ROCKETNET_SERVER_BACKEND_PUBLIC_KEY=%s\nROCKETNET_BACKEND_PRIVATE_KEY=%s\n",
-		base64.StdEncoding.EncodeToString(publicKey), base64.StdEncoding.EncodeToString(privateKey))
+	if isZeroKey(&masterKey) {
+		return errors.New("the random source gave an all-zero key")
+	}
+	_, err := fmt.Fprintf(output, "ROCKETNET_BACKEND_MASTER_KEY=%s\n", base64.StdEncoding.EncodeToString(masterKey[:]))
 	return err
 }
 
 func main() {
 	mint := flag.String("mint", "", "print one connect token for this client id and exit, instead of serving")
-	keygen := flag.Bool("keygen", false, "print a fresh backend signing keypair as environment assignments and exit")
+	keygen := flag.Bool("keygen", false, "print a fresh master key as an environment assignment and exit")
 	flag.Parse()
 	mintSet := false
 	flag.Visit(func(f *flag.Flag) {
@@ -459,8 +595,11 @@ func main() {
 	if err != nil {
 		stderrLogger.Fatalf("error: %v", err)
 	}
-	if config.developmentKey {
-		stderrLogger.Printf("WARNING: using the published development backend key. DEVELOPMENT ONLY: anyone can mint tokens for a server that accepts it. Set ROCKETNET_BACKEND_PRIVATE_KEY to deploy.")
+	if config.keys.development {
+		stderrLogger.Printf("WARNING: development mode (%s=1). DEVELOPMENT ONLY: PUT /servers/{id} takes a server key from anyone who can reach it. Never deploy it.", developmentSetting)
+		if config.keys.masterKey == nil {
+			stderrLogger.Printf("WARNING: no ROCKETNET_BACKEND_MASTER_KEY: a server registered without a key is minted for under the published development server key, so anyone can mint tokens it accepts. A production server (ROCKETNET_DEV=0) refuses that key.")
+		}
 	}
 
 	if mintSet {
@@ -468,7 +607,7 @@ func main() {
 		if err != nil {
 			stderrLogger.Fatalf("error: --mint takes a decimal client id, not %q", *mint)
 		}
-		token, err := generateConnectToken(config, clientID, uint64(time.Now().Unix()), rand.Reader, sealAnonymous)
+		token, err := generateConnectToken(config, clientID, uint64(time.Now().Unix()), rand.Reader, sealXChaCha20Poly1305)
 		if err != nil {
 			stderrLogger.Fatalf("error: %v", err)
 		}
@@ -483,9 +622,9 @@ func main() {
 			return 0, err
 		}
 		return int(value.Int64()), nil
-	})
+	}, config.keys)
 	if config.serverConfigured {
-		if err := registry.register("environment", config.serverAddresses, base64.StdEncoding.EncodeToString(config.serverPublicKey[:])); err != nil {
+		if err := registry.register(config.serverID, config.serverAddresses, ""); err != nil {
 			stderrLogger.Fatalf("error: %v", err)
 		}
 	}
@@ -506,7 +645,7 @@ func main() {
 	router.HandleFunc("PUT /servers/{serverID}", registerHandler(registry))
 	router.HandleFunc("GET /servers/{serverID}/whitelist", whitelistHandler(registry, users))
 	router.HandleFunc("POST /mock/ticket/{userID}", mockTicketHandler(mock, now))
-	router.HandleFunc("POST /match", matchTicketHandler(config, registry, users, verifyTicketWith(mock), now, rand.Reader, sealAnonymous))
+	router.HandleFunc("POST /match", matchTicketHandler(config, registry, users, verifyTicketWith(mock), now, rand.Reader, sealXChaCha20Poly1305))
 	router.HandleFunc("PUT /bans/{provider}/{userID}", banHandler(users, true))
 	router.HandleFunc("DELETE /bans/{provider}/{userID}", banHandler(users, false))
 
