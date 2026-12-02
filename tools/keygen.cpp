@@ -16,6 +16,7 @@
 
 #include "rocketnet_base64.h"
 #include "rocketnet.h"                  /* rocketnet_generate_key, rocketnet_derive_server_key */
+#include "../tests/portable_crt.h"       /* rocketnet_test_getenv: getenv_s on MSVC */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -84,10 +85,11 @@ int main( int argc, char ** argv )
         return 1;
     }
 
-    const char * master_key_string = getenv( "ROCKETNET_MASTER_KEY" );
-    if ( !master_key_string || master_key_string[0] == '\0' )
+    char master_key_string[128];
+    if ( !rocketnet_test_getenv( "ROCKETNET_MASTER_KEY", master_key_string, sizeof( master_key_string ) ) || master_key_string[0] == '\0' )
     {
-        fprintf( stderr, "error: ROCKETNET_MASTER_KEY is not set: set it to the master key, base64\n" );
+        wipe( (uint8_t *) master_key_string, sizeof( master_key_string ) );
+        fprintf( stderr, "error: ROCKETNET_MASTER_KEY is not set, or is longer than any base64 master key: set it to the master key, base64\n" );
         return 1;
     }
 
@@ -95,6 +97,7 @@ int main( int argc, char ** argv )
 
     uint8_t master_key[ROCKETNET_MASTER_KEY_BYTES + 1];
     const int decoded = rocketnet_base64_decode_data( master_key_string, master_key, sizeof( master_key ) );
+    wipe( (uint8_t *) master_key_string, sizeof( master_key_string ) );
     if ( decoded != ROCKETNET_MASTER_KEY_BYTES )
     {
         wipe( master_key, sizeof( master_key ) );

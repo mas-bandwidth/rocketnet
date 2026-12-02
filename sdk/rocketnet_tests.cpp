@@ -3065,7 +3065,7 @@ void rocketnet_test_cookie_bounds_token_verifies()
         }
 
         uint64_t failures = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] - before.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK];
-        uint64_t refused = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] - before.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT];
+        uint64_t refused = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] - before.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT];
 
         rocketnet_check( failures == (uint64_t) budget );
         rocketnet_check( refused == (uint64_t) ( 100 - budget ) );
@@ -3171,7 +3171,7 @@ void rocketnet_test_cookie_bounds_token_verifies()
         }
 
         uint64_t failures = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] - before.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK];
-        uint64_t refused = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] - before.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT];
+        uint64_t refused = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] - before.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT];
 
         rocketnet_check( failures == (uint64_t) budget );
         rocketnet_check( refused == (uint64_t) ( num_sources * rounds - budget ) );
@@ -3227,7 +3227,7 @@ void rocketnet_test_cookie_bounds_token_verifies()
         }
 
         uint64_t failures = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] - before.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK];
-        uint64_t refused = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] - before.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT];
+        uint64_t refused = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] - before.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT];
 
         // round one: every source verifies once (the first 64 fill the table,
         // the rest go unrecorded). later rounds: the 64 remembered sources are

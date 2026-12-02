@@ -169,7 +169,7 @@ static void test_token_verify_budget_failed_opens_debit_the_source()
         rocketnet_unit_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == (uint64_t) ( i + 1 ) );
         rocketnet_unit_check( test.server.token_verify_budget.failure_count == (uint32_t) ( i + 1 ) );
     }
-    rocketnet_unit_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == 0 );
+    rocketnet_unit_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == 0 );
 
     // the budget is spent and this host has failed: refused before the open
 
@@ -179,7 +179,7 @@ static void test_token_verify_budget_failed_opens_debit_the_source()
 
     source.port = 20000;
     rocketnet_unit_check( sealed_token_send( &test, &source, forged_data ) == ROCKETNET_SERVER_PROCESS_IGNORED );
-    rocketnet_unit_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == 1 );
+    rocketnet_unit_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == 1 );
     rocketnet_unit_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == ROCKETNET_TOKEN_VERIFY_FAILURE_BUDGET );
 
     struct sealed_token_spec_t valid;
@@ -189,7 +189,7 @@ static void test_token_verify_budget_failed_opens_debit_the_source()
 
     source.port = 20001;
     rocketnet_unit_check( sealed_token_send( &test, &source, valid_data ) == ROCKETNET_SERVER_PROCESS_IGNORED );
-    rocketnet_unit_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == 2 );
+    rocketnet_unit_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == 2 );
 
 #if ROCKETNET_DEV
     rocketnet_unit_check( rocketnet_crypto_tally_get().token_open == 0 );

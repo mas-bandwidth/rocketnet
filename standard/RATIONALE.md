@@ -879,7 +879,7 @@ whole request path.
 before the open: at most 90 sealed blocks that fail to open per 10-second window by
 default.** Once the budget is spent, a request from a source that has already failed
 this window is refused before the open. A refused request sees no answer, and the
-server increments `CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT`. The budget and its window
+server increments `CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT`. The budget and its window
 are local policy; an implementation may choose other values. * **Open the sealed private
 block under the server's own key, with the token nonce and the token associated data
 (`crypto_aead_xchacha20poly1305_ietf_decrypt`). If it fails, ignore the packet.** This
@@ -2111,11 +2111,11 @@ from revision 1.1 in these places:
 - [RN-1 t12 Handshake: server](TRANSPORT.md#t12) and
   [RN-1 t17 Timing and defaults](TRANSPORT.md#t17): the signature verify and the seal
   open are one rung, the open; the failed-signature budget is the failed-verification
-  budget, counted as `CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT`.
+  budget, counted as `CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT`.
 - [RN-1 t18 Error handling and counters](TRANSPORT.md#t18):
   `CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY` and `CONNECTION_REQUEST_SEALED_MISMATCH`
   are retired at their indices; `CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT` is renamed
-  `CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT` at its index.
+  `CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT` at its index.
 - [RN-1 t19 Security considerations](TRANSPORT.md#t19) and
   [RN-1 t19.2 Development keys](TRANSPORT.md#t19.2): the properties table, the request
   size, and one published development server key in place of the four development keys.
