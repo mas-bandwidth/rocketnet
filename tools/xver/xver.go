@@ -336,7 +336,7 @@ func runOnce(bins map[string]string, p pairing, count int, dir string) ([]string
 	if err != nil {
 		return nil, err
 	}
-	keyLine, ok := server.waitLine("SRV key ", 15*time.Second)
+	_, ok := server.waitLine("SRV started ", 15*time.Second)
 	if !ok {
 		_ = server.cmd.Process.Kill()
 		<-server.done
@@ -345,15 +345,14 @@ func runOnce(bins map[string]string, p pairing, count int, dir string) ([]string
 				return nil, errPortTaken
 			}
 		}
-		return []string{"server printed no key: " + strings.Join(server.output.all(), " | ")}, nil
+		return []string{"server never started: " + strings.Join(server.output.all(), " | ")}, nil
 	}
-	key := strings.TrimPrefix(keyLine, "SRV key ")
 	clientEnv := []string{"ROCKETNET_CLIENT_TRANSPORT=portable"}
 	var clientLines []string
 	clientExit := 0
 	var reasons []string
 	if p.caseName == "die" {
-		victim, err := startProcess(ctx, filepath.Join(dir, "client-die.log"), clientEnv, bins[p.client], "client", address, key, "die", fmt.Sprint(count))
+		victim, err := startProcess(ctx, filepath.Join(dir, "client-die.log"), clientEnv, bins[p.client], "client", address, "die", fmt.Sprint(count))
 		if err != nil {
 			return nil, err
 		}
@@ -367,14 +366,14 @@ func runOnce(bins map[string]string, p pairing, count int, dir string) ([]string
 				reasons = append(reasons, "killed client: "+line)
 			}
 		}
-		next, err := startProcess(ctx, filepath.Join(dir, "client.log"), clientEnv, bins[p.client], "client", address, key, "basic", fmt.Sprint(count))
+		next, err := startProcess(ctx, filepath.Join(dir, "client.log"), clientEnv, bins[p.client], "client", address, "basic", fmt.Sprint(count))
 		if err != nil {
 			return nil, err
 		}
 		<-next.done
 		clientLines, clientExit = next.output.all(), next.exit
 	} else {
-		client, err := startProcess(ctx, filepath.Join(dir, "client.log"), clientEnv, bins[p.client], "client", address, key, p.caseName, fmt.Sprint(count))
+		client, err := startProcess(ctx, filepath.Join(dir, "client.log"), clientEnv, bins[p.client], "client", address, p.caseName, fmt.Sprint(count))
 		if err != nil {
 			return nil, err
 		}

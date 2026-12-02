@@ -51,13 +51,13 @@ int main( int argc, char ** argv )
 
     struct rocketnet_server_config_t config;
 
-    // the published development backend key (rocketnet.h, development builds); a real server brings its own backend's key, recommended through ROCKETNET_SERVER_BACKEND_PUBLIC_KEY, or set in code
+    // the published development server key (rocketnet.h, development builds), under which the client mints its token; a real server takes its own server key from its backend, recommended through ROCKETNET_SERVER_SERVER_KEY, or set in code
 
-    static const uint8_t dev_backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES] = ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
+    static const uint8_t dev_server_key[ROCKETNET_SERVER_KEY_BYTES] = ROCKETNET_DEV_SERVER_KEY;
 
     rocketnet_server_default_config( &config );
     config.protocol_id = EXAMPLE_PROTOCOL_ID;
-    memcpy( config.backend_public_key, dev_backend_public_key, sizeof( config.backend_public_key ) );
+    memcpy( config.server_key, dev_server_key, sizeof( config.server_key ) );
     config.max_clients = 1;
     config.transport = "portable";
 
@@ -76,18 +76,6 @@ int main( int argc, char ** argv )
         return 1;
     }
 
-    // the server makes its own keypair: the client needs its public key to mint a token
-
-    uint8_t server_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_server_public_key( server, server_key );
-    printf( "server public key " );
-
-    for ( int i = 0; i < ROCKETNET_SERVER_PUBLIC_KEY_BYTES; i++ )
-    {
-        printf( "%02x", server_key[i] );
-    }
-
-    printf( "\n" );
     printf( "server started\n" );
     printf( "server transport %s\n", rocketnet_server_transport_name( server ) );
     fflush( stdout );

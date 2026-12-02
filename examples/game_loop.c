@@ -287,7 +287,7 @@ int main( int argc, char ** argv )
         return 1;
     }
 
-    const uint8_t backend_public_key[] = ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
+    const uint8_t server_key[] = ROCKETNET_DEV_SERVER_KEY;
     struct rocketnet_server_config_t server_config;
     const enum rocketnet_status_t server_config_status = rocketnet_server_default_config( &server_config );
     if ( server_config_status != ROCKETNET_STATUS_OK )
@@ -305,7 +305,7 @@ int main( int argc, char ** argv )
     }
 
     server_config.protocol_id = EXAMPLE_PROTOCOL_ID;
-    memcpy( server_config.backend_public_key, backend_public_key, sizeof( backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_key ) );
     server_config.max_clients = num_clients;
     server_config.transport = "loopback";
     server_config.loopback_hub = hub;
@@ -335,7 +335,6 @@ int main( int argc, char ** argv )
     printf( "%d clients, %d game thread(s), server transport %s\n", num_clients, game_threads, rocketnet_server_transport_name( server ) );
 
     char server_address[ROCKETNET_MAX_ADDRESS_STRING_BYTES];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
     if ( !rocketnet_server_ipv4_address( server, server_address, sizeof( server_address ) ) )
     {
         printf( "FAIL: server ipv4 address\n" );
@@ -350,8 +349,6 @@ int main( int argc, char ** argv )
 
         return 1;
     }
-
-    rocketnet_server_public_key( server, server_public_key );
 
     struct rocketnet_client_config_t client_config;
     const enum rocketnet_status_t client_config_status = rocketnet_client_default_config( &client_config );
@@ -392,7 +389,7 @@ int main( int argc, char ** argv )
     for ( int i = 0; i < num_clients; i++ )
     {
         char connect_token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-        const enum rocketnet_status_t token_status = rocketnet_create_dev_connect_token( server_address, NULL, server_public_key, 30, 10, (uint64_t) i, EXAMPLE_PROTOCOL_ID, (uint64_t) time( NULL ), NULL, connect_token );
+        const enum rocketnet_status_t token_status = rocketnet_create_dev_connect_token( server_address, NULL, 30, 10, (uint64_t) i, EXAMPLE_PROTOCOL_ID, (uint64_t) time( NULL ), NULL, connect_token );
         enum rocketnet_status_t client_status = ROCKETNET_STATUS_OK;
         clients[i] = rocketnet_client_create( NULL, &client_config, &client_status );
         if ( token_status == ROCKETNET_STATUS_OK && clients[i] && client_status == ROCKETNET_STATUS_OK )

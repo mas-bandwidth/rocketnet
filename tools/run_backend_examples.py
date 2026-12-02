@@ -3,14 +3,19 @@
 
 For each backend in examples/backend/:
 
-1. Key generation. Each backend emits its own fresh signing keys with --keygen.
-   They are passed through the environment, never written to the receipt.
+1. Key generation. Each backend emits a fresh master key with --keygen, one
+   line, ROCKETNET_BACKEND_MASTER_KEY=<base64 of 32 bytes>. Every server key
+   is derived from it by the C library, with `keygen derive <server-id>`
+   (tools/keygen.cpp), never by the backend under test: a token opens only
+   when the backend's derivation (docs/KEYS.md, flow 1) agrees with the
+   library's. Keys are passed through the environment, never written to the
+   receipt.
 
-2. Token check. The backend mints one token (--mint) for the
-   development server key, and backend_check_token runs the C library's own
-   checks on it: signature against the generated backend public key, the sealed
-   block opened with the development server keypair, the inner fields
-   consistent, and the public client's pre-send checks.
+2. Token check. The backend mints one token (--mint) for the server id
+   CHECK_SERVER_ID, and backend_check_token runs the C library's own checks
+   on it under the server key the library derived for that id: version,
+   flags and pad, the server key id, the sealed block opened, the inner
+   fields, and the public client's pre-send checks.
 
 3. End to end, over loopback: bans, the whitelist and token sharing. The
    backend starts on a free TCP port with an empty registry (a match is
@@ -82,8 +87,6 @@ PROTOCOL_ID = "0x52434b544e455431"  # EXAMPLE_PROTOCOL_ID, examples/dev_keys.h
 CLIENT_ID = 1234567890123
 CAROL_CLIENT_ID = 0xCA401  # minted offline: seated on no server, so on no whitelist
 
-# the published development server public key (sdk/rocketnet_connect_token.cpp),
-# whose secret half backend_check_token opens the sealed block with
 # the three-step link MTU list, and what a path that carries its first entry
 # gives over IPv4: a 1492 link less 28 header bytes is above the 1452 ceiling
 THREE_STEP = "1492,1200,576"
@@ -99,7 +102,13 @@ THREE_STEP_START_PACKET_BYTES = 548
 THREE_STEP_START_MAX_UNRELIABLE_MESSAGE_BYTES = 507
 THREE_STEP_START_LINK_MTU = 576
 
-DEV_SERVER_PUBLIC_KEY = bytes.fromhex("3d2490889d374c296fab1d5770cb71476a06f74ef2f2540cf2215f7614f4801c")
+# the connect token string, ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1
+TOKEN_CHARS = 416
+# the key bytes: ROCKETNET_MASTER_KEY_BYTES and ROCKETNET_SERVER_KEY_BYTES
+KEY_BYTES = 32
+# the server id the token check mints for: --mint reads it from
+# ROCKETNET_BACKEND_SERVER_ID, as example_backend_server prints it
+CHECK_SERVER_ID = "check"
 
 
 def find_binary(name, build, config):
@@ -150,39 +159,62 @@ def build_backend(name, outdir):
     return ["dotnet", str(output / "rocketnet-backend.dll")]
 
 
+def is_key(text):
+    """True when text is the base64 of exactly KEY_BYTES bytes."""
+    try:
+        return len(base64.b64decode(text, validate=True)) == KEY_BYTES
+    except (ValueError, TypeError):
+        return False
+
+
 def generate_keys(name, command):
+    """The backend's fresh master key, from --keygen: exactly one line,
+    ROCKETNET_BACKEND_MASTER_KEY=<base64 of 32 bytes>."""
     generated = subprocess.run(command + ["--keygen"], env=backend_environment({}),
                                capture_output=True, text=True, timeout=execution_timeout(TIMEOUT_SECONDS))
     if generated.returncode != 0:
         fail(f"backend_{name}_keygen", f"keygen exited {generated.returncode}")
         return None
     lines = generated.stdout.splitlines()
-    names = ("ROCKETNET_SERVER_BACKEND_PUBLIC_KEY", "ROCKETNET_BACKEND_PRIVATE_KEY")
     try:
         values = dict(line.split("=", 1) for line in lines)
-        if len(lines) != 2 or set(values) != set(names):
-            raise ValueError("expected two environment assignments")
-        public = base64.b64decode(values[names[0]], validate=True)
-        private = base64.b64decode(values[names[1]], validate=True)
-        if len(public) != 32 or len(private) != 64 or private[32:] != public:
-            raise ValueError("invalid Ed25519 keypair encoding")
-    except (ValueError, TypeError):
+        if len(lines) != 1 or set(values) != {"ROCKETNET_BACKEND_MASTER_KEY"}:
+            raise ValueError("expected one environment assignment")
+        if not is_key(values["ROCKETNET_BACKEND_MASTER_KEY"]):
+            raise ValueError("invalid master key encoding")
+    except ValueError:
         fail(f"backend_{name}_keygen", "invalid key output (contents omitted)")
         return None
     return values
 
 
-def check_token(name, command, check_binary, keys):
+def server_key(keygen, keys, server_id):
+    """The server key the C library derives from the backend's master key
+    for server_id (`keygen derive`), base64, or None."""
+    derived = subprocess.run([str(keygen), "derive", server_id],
+                             env=backend_environment({"ROCKETNET_MASTER_KEY": keys["ROCKETNET_BACKEND_MASTER_KEY"]}),
+                             capture_output=True, text=True, timeout=execution_timeout(TIMEOUT_SECONDS))
+    found = re.search(r"^key base64 = (\S+)$", derived.stdout, re.MULTILINE)
+    if derived.returncode != 0 or not found or not is_key(found.group(1)):
+        fail(f"keygen_derive_{server_id}", f"keygen derive exited {derived.returncode} (contents omitted)\n{derived.stderr}")
+        return None
+    return found.group(1)
+
+
+def check_token(name, command, check_binary, keygen, keys):
     label = f"backend_{name}_token"
+    key = server_key(keygen, keys, CHECK_SERVER_ID)
+    if key is None:
+        return False
     env = backend_environment({
-        "ROCKETNET_BACKEND_SERVER_PUBLIC_KEY": base64.b64encode(DEV_SERVER_PUBLIC_KEY).decode(),
+        "ROCKETNET_BACKEND_SERVER_ID": CHECK_SERVER_ID,
         "ROCKETNET_BACKEND_SERVER_ADDRESSES": "127.0.0.1:40000,[::1]:40000",
-        "ROCKETNET_BACKEND_PRIVATE_KEY": keys["ROCKETNET_BACKEND_PRIVATE_KEY"],
+        "ROCKETNET_BACKEND_MASTER_KEY": keys["ROCKETNET_BACKEND_MASTER_KEY"],
     })
     minted = subprocess.run(command + ["--mint", str(CLIENT_ID)], env=env, capture_output=True, text=True, timeout=execution_timeout(TIMEOUT_SECONDS))
     if minted.returncode != 0:
         return fail(label, f"mint exited {minted.returncode}\n{minted.stdout}{minted.stderr}")
-    checked = subprocess.run([str(check_binary), str(CLIENT_ID), PROTOCOL_ID, keys["ROCKETNET_SERVER_BACKEND_PUBLIC_KEY"]], input=minted.stdout,
+    checked = subprocess.run([str(check_binary), str(CLIENT_ID), PROTOCOL_ID, key], input=minted.stdout,
                              capture_output=True, text=True, timeout=execution_timeout(TIMEOUT_SECONDS))
     if checked.returncode != 0 or last_line(checked.stdout) != "PASS":
         return fail(label, f"backend_check_token exited {checked.returncode}\n{checked.stdout}{checked.stderr}")
@@ -280,16 +312,17 @@ def whitelist_timing(text):
 
 def mint_offline(command, server_text, keys, client_id):
     """A token from the backend's --mint, which seats nobody: for the
-    server's address and public key, as the server printed them."""
+    server's address and id, as the server printed them, sealed under the
+    key the backend derives for that id."""
     values = dict(line.split("=", 1) for line in server_text.splitlines()
-                  if line.startswith(("ROCKETNET_BACKEND_SERVER_ADDRESSES=", "ROCKETNET_BACKEND_SERVER_PUBLIC_KEY=")))
+                  if line.startswith(("ROCKETNET_BACKEND_SERVER_ADDRESSES=", "ROCKETNET_BACKEND_SERVER_ID=")))
     if len(values) != 2:
         return None
-    values["ROCKETNET_BACKEND_PRIVATE_KEY"] = keys["ROCKETNET_BACKEND_PRIVATE_KEY"]
+    values["ROCKETNET_BACKEND_MASTER_KEY"] = keys["ROCKETNET_BACKEND_MASTER_KEY"]
     minted = subprocess.run(command + ["--mint", str(client_id)], env=backend_environment(values), capture_output=True, text=True,
                             timeout=execution_timeout(TIMEOUT_SECONDS))
     token = minted.stdout.strip()
-    return token if minted.returncode == 0 and len(token) == 768 else None
+    return token if minted.returncode == 0 and len(token) == TOKEN_CHARS else None
 
 
 def shared_token_refused(client_binary, token, workdir, link_args):
@@ -340,7 +373,7 @@ def trickle_backend(listener, accepted, stop_event):
                 continue
 
 
-def fetch_deadline(server_binary, keys):
+def fetch_deadline(server_binary, keygen, keys):
     """The server gives up a whitelist fetch the backend trickles, within
     one whitelist interval plus FETCH_SLACK_SECONDS of the request, and says
     so: with no overall deadline the fetch would never end, no new list
@@ -357,7 +390,10 @@ def fetch_deadline(server_binary, keys):
         listener.listen(4)
         port = listener.getsockname()[1]
         backend.start()
-        env = backend_environment({"ROCKETNET_SERVER_BACKEND_PUBLIC_KEY": keys["ROCKETNET_SERVER_BACKEND_PUBLIC_KEY"],
+        key = server_key(keygen, keys, "trickle")
+        if key is None:
+            return False
+        env = backend_environment({"ROCKETNET_SERVER_SERVER_KEY": key,
                                    "ROCKETNET_EXAMPLE_PORT": str(free_port(socket.SOCK_DGRAM))})
         server = start([str(server_binary), "--backend", f"127.0.0.1:{port}", "--server-id", "trickle", "--sessions", "1"], workdir, env)
         timing = wait_for(lambda: whitelist_timing(server.text()), server.process, READY_SECONDS)
@@ -422,13 +458,15 @@ def size_history_problem(history, link_mtus):
     return None
 
 
-def end_to_end(name, command, server_binary, client_binary, keys, production, link_mtus=None):
+def end_to_end(name, command, server_binary, client_binary, keygen, keys, production, link_mtus=None):
     """Bans, the whitelist and sharing, end to end over loopback, on the
     default link MTU list or, with link_mtus, on that list given to the
     server and every client:
 
     1. With no server registered, a match is 503.
-    2. The server registers itself and fetches its whitelist.
+    2. The server, holding the key the C library derives for its id from
+       the backend's master key, registers itself (its address, no key) and
+       fetches its whitelist.
     3. Client A signs in as alice (a mock ticket), is matched, connects,
        gets its echo, and stays connected across whitelist fetches: it is
        on the list.
@@ -460,7 +498,7 @@ def end_to_end(name, command, server_binary, client_binary, keys, production, li
         port = free_port(socket.SOCK_STREAM)
         base = f"http://127.0.0.1:{port}"
         backend = start(command, workdir, backend_environment({"ROCKETNET_BACKEND_PORT": str(port),
-                        "ROCKETNET_BACKEND_PRIVATE_KEY": keys["ROCKETNET_BACKEND_PRIVATE_KEY"]}))
+                        "ROCKETNET_BACKEND_MASTER_KEY": keys["ROCKETNET_BACKEND_MASTER_KEY"]}))
         processes.append(backend)
 
         def ticket(user):
@@ -474,7 +512,10 @@ def end_to_end(name, command, server_binary, client_binary, keys, production, li
         if status != 503:
             return fail(label, f"a match with no servers registered answered {status}, not 503\n{backend.text()}")
 
-        env = backend_environment({"ROCKETNET_SERVER_BACKEND_PUBLIC_KEY": keys["ROCKETNET_SERVER_BACKEND_PUBLIC_KEY"]})
+        key = server_key(keygen, keys, "example")
+        if key is None:
+            return False
+        env = backend_environment({"ROCKETNET_SERVER_SERVER_KEY": key})
         env["ROCKETNET_EXAMPLE_PORT"] = str(free_port(socket.SOCK_DGRAM))
         server = start([str(server_binary), "--backend", f"127.0.0.1:{port}", "--server-id", "example", "--sessions", "4"] + link_args, workdir, env)
         processes.append(server)
@@ -488,7 +529,7 @@ def end_to_end(name, command, server_binary, client_binary, keys, production, li
         bound = interval + KICK_SLACK_SECONDS
 
         status, token = http("POST", f"{base}/match", alice)
-        if status != 200 or len(token) != 768:
+        if status != 200 or len(token) != TOKEN_CHARS:
             return fail(label, f"the match answered {status} with {len(token)} bytes, not a token")
         token = token.decode()
         status, listed = http("GET", whitelist_url)
@@ -630,7 +671,7 @@ def main():
     if not build.is_absolute():
         build = (Path.cwd() / build).resolve()
     binaries = {}
-    for name in ("example_backend_server", "example_backend_client", "backend_check_token"):
+    for name in ("example_backend_server", "example_backend_client", "backend_check_token", "keygen"):
         binaries[name] = find_binary(name, build, args.config)
         if binaries[name] is None:
             print(f"FAIL: {name} binary not found under {args.build}", file=sys.stderr)
@@ -645,18 +686,18 @@ def main():
             if keys is None:
                 return 1
             print(f"PASS backend_{name}_keygen")
-            if not check_token(name, command, binaries["backend_check_token"], keys):
+            if not check_token(name, command, binaries["backend_check_token"], binaries["keygen"], keys):
                 return 1
             print(f"PASS backend_{name}_token")
             if not fetch_checked:
-                if not fetch_deadline(binaries["example_backend_server"], keys):
+                if not fetch_deadline(binaries["example_backend_server"], binaries["keygen"], keys):
                     return 1
                 print("PASS whitelist_fetch_deadline")
                 fetch_checked = True
-            if not end_to_end(name, command, binaries["example_backend_server"], binaries["example_backend_client"], keys, args.production):
+            if not end_to_end(name, command, binaries["example_backend_server"], binaries["example_backend_client"], binaries["keygen"], keys, args.production):
                 return 1
             print(f"PASS backend_{name}_end_to_end")
-            if not end_to_end(name, command, binaries["example_backend_server"], binaries["example_backend_client"], keys, args.production, THREE_STEP):
+            if not end_to_end(name, command, binaries["example_backend_server"], binaries["example_backend_client"], binaries["keygen"], keys, args.production, THREE_STEP):
                 return 1
             print(f"PASS backend_{name}_end_to_end_link_mtus")
     finally:

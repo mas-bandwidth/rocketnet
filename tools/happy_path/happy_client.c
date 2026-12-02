@@ -3,8 +3,8 @@
     Licensed under the GNU Affero General Public License v3.0 or later, or the Más Bandwidth Source License 1.0 (MBSL-1.0). See LICENSE and MBSL.md.
 
     The happy_path client: the real client binary. It mints a development
-    connect token for the server address and server public key (hex) the
-    tool passes, connects over the
+    connect token, sealed under the published development server key the
+    server holds, for the server address the tool passes, connects over the
     portable transport, sends one message on channel 0 for each of the eight
     reliability types, prints the receipt for the three receipt types, then
     disconnects cleanly and exits 0.
@@ -59,39 +59,8 @@ int main( int argc, char ** argv )
         }
     }
 
-    uint8_t server_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    const char * key_hex = argc > 2 ? argv[2] : "";
-    if ( strlen( key_hex ) != 2 * ROCKETNET_SERVER_PUBLIC_KEY_BYTES )
-    {
-        printf( "error: expected the server public key as 64 hex characters\n" );
-        rocketnet_term();
-        return 1;
-    }
-
-    for ( int i = 0; i < ROCKETNET_SERVER_PUBLIC_KEY_BYTES; i++ )
-    {
-        int value = 0;
-        for ( int j = 0; j < 2 && value >= 0; j++ )
-        {
-            const char c = key_hex[2 * i + j];
-            const int nibble = ( c >= '0' && c <= '9' ) ? c - '0' : ( c >= 'a' && c <= 'f' ) ? c - 'a' + 10
-                                                                : ( c >= 'A' && c <= 'F' )   ? c - 'A' + 10
-                                                                                             : -1;
-            value = nibble < 0 ? -1 : value * 16 + nibble;
-        }
-
-        if ( value < 0 )
-        {
-            printf( "error: bad server public key\n" );
-            rocketnet_term();
-            return 1;
-        }
-
-        server_key[i] = (uint8_t) value;
-    }
-
     char connect_token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    if ( rocketnet_create_dev_connect_token( address, NULL, server_key, 30, 10, 1234, EXAMPLE_PROTOCOL_ID, (uint64_t) time( NULL ), NULL, connect_token ) != ROCKETNET_STATUS_OK )
+    if ( rocketnet_create_dev_connect_token( address, NULL, 30, 10, 1234, EXAMPLE_PROTOCOL_ID, (uint64_t) time( NULL ), NULL, connect_token ) != ROCKETNET_STATUS_OK )
     {
         printf( "error: failed to create dev connect token\n" );
         rocketnet_term();

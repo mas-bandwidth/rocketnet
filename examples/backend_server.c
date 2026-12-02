@@ -2,14 +2,16 @@
     RocketNet. Copyright 2026 Más Bandwidth LLC.
     Licensed under the GNU Affero General Public License v3.0 or later, or the Más Bandwidth Source License 1.0 (MBSL-1.0). See LICENSE and MBSL.md.
 
-    Backend server: the server a backend sends clients to. It takes the
-    backend public key from ROCKETNET_SERVER_BACKEND_PUBLIC_KEY (or the
-    published development key in a development build) and listens on
-    127.0.0.1 at the port from --port <n>, else ROCKETNET_EXAMPLE_PORT, else
-    40000. The backend mints each client's token for this server's address and
-    public key, so the server registers both with the backend
-    (PUT /servers/{id}), prints them, and writes them to backend.env as the
-    two environment variables the backends in examples/backend/ read. It
+    Backend server: the server a backend sends clients to. It takes its
+    server key from ROCKETNET_SERVER_SERVER_KEY (or the published development
+    server key in a development build) and listens on 127.0.0.1 at the port
+    from --port <n>, else ROCKETNET_EXAMPLE_PORT, else 40000. The backend
+    mints each client's token for this server's address, sealed under this
+    server's key, which the backend derives from its master key and the
+    server's id (docs/KEYS.md, flow 1), so no key is registered. The server
+    registers its address with the backend (PUT /servers/{id}), prints its
+    address and id, and writes them to backend.env as the two environment
+    variables the backends in examples/backend/ read. It
     echoes each client's message, and exits once a client has disconnected
     (--sessions N: once N clients have come and gone).
 
@@ -161,25 +163,6 @@ static int any_echoed( const struct echo_frame_t * frame )
     return 0;
 }
 
-// standard base64 with padding, the form the backends read keys in
-static void write_base64( const uint8_t * bytes, int count, char * output )
-{
-    static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-    for ( int i = 0; i < count; i += 3, output += 4 )
-    {
-        const uint32_t b = i + 1 < count ? bytes[i + 1] : 0u;
-        const uint32_t c = i + 2 < count ? bytes[i + 2] : 0u;
-        const uint32_t triple = ( (uint32_t) bytes[i] << 16 ) | ( b << 8 ) | c;
-        output[0] = digits[( triple >> 18 ) & 63];
-        output[1] = digits[( triple >> 12 ) & 63];
-        output[2] = i + 1 < count ? digits[( triple >> 6 ) & 63] : '=';
-        output[3] = i + 2 < count ? digits[triple & 63] : '=';
-    }
-
-    *output = '\0';
-}
-
 int main( int argc, char ** argv )
 {
     const char * port = getenv( "ROCKETNET_EXAMPLE_PORT" );
@@ -267,7 +250,7 @@ int main( int argc, char ** argv )
         snprintf( fetch.server_id, sizeof( fetch.server_id ), "example-%ld", port_number );
     }
 
-    // a file left by an earlier run names a key this server does not use
+    // a file left by an earlier run names an address this server does not use
 
     remove( ENV_FILE );
 
@@ -279,9 +262,10 @@ int main( int argc, char ** argv )
     }
 
     // the packet filter is the title's, shared with its clients. A deployment's
-    // server takes its backend's public key through ROCKETNET_SERVER_BACKEND_PUBLIC_KEY
-    // or in config; a production library (ROCKETNET_DEV=0) refuses the
-    // development key at start
+    // server takes its server key through ROCKETNET_SERVER_SERVER_KEY, which
+    // overrides the config, or in config; a production library (ROCKETNET_DEV=0)
+    // refuses the development server key at start, and an all-zero key with
+    // MISSING_KEYS
 
     const uint8_t packet_filter[ROCKETNET_PACKET_FILTER_BYTES] = EXAMPLE_BACKEND_PACKET_FILTER;
     struct rocketnet_server_config_t config;
@@ -317,8 +301,8 @@ int main( int argc, char ** argv )
         config.packets_in_flight = 4096;
     }
 #if ROCKETNET_DEV
-    const uint8_t dev_backend_public_key[] = ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
-    memcpy( config.backend_public_key, dev_backend_public_key, sizeof( dev_backend_public_key ) );
+    const uint8_t dev_server_key[] = ROCKETNET_DEV_SERVER_KEY;
+    memcpy( config.server_key, dev_server_key, sizeof( dev_server_key ) );
 #endif // #if ROCKETNET_DEV
 
     enum rocketnet_status_t status = ROCKETNET_STATUS_OK;
@@ -344,12 +328,11 @@ int main( int argc, char ** argv )
 
     printf( "backend_server: mode=%s transport=%s\n", ROCKETNET_DEV ? "development" : "production", rocketnet_server_transport_name( server ) );
 
-    // a server registers its address and public key with the backend; this
-    // one prints them and writes them as the backend's environment
+    // a server registers its address with the backend under its id; this one
+    // prints both and writes them as the backend's environment. No secret is in
+    // them: the backend derives this server's key from the id
 
     char served_address[ROCKETNET_MAX_ADDRESS_STRING_BYTES];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    char server_public_key_base64[4 * ( ( ROCKETNET_SERVER_PUBLIC_KEY_BYTES + 2 ) / 3 ) + 1];
     if ( !rocketnet_server_ipv4_address( server, served_address, sizeof( served_address ) ) )
     {
         printf( "FAIL: server ipv4 address\n" );
@@ -363,9 +346,6 @@ int main( int argc, char ** argv )
 
         return 1;
     }
-
-    rocketnet_server_public_key( server, server_public_key );
-    write_base64( server_public_key, ROCKETNET_SERVER_PUBLIC_KEY_BYTES, server_public_key_base64 );
 
     FILE * env = fopen( ENV_FILE, "w" );
     if ( !env )
@@ -382,18 +362,18 @@ int main( int argc, char ** argv )
         return 1;
     }
 
-    fprintf( env, "ROCKETNET_BACKEND_SERVER_ADDRESSES=%s\nROCKETNET_BACKEND_SERVER_PUBLIC_KEY=%s\n", served_address, server_public_key_base64 );
+    fprintf( env, "ROCKETNET_BACKEND_SERVER_ADDRESSES=%s\nROCKETNET_BACKEND_SERVER_ID=%s\n", served_address, fetch.server_id );
     fclose( env );
 
     printf( "server listening on %s with protocol id 0x%llx\n", served_address, (unsigned long long) EXAMPLE_PROTOCOL_ID );
     printf( "ROCKETNET_BACKEND_SERVER_ADDRESSES=%s\n", served_address );
-    printf( "ROCKETNET_BACKEND_SERVER_PUBLIC_KEY=%s\n", server_public_key_base64 );
+    printf( "ROCKETNET_BACKEND_SERVER_ID=%s\n", fetch.server_id );
     printf( "server wrote %s for the backend\n", ENV_FILE );
     fflush( stdout );
 
     // register with the backend and fetch the whitelist, on another thread
 
-    snprintf( fetch.registration, sizeof( fetch.registration ), "{\"addresses\":[\"%s\"],\"public_key\":\"%s\"}", served_address, server_public_key_base64 );
+    snprintf( fetch.registration, sizeof( fetch.registration ), "{\"addresses\":[\"%s\"]}", served_address );
     const int sockets_started = rn_cli_http_init();
     rn_cli_lock_init( &fetch.lock );
     struct rn_cli_thread_t fetch_thread;

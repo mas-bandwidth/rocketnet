@@ -21,7 +21,7 @@
 // one message from a portable client. Returns 1 when the message arrived
 static int create_and_prove( const char * label, const char * transport )
 {
-    const uint8_t backend_public_key[] = ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
+    const uint8_t server_key[] = ROCKETNET_DEV_SERVER_KEY;
     struct rocketnet_server_config_t server_config;
     const enum rocketnet_status_t server_config_status = rocketnet_server_default_config( &server_config );
     if ( server_config_status != ROCKETNET_STATUS_OK )
@@ -31,7 +31,7 @@ static int create_and_prove( const char * label, const char * transport )
     }
 
     server_config.protocol_id = EXAMPLE_PROTOCOL_ID;
-    memcpy( server_config.backend_public_key, backend_public_key, sizeof( backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_key ) );
     server_config.transport = transport;
 
     enum rocketnet_status_t server_status = ROCKETNET_STATUS_OK;
@@ -51,7 +51,6 @@ static int create_and_prove( const char * label, const char * transport )
     printf( "%s chose %s\n", label, rocketnet_server_transport_name( server ) );
 
     char server_address[ROCKETNET_MAX_ADDRESS_STRING_BYTES];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
     char connect_token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
     if ( !rocketnet_server_ipv4_address( server, server_address, sizeof( server_address ) ) )
     {
@@ -60,9 +59,7 @@ static int create_and_prove( const char * label, const char * transport )
         return 0;
     }
 
-    rocketnet_server_public_key( server, server_public_key );
-
-    const enum rocketnet_status_t token_status = rocketnet_create_dev_connect_token( server_address, NULL, server_public_key, 30, 10, 1, EXAMPLE_PROTOCOL_ID, (uint64_t) time( NULL ), NULL, connect_token );
+    const enum rocketnet_status_t token_status = rocketnet_create_dev_connect_token( server_address, NULL, 30, 10, 1, EXAMPLE_PROTOCOL_ID, (uint64_t) time( NULL ), NULL, connect_token );
     if ( token_status != ROCKETNET_STATUS_OK )
     {
         printf( "FAIL: connect token: %s\n", rocketnet_status_name( token_status ) );

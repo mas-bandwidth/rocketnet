@@ -39,6 +39,8 @@ def main():
         'crypto_box_seal_open': [ptr, ptr, ull, ptr, ptr],
         'crypto_aead_chacha20poly1305_ietf_encrypt': [ptr, ptr, ptr, ull, ptr, ull, ptr, ptr, ptr],
         'crypto_aead_chacha20poly1305_ietf_decrypt': [ptr, ptr, ptr, ptr, ull, ptr, ull, ptr, ptr],
+        'crypto_aead_xchacha20poly1305_ietf_encrypt': [ptr, ptr, ptr, ull, ptr, ull, ptr, ptr, ptr],
+        'crypto_aead_xchacha20poly1305_ietf_decrypt': [ptr, ptr, ptr, ptr, ull, ptr, ull, ptr, ptr],
     }
     api = []
     for library, prefix in zip(libraries, prefixes):
@@ -98,19 +100,23 @@ def main():
         for side in range(2):
             assert call(side, 'crypto_sign_verify_detached', signature, message, length, pk) == 0
             assert call(side, 'crypto_sign_verify_detached', bad, message, length, pk) == -1
-        for associated in [b'', bytes(range(37))]:
-            nonce = bytes(range(12))
-            encrypted = same('crypto_aead_chacha20poly1305_ietf_encrypt', length + 16,
-                             None, message, length, associated, len(associated), None, nonce, seed)
-            corrupt = encrypted[:-1] + bytes([encrypted[-1] ^ 1])
-            for side in range(2):
-                plain = c.create_string_buffer(max(1, length))
-                written = ull(0)
-                assert call(side, 'crypto_aead_chacha20poly1305_ietf_decrypt', plain, c.byref(written),
-                            None, encrypted, len(encrypted), associated, len(associated), nonce, seed) == 0
-                assert written.value == length and plain.raw[:length] == message
-                assert call(side, 'crypto_aead_chacha20poly1305_ietf_decrypt', plain, c.byref(written),
-                            None, corrupt, len(corrupt), associated, len(associated), nonce, seed) == -1
+        # the packet AEAD (12-byte nonce) and the connect token's seal
+        # (XChaCha20-Poly1305, 24-byte nonce; the token's 72 bytes of
+        # associated data among the lengths above)
+        for aead, nonce_bytes in [('chacha20poly1305', 12), ('xchacha20poly1305', 24)]:
+            for associated in [b'', bytes(range(37)), bytes(range(72))]:
+                nonce = bytes(range(nonce_bytes))
+                encrypted = same(f'crypto_aead_{aead}_ietf_encrypt', length + 16,
+                                 None, message, length, associated, len(associated), None, nonce, seed)
+                corrupt = encrypted[:-1] + bytes([encrypted[-1] ^ 1])
+                for side in range(2):
+                    plain = c.create_string_buffer(max(1, length))
+                    written = ull(0)
+                    assert call(side, f'crypto_aead_{aead}_ietf_decrypt', plain, c.byref(written),
+                                None, encrypted, len(encrypted), associated, len(associated), nonce, seed) == 0
+                    assert written.value == length and plain.raw[:length] == message
+                    assert call(side, f'crypto_aead_{aead}_ietf_decrypt', plain, c.byref(written),
+                                None, corrupt, len(corrupt), associated, len(associated), nonce, seed) == -1
         # Sealed boxes intentionally use fresh ephemeral keys. Compare by
         # opening each side's ciphertext on the other implementation.
         pk, sk = keypairs['box']

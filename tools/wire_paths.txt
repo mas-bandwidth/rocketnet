@@ -97,7 +97,7 @@ sdk/rocketnet_send_budget.h	per-connection send budget accounting
 sdk/rocketnet_send_gather.cpp	the gather orders staged send slots into one-destination runs; it reads each slot's destination and byte count and writes no packet byte
 sdk/rocketnet_send_gather.h	declarations for send_gather.cpp; writes no byte
 sdk/rocketnet_send_queue.h	the per-queue send arithmetic (queue of a destination, packet id, slot of a pointer, claim); no packet byte
-sdk/rocketnet_server.h	server limits (signature-verify budget, token skew)
+sdk/rocketnet_server.h	server limits (token-verify budget, token skew)
 sdk/rocketnet_server_gso.h	Linux UDP segmentation offload for the server socket
 sdk/rocketnet_server_gso_linux.cpp	Linux UDP segmentation offload for the server socket
 sdk/rocketnet_server_iocp.h	Windows IOCP server transport

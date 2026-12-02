@@ -310,7 +310,7 @@ int main( int argc, char ** argv )
         return 1;
     }
 
-    const uint8_t backend_public_key[] = ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
+    const uint8_t server_key[] = ROCKETNET_DEV_SERVER_KEY;
     struct rocketnet_server_config_t config;
     const enum rocketnet_status_t server_config_status = rocketnet_server_default_config( &config );
     if ( server_config_status != ROCKETNET_STATUS_OK )
@@ -328,7 +328,7 @@ int main( int argc, char ** argv )
     }
 
     config.protocol_id = EXAMPLE_PROTOCOL_ID;
-    memcpy( config.backend_public_key, backend_public_key, sizeof( backend_public_key ) );
+    memcpy( config.server_key, server_key, sizeof( server_key ) );
     config.transport = "loopback";
     config.loopback_hub = hub;
 

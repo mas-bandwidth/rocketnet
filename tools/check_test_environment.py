@@ -602,7 +602,7 @@ def main():
         "ROCKETNET_LOG_LEVEL": "4",
         "ROCKETNET_MAX_CLIENTS": "77",
         "ROCKETNET_SERVER_NUM_OS_CPUS": "invalid",
-        "ROCKETNET_SERVER_SECRET_KEY": "x" * 4096,
+        "ROCKETNET_SERVER_SERVER_KEY": "x" * 4096,
         "ROCKETNET_SERVER_IPV4_ADDRESS": "invalid",
         "ROCKETNET_SERVER_IPV6_ADDRESS": "invalid",
         "ROCKETNET_PUBLIC_ADDRESS": "invalid",

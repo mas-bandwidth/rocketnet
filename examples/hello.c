@@ -42,9 +42,9 @@ int main( void )
         return 1;
     }
 
-    // the published development backend key; a real server takes its own backend's key
+    // the published development server key, which rocketnet_create_dev_connect_token seals under; a real server takes its own server key from its backend
 
-    const uint8_t backend_public_key[] = ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
+    const uint8_t server_key[] = ROCKETNET_DEV_SERVER_KEY;
     struct rocketnet_server_config_t server_config;
     const enum rocketnet_status_t server_config_status = rocketnet_server_default_config( &server_config );
     if ( server_config_status != ROCKETNET_STATUS_OK )
@@ -62,7 +62,7 @@ int main( void )
     }
 
     server_config.protocol_id = EXAMPLE_PROTOCOL_ID;
-    memcpy( server_config.backend_public_key, backend_public_key, sizeof( backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = hub;
 
@@ -89,7 +89,6 @@ int main( void )
     }
 
     char server_address[ROCKETNET_MAX_ADDRESS_STRING_BYTES];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
     if ( !rocketnet_server_ipv4_address( server, server_address, sizeof( server_address ) ) )
     {
         printf( "FAIL: server ipv4 address\n" );
@@ -104,8 +103,6 @@ int main( void )
 
         return 1;
     }
-
-    rocketnet_server_public_key( server, server_public_key );
 
     struct rocketnet_client_config_t client_config;
     const enum rocketnet_status_t client_config_status = rocketnet_client_default_config( &client_config );
@@ -134,7 +131,7 @@ int main( void )
         // a backend mints the token in production; this one expires in 30 seconds
 
         char connect_token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-        const enum rocketnet_status_t token_status = rocketnet_create_dev_connect_token( server_address, NULL, server_public_key, 30, 10, client_id, EXAMPLE_PROTOCOL_ID, (uint64_t) time( NULL ), NULL, connect_token );
+        const enum rocketnet_status_t token_status = rocketnet_create_dev_connect_token( server_address, NULL, 30, 10, client_id, EXAMPLE_PROTOCOL_ID, (uint64_t) time( NULL ), NULL, connect_token );
         if ( token_status != ROCKETNET_STATUS_OK )
         {
             printf( "FAIL: connect token: %s\n", rocketnet_status_name( token_status ) );

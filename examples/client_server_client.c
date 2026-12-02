@@ -3,8 +3,9 @@
     Licensed under the GNU Affero General Public License v3.0 or later, or the Más Bandwidth Source License 1.0 (MBSL-1.0). See LICENSE and MBSL.md.
 
     Client/server client: the backend stub and the client in one program. The
-    stub reads the server's address and public key from the key file the
-    server writes, and mints a development connect token for that server. The
+    stub reads the server's address from the key file the server writes, and
+    mints a development connect token for that server, sealed under the
+    published development server key the server holds. The
     client connects over real UDP on 127.0.0.1, sends one reliable-ordered
     message, receives the echo, prints its state changes, disconnects, and
     prints the state that says how the connection ended.
@@ -32,8 +33,9 @@ static void state_changed( void * context, enum rocketnet_client_state_t previou
     printf( "client state: %s -> %s\n", rocketnet_client_state_name( previous ), rocketnet_client_state_name( current ) );
 }
 
-// the key file is "server_public <hex>" then "server_ipv4 <address>"
-static int read_keys( uint8_t * server_public_key, char * address )
+// the key file is "server_ipv4 <address>" and a newline; the newline says the
+// server finished writing it
+static int read_keys( char * address )
 {
     FILE * file = fopen( KEY_FILE, "r" );
     if ( !file )
@@ -41,16 +43,10 @@ static int read_keys( uint8_t * server_public_key, char * address )
         return 0;
     }
 
-    char hex[ROCKETNET_SERVER_PUBLIC_KEY_BYTES * 2 + 1] = "";
-    int ok = fscanf( file, "server_public %64s server_ipv4 %63s", hex, address ) == 2 && strlen( hex ) == sizeof( hex ) - 1;
+    char end = 0;
+    const int ok = fscanf( file, "server_ipv4 %63s%c", address, &end ) == 2 && end == '\n';
 
     fclose( file );
-    for ( int i = 0; ok && i < ROCKETNET_SERVER_PUBLIC_KEY_BYTES; i++ )
-    {
-        unsigned int byte = 0;
-        ok = sscanf( hex + i * 2, "%2x", &byte ) == 1;
-        server_public_key[i] = (uint8_t) byte;
-    }
 
     return ok;
 }
@@ -68,10 +64,9 @@ int main( int argc, char ** argv )
 
     // the server writes the key file once it has started: wait up to 10 seconds for it
 
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
     char address[64];
     const double keys_start = rocketnet_time();
-    while ( !read_keys( server_public_key, address ) )
+    while ( !read_keys( address ) )
     {
         if ( rocketnet_time() - keys_start > 10.0 )
         {
@@ -89,12 +84,13 @@ int main( int argc, char ** argv )
         rocketnet_sleep( 0.05 );
     }
 
-    // a real backend mints the token with its own secret key and hands it to
-    // the client; this stub mints a development token, stamped with Unix time
+    // a real backend mints the token under the server's own server key and
+    // hands it to the client; this stub mints a development token, stamped
+    // with Unix time
 
     const uint64_t protocol_id = EXAMPLE_PROTOCOL_ID + ( wrong_protocol ? 1 : 0 );
     char connect_token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    const enum rocketnet_status_t token_status = rocketnet_create_dev_connect_token( address, NULL, server_public_key, 30, 5, 0x0123456789abcdefull, protocol_id, (uint64_t) time( NULL ), NULL, connect_token );
+    const enum rocketnet_status_t token_status = rocketnet_create_dev_connect_token( address, NULL, 30, 5, 0x0123456789abcdefull, protocol_id, (uint64_t) time( NULL ), NULL, connect_token );
     if ( token_status != ROCKETNET_STATUS_OK )
     {
         printf( "FAIL: connect token: %s\n", rocketnet_status_name( token_status ) );

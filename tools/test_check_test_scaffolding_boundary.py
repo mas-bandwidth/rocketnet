@@ -22,7 +22,6 @@ FIXTURE = {
         "#endif\n"
     ),
     "sdk/rocketnet_connect_token.cpp": (
-        "int rocketnet_box_seal_with_ephemeral(void) { return 0; }\n"
         "int rocketnet_write_connect_token_deterministic(void) { return 0; }\n"
     ),
     "sdk/rocketnet_connection_reset.h": (
@@ -35,8 +34,7 @@ FIXTURE = {
     ),
     "docs/TEST-SCAFFOLDING.md": (
         "`ROCKETNET_DEV` is the one switch. It guards "
-        "`rocketnet_write_connect_token_deterministic`, "
-        "`rocketnet_box_seal_with_ephemeral` and "
+        "`rocketnet_write_connect_token_deterministic` and "
         "`rocketnet_reset_inventory_matches`.\n"
     ),
 }

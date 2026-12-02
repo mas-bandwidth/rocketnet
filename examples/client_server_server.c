@@ -4,10 +4,11 @@
 
     Client/server server: real UDP on 127.0.0.1, at the port from --port <n>,
     else the ROCKETNET_EXAMPLE_PORT environment variable, else 40000. The
-    server writes its address and public key to a key file for the client
-    process, which plays the backend: it mints a development connect token
-    for this server, connects, and sends one reliable-ordered message. The
-    server echoes it and exits after its first client disconnects.
+    server writes its address to a key file for the client process, which
+    plays the backend: it mints a development connect token, sealed under the
+    published development server key this server holds, connects, and sends
+    one reliable-ordered message. The server echoes it and exits after its
+    first client disconnects.
 
     The server runs a 60 Hz frame. By default (--game-threads 1) every server
     call is made on the main thread, one thread at a time. With
@@ -172,7 +173,7 @@ int main( int argc, char ** argv )
     char address[32];
     snprintf( address, sizeof( address ), "127.0.0.1:%ld", port_number );
 
-    // a key file left by an earlier run names keys this server does not use
+    // a key file left by an earlier run names an address this server does not use
 
     remove( KEY_FILE );
 
@@ -183,10 +184,10 @@ int main( int argc, char ** argv )
         return 1;
     }
 
-    // a deployment's server takes its own backend's public key; this one takes
-    // the published development key, whose tokens the client mints
+    // a deployment's server takes its own server key from its backend; this one
+    // takes the published development server key, under which the client mints
 
-    const uint8_t backend_public_key[] = ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
+    const uint8_t server_key[] = ROCKETNET_DEV_SERVER_KEY;
     struct rocketnet_server_config_t config;
     const enum rocketnet_status_t server_config_status = rocketnet_server_default_config( &config );
     if ( server_config_status != ROCKETNET_STATUS_OK )
@@ -203,7 +204,7 @@ int main( int argc, char ** argv )
     }
 
     config.protocol_id = EXAMPLE_PROTOCOL_ID;
-    memcpy( config.backend_public_key, backend_public_key, sizeof( backend_public_key ) );
+    memcpy( config.server_key, server_key, sizeof( server_key ) );
     config.max_clients = MAX_CLIENTS;
     config.transport = "portable";
 
@@ -230,11 +231,10 @@ int main( int argc, char ** argv )
         return 1;
     }
 
-    // a backend learns each server's address and public key; here the key
-    // file carries them to the client. No secret is in it
+    // a backend learns each server's address; here the key file carries it
+    // to the client. No secret is in it
 
     char served_address[ROCKETNET_MAX_ADDRESS_STRING_BYTES];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
     if ( !rocketnet_server_ipv4_address( server, served_address, sizeof( served_address ) ) )
     {
         printf( "FAIL: server ipv4 address\n" );
@@ -248,8 +248,6 @@ int main( int argc, char ** argv )
 
         return 1;
     }
-
-    rocketnet_server_public_key( server, server_public_key );
 
     FILE * keys = fopen( KEY_FILE, "w" );
     if ( !keys )
@@ -266,14 +264,7 @@ int main( int argc, char ** argv )
         return 1;
     }
 
-    fprintf( keys, "server_public " );
-
-    for ( int i = 0; i < ROCKETNET_SERVER_PUBLIC_KEY_BYTES; i++ )
-    {
-        fprintf( keys, "%02x", server_public_key[i] );
-    }
-
-    fprintf( keys, "\nserver_ipv4 %s\n", served_address );
+    fprintf( keys, "server_ipv4 %s\n", served_address );
     fclose( keys );
 
     printf( "server listening on %s with protocol id 0x%llx\n", served_address, (unsigned long long) EXAMPLE_PROTOCOL_ID );
