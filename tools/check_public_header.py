@@ -154,10 +154,10 @@ def check_contract_sentences(text):
     environment = " ".join((ROOT / "docs" / "ENVIRONMENT.md").read_text().split())
     error_line_blocks = [block for block in re.findall(r"(?:^[ \t]*///[^\n]*\n)+", text, flags=re.M) if "one error line" in block]
     facts = network_thread_facts(text, environment) + [
-        ("rocketnet_generate_backend_keypair returns CRYPTO_INIT_FAILED",
-         r"ROCKETNET_STATUS_CRYPTO_INIT_FAILED", doc_before(text, r"rocketnet_generate_backend_keypair\(")),
-        ("rocketnet_generate_server_keypair returns CRYPTO_INIT_FAILED",
-         r"ROCKETNET_STATUS_CRYPTO_INIT_FAILED", doc_before(text, r"rocketnet_generate_server_keypair\(")),
+        ("rocketnet_generate_key returns CRYPTO_INIT_FAILED",
+         r"ROCKETNET_STATUS_CRYPTO_INIT_FAILED", doc_before(text, r"rocketnet_generate_key\(")),
+        ("rocketnet_derive_server_key returns CRYPTO_INIT_FAILED",
+         r"ROCKETNET_STATUS_CRYPTO_INIT_FAILED", doc_before(text, r"rocketnet_derive_server_key\(")),
         ("rocketnet_init's LIVE_ALLOCATIONS needs another thread allocating",
          r"ROCKETNET_STATUS_LIVE_ALLOCATIONS only when another thread", doc_before(text, r"rocketnet_init\(")),
         ("ROCKETNET_CLIENT_TRANSPORT too long is CONFIG_ENV_INVALID",

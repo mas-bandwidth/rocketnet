@@ -110,15 +110,13 @@ static uint64_t next_client_id = 1;
 static enum rocketnet_status_t connect_client( struct rocketnet_server_t * server, struct rocketnet_client_t * client )
 {
     char address[ROCKETNET_MAX_ADDRESS_STRING_BYTES];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
     if ( !rocketnet_server_ipv4_address( server, address, sizeof( address ) ) )
     {
         return ROCKETNET_STATUS_INVALID_ADDRESS;
     }
-    rocketnet_server_public_key( server, server_public_key );
 
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    const enum rocketnet_status_t token_status = rocketnet_create_dev_connect_token( address, NULL, server_public_key, 30, 10, next_client_id++, EXAMPLE_PROTOCOL_ID, (uint64_t) time( NULL ), NULL, token );
+    const enum rocketnet_status_t token_status = rocketnet_create_dev_connect_token( address, NULL, 30, 10, next_client_id++, EXAMPLE_PROTOCOL_ID, (uint64_t) time( NULL ), NULL, token );
     if ( token_status != ROCKETNET_STATUS_OK )
     {
         return token_status;
@@ -197,7 +195,7 @@ int main( void )
     struct rocketnet_server_config_t server_config;
     struct rocketnet_client_config_t client_config;
     size_t server_required = 0, client_required = 0, server_peak = 0, client_peak = 0;
-    const uint8_t backend_public_key[] = ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
+    const uint8_t server_key[] = ROCKETNET_DEV_SERVER_KEY;
 
     enum rocketnet_status_t status = rocketnet_init( NULL, budget_malloc, budget_free );
     if ( status != ROCKETNET_STATUS_OK )
@@ -222,7 +220,7 @@ int main( void )
     }
     server_config.protocol_id = EXAMPLE_PROTOCOL_ID;
     server_config.max_clients = 2;
-    memcpy( server_config.backend_public_key, backend_public_key, sizeof( backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = hub;
 

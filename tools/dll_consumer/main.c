@@ -5,7 +5,7 @@
 
 // A program that sees only rocketnet.h and one prebuilt development library,
 // and calls every function the header declares: the lifecycle and logging
-// setters, the name and status tables, the server's public key and addresses, the development connect token, the
+// setters, the name and status tables, the server's addresses, the key functions, a production connect token, the development connect token, the
 // config refusals (a zeroed config is CONFIG_NOT_INITIALIZED), then a server
 // and a client on 127.0.0.1 through the portable transport with one
 // receipted message each way, the start, abort and finish rules, every stats
@@ -199,20 +199,17 @@ int main( void )
     CHECK( rocketnet_init( NULL, consumer_malloc, consumer_free ) == ROCKETNET_STATUS_OK );
     rocketnet_log_level( ROCKETNET_LOG_LEVEL_ERROR );
 
-    // ---- the backend public key the server verifies tokens with: the
-    // published development key in the development library (its tokens come
-    // from rocketnet_create_dev_connect_token); in a release library, which
-    // refuses the development key, any other backend's key
+    // ---- the server key the server's tokens are sealed under: the published
+    // development key in the development library (its tokens come from
+    // rocketnet_create_dev_connect_token); in a release library, which
+    // refuses the development key, a fresh key from rocketnet_generate_key,
+    // as a host that registers its server's key draws one
 
 #if ROCKETNET_DEV
-    static const uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES] = ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
+    static const uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES] = ROCKETNET_DEV_SERVER_KEY;
 #else
-    uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-
-    for ( int i = 0; i < ROCKETNET_BACKEND_PUBLIC_KEY_BYTES; i++ )
-    {
-        backend_public_key[i] = (uint8_t) ( 0x51 + 3 * i );
-    }
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    CHECK( rocketnet_generate_key( server_key ) == ROCKETNET_STATUS_OK );
 
     static const uint8_t title_packet_filter[ROCKETNET_PACKET_FILTER_BYTES] = { 0x5A, 0x5A, 0x5A, 0x5A };
 #endif // #if ROCKETNET_DEV
@@ -285,8 +282,7 @@ int main( void )
         rocketnet_log_function( NULL, NULL );
     }
 
-    // ---- the server: the backend key set in code; the server makes its own
-    // keypair at create
+    // ---- the server: its server key set in code
 
     struct rocketnet_server_config_t server_config;
     CHECK( rocketnet_server_default_config( &server_config ) == ROCKETNET_STATUS_OK );
@@ -294,7 +290,7 @@ int main( void )
     server_config.protocol_id = PROTOCOL_ID;
     server_config.max_clients = 2;
     server_config.transport = "portable";
-    memcpy( server_config.backend_public_key, backend_public_key, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
 #if !ROCKETNET_DEV
     // a production build needs the title's own packet filter
 
@@ -317,15 +313,8 @@ int main( void )
     CHECK( rocketnet_server_max_clients( server ) == 2 );
     CHECK( rocketnet_server_port( server ) != 0 );
 
-    // ---- the server's own public key (valid from create) and the addresses
-    // it advertises once started: IPv4 only here, bound to 127.0.0.1
-
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t zero_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    memset( server_public_key, 0, sizeof( server_public_key ) );
-    memset( zero_key, 0, sizeof( zero_key ) );
-    rocketnet_server_public_key( server, server_public_key );
-    CHECK( memcmp( server_public_key, zero_key, sizeof( zero_key ) ) != 0 );
+    // ---- the addresses the server advertises once started: IPv4 only here,
+    // bound to 127.0.0.1
 
     char server_address[ROCKETNET_MAX_ADDRESS_STRING_BYTES];
     char expected_address[ROCKETNET_MAX_ADDRESS_STRING_BYTES];
@@ -338,13 +327,50 @@ int main( void )
         CHECK( ipv6_address[0] == '\0' );
     }
 
+    // ---- server keys: a backend derives each server's key from its master
+    // key and the server's id; the same master and id give the same key, and
+    // another id another key. An id of no bytes is refused
+
+    {
+        static const uint8_t id_a[] = { 's', 'e', 'r', 'v', 'e', 'r', '-', 'a' };
+        static const uint8_t id_b[] = { 's', 'e', 'r', 'v', 'e', 'r', '-', 'b' };
+        uint8_t master_key[ROCKETNET_MASTER_KEY_BYTES];
+        uint8_t key_a[ROCKETNET_SERVER_KEY_BYTES];
+        uint8_t key_a_again[ROCKETNET_SERVER_KEY_BYTES];
+        uint8_t key_b[ROCKETNET_SERVER_KEY_BYTES];
+        CHECK( rocketnet_generate_key( master_key ) == ROCKETNET_STATUS_OK );
+        CHECK( rocketnet_derive_server_key( master_key, id_a, (int) sizeof( id_a ), key_a ) == ROCKETNET_STATUS_OK );
+        CHECK( rocketnet_derive_server_key( master_key, id_a, (int) sizeof( id_a ), key_a_again ) == ROCKETNET_STATUS_OK );
+        CHECK( rocketnet_derive_server_key( master_key, id_b, (int) sizeof( id_b ), key_b ) == ROCKETNET_STATUS_OK );
+        CHECK( memcmp( key_a, key_a_again, sizeof( key_a ) ) == 0 );
+        CHECK( memcmp( key_a, key_b, sizeof( key_a ) ) != 0 );
+        CHECK( rocketnet_derive_server_key( master_key, id_a, 0, key_b ) == ROCKETNET_STATUS_INVALID_ARGUMENT );
+    }
+
+    // ---- a production connect token for this server, minted in process
+    // under its server key, as a listen server mints its own client's
+
+    {
+        struct rocketnet_connect_token_config_t token_config;
+        char production_token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
+        CHECK( rocketnet_connect_token_default_config( &token_config ) == ROCKETNET_STATUS_OK );
+        CHECK( rocketnet_create_connect_token( &token_config, production_token ) == ROCKETNET_STATUS_INVALID_ARGUMENT );
+        memcpy( token_config.server_key, server_key, sizeof( token_config.server_key ) );
+        token_config.server_address_ipv4 = server_address;
+        token_config.client_id = CLIENT_ID;
+        token_config.protocol_id = PROTOCOL_ID;
+        token_config.unix_timestamp = (uint64_t) time( NULL );
+        CHECK( rocketnet_create_connect_token( &token_config, production_token ) == ROCKETNET_STATUS_OK );
+        CHECK( strlen( production_token ) == ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 );
+    }
+
 #if ROCKETNET_DEV
-    // ---- a development connect token, a string, for this server's address
-    // and public key
+    // ---- a development connect token, a string, for this server's address,
+    // sealed under the development server key
 
     char connect_token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
 
-    CHECK( rocketnet_create_dev_connect_token( server_address, NULL, server_public_key, 30, 10, CLIENT_ID, PROTOCOL_ID,
+    CHECK( rocketnet_create_dev_connect_token( server_address, NULL, 30, 10, CLIENT_ID, PROTOCOL_ID,
                                                (uint64_t) time( NULL ), NULL, connect_token ) == ROCKETNET_STATUS_OK );
     CHECK( strlen( connect_token ) == ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 );
 #endif // #if ROCKETNET_DEV
@@ -561,7 +587,7 @@ int main( void )
 
     CHECK( rocketnet_client_disconnected( client ) );
 
-    CHECK( rocketnet_create_dev_connect_token( server_address, NULL, server_public_key, 30, 10, CLIENT_ID, PROTOCOL_ID,
+    CHECK( rocketnet_create_dev_connect_token( server_address, NULL, 30, 10, CLIENT_ID, PROTOCOL_ID,
                                                (uint64_t) time( NULL ), NULL, connect_token ) == ROCKETNET_STATUS_OK );
     CHECK( rocketnet_client_connect( client, connect_token ) == ROCKETNET_STATUS_OK );
     while ( rocketnet_client_state( client ) != ROCKETNET_CLIENT_STATE_CONNECTED && rocketnet_time() - wall_start < 30.0 )

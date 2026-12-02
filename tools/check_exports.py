@@ -83,12 +83,12 @@ def source_check(header_path, tests_path):
 # a defined symbol naming any of these in the production archive or shared
 # library is development or test code that reached production.
 DEVELOPMENT_SYMBOL_PARTS = (
-    "_for_test", "network_simulator", "dev_server_secret_key", "dev_backend_secret_key",
+    "_for_test", "network_simulator", "dev_server_key",
     "server_transport_dev_config", "set_test_timestamp", "client_create_testing",
     "test_stall_destroy", "test_bound_port", "create_step_driven_at_timestamp",
     "create_dev_connect_token", "write_test_connect_token", "ack_visit_count",
     "rocketnet_server_iocp_test_", "rocketnet_server_rio_test_",
-    "write_connect_token_deterministic", "box_seal_with_ephemeral",
+    "write_connect_token_deterministic",
     "reset_inventory_matches", "dev_session_sequence_start",
     "rn_message_payload_copy_count", "rocketnet_portable_rx_test_",
     "rocketnet_portable_tx_test_", "rocketnet_platform_socket_set_receive_hook",
@@ -97,8 +97,10 @@ DEVELOPMENT_SYMBOL_PARTS = (
 )
 
 # The production allocator keeps the caller-block path; only the self-allocating
-# create is development code.
-DEVELOPMENT_SYMBOL_EXCEPTIONS = ("rn_arena_create_in_block",)
+# create is development code. The development server key's id is in every
+# build, so a production server and client can refuse the key without holding
+# it (sdk/rocketnet_connect_token.h); only the key itself is development code.
+DEVELOPMENT_SYMBOL_EXCEPTIONS = ("rn_arena_create_in_block", "dev_server_key_id")
 
 
 def development_symbols(defined):
@@ -107,15 +109,15 @@ def development_symbols(defined):
                   and not any(part in symbol for part in DEVELOPMENT_SYMBOL_EXCEPTIONS))
 
 
-def dev_server_secret_key(source_path):
-    """The published development server secret key's 32 bytes, read from its definition."""
+def dev_server_key(source_path):
+    """The published development server key's 32 bytes, read from its definition."""
     text = Path(source_path).read_text()
-    match = re.search(r"rocketnet_dev_server_secret_key\[32\]\s*=\s*\{(.*?)\};", text, flags=re.S)
+    match = re.search(r"rocketnet_dev_server_key\[[A-Z_0-9]+\]\s*=\s*\{(.*?)\};", text, flags=re.S)
     if not match:
-        raise RuntimeError(f"no rocketnet_dev_server_secret_key in {source_path}")
+        raise RuntimeError(f"no rocketnet_dev_server_key in {source_path}")
     key = bytes(int(value, 16) for value in re.findall(r"0x([0-9a-fA-F]{2})", match.group(1)))
     if len(key) != 32:
-        raise RuntimeError(f"rocketnet_dev_server_secret_key in {source_path} is {len(key)} bytes")
+        raise RuntimeError(f"rocketnet_dev_server_key in {source_path} is {len(key)} bytes")
     return key
 
 
@@ -181,14 +183,14 @@ def main():
     production_files = [args.shared, args.archive]
     if args.import_library is not None:
         production_files.append(args.import_library)
-    key_holders = files_holding(dev_server_secret_key(args.connect_token_source), production_files)
+    key_holders = files_holding(dev_server_key(args.connect_token_source), production_files)
     test_stage_holders = files_holding(b"test stage", production_files)
     if missing or extra or unprefixed or "rocketnet_tests" in members or development or key_holders or test_stage_holders:
         if development:
             print("Development or test code in the production library (build with -DROCKETNET_DEV=OFF):",
                   ", ".join(development), file=sys.stderr)
         if key_holders:
-            print("The development server secret key bytes are in:", ", ".join(key_holders), file=sys.stderr)
+            print("The development server key bytes are in:", ", ".join(key_holders), file=sys.stderr)
         if test_stage_holders:
             print("Development constructor-stage logging is in:", ", ".join(test_stage_holders), file=sys.stderr)
         if missing:
