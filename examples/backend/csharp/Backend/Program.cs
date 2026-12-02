@@ -11,12 +11,13 @@
     is version 3: sealed with XChaCha20-Poly1305 under the one server's own
     key, which the backend derives from its master key
     (ROCKETNET_BACKEND_MASTER_KEY) and the server's id. With no master key
-    the backend is in development mode: it seals under the published
-    development server key, which the standard prints, so ANYONE can mint
-    tokens a server using it accepts, and it lets a server register a key
-    of its own over this unauthenticated HTTP. It is for local runs only,
-    and a production server (built with ROCKETNET_DEV=0) refuses the
-    development key at start.
+    it refuses to start, unless ROCKETNET_BACKEND_DEVELOPMENT=1 asks for
+    development mode. Development mode lets a server register a key of its
+    own over this unauthenticated HTTP, and with no master key it seals
+    for any other server under the published development server key, which
+    the standard prints, so ANYONE can mint tokens a server using it
+    accepts. It is for local runs only, and a production server (built with
+    ROCKETNET_DEV=0) refuses the development key at start.
 
     The player signs in with an auth provider (here a mock, Users.cs) and
     sends the ticket to POST /match. The backend checks the ticket, refuses
@@ -59,7 +60,11 @@ catch ( ArgumentException e )
 }
 if ( config.Development )
 {
-    Console.Error.WriteLine( "rocketnet-backend: WARNING: development mode: no ROCKETNET_BACKEND_MASTER_KEY, so tokens are sealed under the published development server key and servers may register their own keys unauthenticated. DEVELOPMENT ONLY: anyone can mint tokens for a server that accepts them. Set ROCKETNET_BACKEND_MASTER_KEY to deploy." );
+    Console.Error.WriteLine( $"rocketnet-backend: WARNING: development mode ({BackendConfig.DevelopmentSetting}=1). DEVELOPMENT ONLY: PUT /servers/{{id}} takes a server key from anyone who can reach it. Never deploy it." );
+    if ( config.MasterKey == null )
+    {
+        Console.Error.WriteLine( "rocketnet-backend: WARNING: no ROCKETNET_BACKEND_MASTER_KEY: a server registered without a key is minted for under the published development server key, so anyone can mint tokens it accepts. A production server (ROCKETNET_DEV=0) refuses that key." );
+    }
 }
 
 // --mint <client id> prints one connect token and exits, instead of serving
@@ -132,6 +137,10 @@ app.MapPut( "/servers/{serverId}", async ( string serverId, HttpRequest request 
     catch ( JsonException e )
     {
         return Results.BadRequest( $"invalid server registration: {e.Message}" );
+    }
+    catch ( KeyRegistrationRefusedException e )
+    {
+        return Results.Text( e.Message, "text/plain; charset=utf-8", statusCode: StatusCodes.Status403Forbidden );
     }
     catch ( ArgumentException e )
     {

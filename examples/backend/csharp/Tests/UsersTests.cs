@@ -179,7 +179,7 @@ static class UsersTests
 
     public static void test_match_routes()
     {
-        BackendConfig config = BackendConfig.Read( name => null, requireServer: false );
+        BackendConfig config = BackendConfig.Read( name => name == BackendConfig.DevelopmentSetting ? "1" : null, requireServer: false );
         // always the last server id in order, so a test picks the server
         ServerRegistry registry = new ServerRegistry( config, max => max - 1 );
         Users users = TestUsers();

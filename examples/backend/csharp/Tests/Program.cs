@@ -341,17 +341,22 @@ static class Tests
                 ["ROCKETNET_BACKEND_SERVER_ID"] = "server-1",
                 ["ROCKETNET_BACKEND_SERVER_ADDRESSES"] = "127.0.0.1:40000,[::1]:40001",
             };
-            if ( !development )
+            if ( development )
+            {
+                values[BackendConfig.DevelopmentSetting] = "1";
+            }
+            else
             {
                 values["ROCKETNET_BACKEND_MASTER_KEY"] = Convert.ToBase64String( masterKey );
             }
             BackendConfig config = BackendConfig.Read( Environment( values ) );
-            Check( config.Development == development, "no ROCKETNET_BACKEND_MASTER_KEY is development mode" );
+            Check( config.Development == development, "development mode is on only when asked for" );
             byte[] serverKey = config.ServerKey( config.ServerId!, null );
             byte[] expectedKey = development ? ConnectToken.DevServerKey : ConnectToken.DeriveServerKey( masterKey, "server-1" );
             Check( serverKey.AsSpan().SequenceEqual( expectedKey ), "the server key is the development key, or derived from the id" );
 
-            byte[] draws = Counting( ConnectToken.NonceBytes + 64, 0x40 );
+            // the two keys, then the nonce
+            byte[] draws = Counting( 64 + ConnectToken.NonceBytes, 0x40 );
             int offset = 0;
             byte[] token = ConnectToken.Generate( config, config.ServerAddresses, serverKey, 0x0123456789abcdef, 1000,
                                                   buffer => { Array.Copy( draws, offset, buffer, 0, buffer.Length ); offset += buffer.Length; }, ConnectToken.Seal );
@@ -362,11 +367,11 @@ static class Tests
                    BinaryPrimitives.ReadUInt64LittleEndian( token.AsSpan( 20 ) ) == 1030 &&
                    BinaryPrimitives.ReadInt32LittleEndian( token.AsSpan( 28 ) ) == 10 &&
                    token[32] == ( ConnectToken.AddressFlagIpv4 | ConnectToken.AddressFlagIpv6 ) &&
-                   token.AsSpan( ConnectToken.OffsetNonce, ConnectToken.NonceBytes ).SequenceEqual( draws.AsSpan( 0, ConnectToken.NonceBytes ) ), "public fields" );
+                   token.AsSpan( ConnectToken.OffsetNonce, ConnectToken.NonceBytes ).SequenceEqual( draws.AsSpan( 64 ) ), "public fields" );
             Check( ConnectToken.Open( token, serverKey, out ConnectTokenPrivate? opened ) == TokenRefusal.None, "the token opens under the server's key" );
             Check( opened!.ClientId == 0x0123456789abcdef &&
-                   opened.ClientToServerKey.Concat( opened.ServerToClientKey ).SequenceEqual( draws.Skip( ConnectToken.NonceBytes ) ) &&
-                   token.AsSpan( ConnectToken.OffsetClientToServerKey, 64 ).SequenceEqual( draws.AsSpan( ConnectToken.NonceBytes ) ), "private block and clear keys" );
+                   opened.ClientToServerKey.Concat( opened.ServerToClientKey ).SequenceEqual( draws.Take( 64 ) ) &&
+                   token.AsSpan( ConnectToken.OffsetClientToServerKey, 64 ).SequenceEqual( draws.AsSpan( 0, 64 ) ), "private block and clear keys" );
             byte[] otherKey = development ? ConnectToken.DeriveServerKey( masterKey, "server-1" ) : ConnectToken.DevServerKey;
             Check( ConnectToken.Open( token, otherKey, out _ ) == TokenRefusal.WrongServerKeyId, "the token does not open under another key" );
         }
@@ -378,17 +383,19 @@ static class Tests
         Dictionary<string, string>[] cases =
         {
             new(),
-            new() { ["ROCKETNET_BACKEND_SERVER_ADDRESSES"] = "127.0.0.1:40000" },
-            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", ["ROCKETNET_BACKEND_PRIVATE_KEY"] = Convert.ToBase64String( new byte[64] ) },
-            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", ["ROCKETNET_BACKEND_SERVER_PUBLIC_KEY"] = Convert.ToBase64String( new byte[32] ) },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s" },
+            new() { ["ROCKETNET_BACKEND_SERVER_ADDRESSES"] = "127.0.0.1:40000", ["ROCKETNET_BACKEND_MASTER_KEY"] = masterKey },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", [BackendConfig.DevelopmentSetting] = "2" },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", [BackendConfig.DevelopmentSetting] = "1", ["ROCKETNET_BACKEND_PRIVATE_KEY"] = Convert.ToBase64String( new byte[64] ) },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", [BackendConfig.DevelopmentSetting] = "1", ["ROCKETNET_BACKEND_SERVER_PUBLIC_KEY"] = Convert.ToBase64String( new byte[32] ) },
             new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", ["ROCKETNET_BACKEND_MASTER_KEY"] = "AAAA" },
             new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", ["ROCKETNET_BACKEND_MASTER_KEY"] = Convert.ToBase64String( new byte[32] ) },
             new() { ["ROCKETNET_BACKEND_SERVER_ID"] = new string( 'x', 65 ), ["ROCKETNET_BACKEND_MASTER_KEY"] = masterKey },
-            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", ["ROCKETNET_BACKEND_PROTOCOL_ID"] = "0" },
-            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", ["ROCKETNET_BACKEND_SERVER_ADDRESSES"] = "127.0.0.1:1,10.0.0.1:1" },
-            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", ["ROCKETNET_BACKEND_PORT"] = "65536" },
-            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", ["ROCKETNET_BACKEND_TOKEN_EXPIRE_SECONDS"] = "0" },
-            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", ["ROCKETNET_BACKEND_TOKEN_TIMEOUT_SECONDS"] = "-1" },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", [BackendConfig.DevelopmentSetting] = "1", ["ROCKETNET_BACKEND_PROTOCOL_ID"] = "0" },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", [BackendConfig.DevelopmentSetting] = "1", ["ROCKETNET_BACKEND_SERVER_ADDRESSES"] = "127.0.0.1:1,10.0.0.1:1" },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", [BackendConfig.DevelopmentSetting] = "1", ["ROCKETNET_BACKEND_PORT"] = "65536" },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", [BackendConfig.DevelopmentSetting] = "1", ["ROCKETNET_BACKEND_TOKEN_EXPIRE_SECONDS"] = "0" },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", [BackendConfig.DevelopmentSetting] = "1", ["ROCKETNET_BACKEND_TOKEN_TIMEOUT_SECONDS"] = "-1" },
         };
         foreach ( Dictionary<string, string> values in cases )
         {
@@ -397,6 +404,54 @@ static class Tests
             catch ( ArgumentException ) { refused = true; }
             Check( refused, $"{{{string.Join( ", ", values.Select( pair => pair.Key + "=" + pair.Value ) )}}} was accepted" );
         }
+    }
+
+    // t19.2 rule 1: development mode only when asked for. With no master key
+    // and no ROCKETNET_BACKEND_DEVELOPMENT=1 the backend refuses to start,
+    // and never falls back to the development key; a host key is taken
+    // only in development mode, with or without a master key
+
+    static void test_development_mode_only_when_asked()
+    {
+        string masterKey = Convert.ToBase64String( MasterKey() );
+        foreach ( string? setting in new[] { null, "", "0" } )
+        {
+            Dictionary<string, string> values = new Dictionary<string, string>();
+            if ( setting != null )
+            {
+                values[BackendConfig.DevelopmentSetting] = setting;
+            }
+            foreach ( bool requireServer in new[] { false, true } )
+            {
+                if ( requireServer )
+                {
+                    values["ROCKETNET_BACKEND_SERVER_ID"] = "s";
+                }
+                bool refused = false;
+                try { BackendConfig.Read( Environment( values ), requireServer ); }
+                catch ( ArgumentException ) { refused = true; }
+                Check( refused, $"no master key and {BackendConfig.DevelopmentSetting}={setting ?? "(unset)"} started" );
+            }
+            values["ROCKETNET_BACKEND_MASTER_KEY"] = masterKey;
+            BackendConfig production = BackendConfig.Read( Environment( values ) );
+            Check( !production.Development, "a master key alone is not development mode" );
+        }
+
+        // a config built by hand with neither still never hands out the development key
+        bool neither = false;
+        try { new BackendConfig().ServerKey( "s", null ); }
+        catch ( ArgumentException ) { neither = true; }
+        Check( neither, "a backend with no master key and no development mode gave a server key" );
+
+        string hostKey = Convert.ToBase64String( Counting( ConnectToken.KeyBytes, 0x20 ) );
+        BackendConfig both = BackendConfig.Read( Environment( new Dictionary<string, string> { ["ROCKETNET_BACKEND_MASTER_KEY"] = masterKey, [BackendConfig.DevelopmentSetting] = "1" } ), requireServer: false );
+        Check( both.Development && both.ServerKey( "s", hostKey ).AsSpan().SequenceEqual( Convert.FromBase64String( hostKey ) ) &&
+               both.ServerKey( "s", null ).AsSpan().SequenceEqual( ConnectToken.DeriveServerKey( MasterKey(), "s" ) ), "development mode with a master key: a host key is taken, else the key is derived" );
+        BackendConfig production2 = BackendConfig.Read( Environment( new Dictionary<string, string> { ["ROCKETNET_BACKEND_MASTER_KEY"] = masterKey } ), requireServer: false );
+        bool refusedHostKey = false;
+        try { production2.ServerKey( "s", hostKey ); }
+        catch ( KeyRegistrationRefusedException ) { refusedHostKey = true; }
+        Check( refusedHostKey, "a host key outside development mode is refused as a key registration (403)" );
     }
 
     static void test_keygen_prints_one_master_key()
@@ -416,7 +471,7 @@ static class Tests
     {
         byte[] masterKey = MasterKey();
         BackendConfig production = BackendConfig.Read( Environment( new Dictionary<string, string> { ["ROCKETNET_BACKEND_MASTER_KEY"] = Convert.ToBase64String( masterKey ) } ), requireServer: false );
-        BackendConfig development = BackendConfig.Read( Environment( new Dictionary<string, string>() ), requireServer: false );
+        BackendConfig development = BackendConfig.Read( Environment( new Dictionary<string, string> { [BackendConfig.DevelopmentSetting] = "1" } ), requireServer: false );
         Check( production.ServerId == null && development.ServerId == null && development.Development && !production.Development, "service starts with an empty registry" );
 
         ServerRegistry registry = new ServerRegistry( production, count => count - 1 );
@@ -468,15 +523,15 @@ static class Tests
 
     static void test_listen_address()
     {
-        BackendConfig config = BackendConfig.Read( Environment( new Dictionary<string, string>() ), requireServer: false );
+        BackendConfig config = BackendConfig.Read( Environment( new Dictionary<string, string> { [BackendConfig.DevelopmentSetting] = "1" } ), requireServer: false );
         Check( config.ListenAddress == "127.0.0.1" && config.ListenAddressIsLoopback, "default listen address is loopback" );
-        config = BackendConfig.Read( Environment( new Dictionary<string, string> { ["ROCKETNET_BACKEND_LISTEN_ADDRESS"] = "0.0.0.0" } ), requireServer: false );
+        config = BackendConfig.Read( Environment( new Dictionary<string, string> { [BackendConfig.DevelopmentSetting] = "1", ["ROCKETNET_BACKEND_LISTEN_ADDRESS"] = "0.0.0.0" } ), requireServer: false );
         Check( config.ListenAddress == "0.0.0.0" && !config.ListenAddressIsLoopback, "explicit listen address is honoured" );
-        config = BackendConfig.Read( Environment( new Dictionary<string, string> { ["ROCKETNET_BACKEND_LISTEN_ADDRESS"] = "::1" } ), requireServer: false );
+        config = BackendConfig.Read( Environment( new Dictionary<string, string> { [BackendConfig.DevelopmentSetting] = "1", ["ROCKETNET_BACKEND_LISTEN_ADDRESS"] = "::1" } ), requireServer: false );
         Check( config.ListenAddress == "::1" && config.ListenAddressIsLoopback, "::1 is loopback" );
         try
         {
-            BackendConfig.Read( Environment( new Dictionary<string, string> { ["ROCKETNET_BACKEND_LISTEN_ADDRESS"] = "not-an-address" } ), requireServer: false );
+            BackendConfig.Read( Environment( new Dictionary<string, string> { [BackendConfig.DevelopmentSetting] = "1", ["ROCKETNET_BACKEND_LISTEN_ADDRESS"] = "not-an-address" } ), requireServer: false );
             Check( false, "a bad listen address is refused" );
         }
         catch ( ArgumentException )
@@ -484,13 +539,13 @@ static class Tests
         }
     }
 
-    // a mint that fails, at any random fill (the nonce, then the two keys)
+    // a mint that fails, at any random fill (the two keys, then the nonce)
     // or at the seal, leaves no key byte in the arrays it filled or in the
     // plain private block it sealed
 
     static void test_failed_mint_wipes_the_keys()
     {
-        BackendConfig config = BackendConfig.Read( Environment( new Dictionary<string, string> { ["ROCKETNET_BACKEND_SERVER_ID"] = "s" } ) );
+        BackendConfig config = BackendConfig.Read( Environment( new Dictionary<string, string> { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", [BackendConfig.DevelopmentSetting] = "1" } ) );
         for ( int fail = 1; fail <= 4; fail++ )
         {
             List<byte[]> handed = new List<byte[]>();
@@ -519,8 +574,8 @@ static class Tests
             }
             Check( threw, $"failure {fail}: the mint did not fail" );
             Check( handed.Count == Math.Min( fail, 3 ), $"failure {fail}: {handed.Count} random fills" );
-            // the first fill is the nonce, which is public; the others are keys
-            foreach ( byte[] key in handed.Skip( 1 ) )
+            // the first two fills are keys; the third is the nonce, which is public
+            foreach ( byte[] key in handed.Take( 2 ) )
             {
                 Check( key.Length == ConnectToken.KeyBytes && key.AsSpan().IndexOfAnyExcept( (byte) 0 ) < 0, $"failure {fail}: a key still holds {Convert.ToHexString( key )}" );
             }
@@ -542,6 +597,7 @@ static class Tests
             ( nameof( test_generated_token_opens ), test_generated_token_opens ),
             ( nameof( test_failed_mint_wipes_the_keys ), test_failed_mint_wipes_the_keys ),
             ( nameof( test_config_refused ), test_config_refused ),
+            ( nameof( test_development_mode_only_when_asked ), test_development_mode_only_when_asked ),
             ( nameof( test_keygen_prints_one_master_key ), test_keygen_prints_one_master_key ),
             ( nameof( test_server_registry ), test_server_registry ),
             ( nameof( test_listen_address ), test_listen_address ),

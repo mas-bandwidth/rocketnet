@@ -392,7 +392,8 @@ namespace RocketNet.Backend
 
         // mints a token for clientId, for one server named by its addresses
         // and its key, created at createTimestamp (unix seconds). random draws
-        // the token nonce, then the two session keys, fresh for every token
+        // the two session keys, then the token nonce, fresh for every token,
+        // in the Go backend's order
 
         public static byte[] Generate( BackendConfig config, string[] serverAddresses, byte[] serverKey, ulong clientId, ulong createTimestamp, Action<byte[]> random, Sealer seal )
         {
@@ -412,9 +413,9 @@ namespace RocketNet.Backend
             {
                 // the session keys travel on in the token; these arrays are
                 // wiped on every exit, a random fill that throws included
-                random( nonce );
                 random( privateFields.ClientToServerKey );
                 random( privateFields.ServerToClientKey );
+                random( nonce );
                 return Write( publicFields, privateFields, serverKey, nonce, seal );
             }
             finally
@@ -425,10 +426,23 @@ namespace RocketNet.Backend
         }
     }
 
+    // a host key registered outside development mode: refused, never stored
+    // (403 on the route, as the Go backend answers)
+
+    internal sealed class KeyRegistrationRefusedException : ArgumentException
+    {
+        public KeyRegistrationRefusedException()
+            : base( "server_key registration is for development only (" + BackendConfig.DevelopmentSetting + "=1): a host registers its key over TLS 1.3 with X25519MLKEM768 and its own authentication (docs/KEYS.md, flow 2); with a master key, register addresses only and the backend derives the key" )
+        {
+        }
+    }
+
     internal sealed class BackendConfig
     {
         // the examples' protocol id (examples/dev_keys.h)
         public const ulong ExampleProtocolId = 0x52434b544e455431;
+
+        public const string DevelopmentSetting = "ROCKETNET_BACKEND_DEVELOPMENT";
 
         public int Port = 8080;
 
@@ -439,11 +453,13 @@ namespace RocketNet.Backend
         public bool ListenAddressIsLoopback => System.Net.IPAddress.IsLoopback( System.Net.IPAddress.Parse( ListenAddress ) );
 
         // with a master key, every server's key is derived from it and the
-        // server's id (production). Without one the backend is in development
-        // mode: a server that registers no key gets the published development
-        // server key, and a server may register a key of its own
+        // server's id. Development mode is on only when
+        // ROCKETNET_BACKEND_DEVELOPMENT=1 asks for it (t19.2 rule 1): then a
+        // server may register a key of its own, and with no master key a
+        // server that registers none gets the published development server
+        // key. With neither, the backend refuses to start
         public byte[]? MasterKey;
-        public bool Development => MasterKey == null;
+        public bool Development;
 
         public ulong ProtocolId = ExampleProtocolId;
         public ulong ExpireSeconds = 30;
@@ -470,8 +486,10 @@ namespace RocketNet.Backend
         // the key of the server serverId: registeredKey when the server's host
         // registered one (development mode only: this example has no
         // authenticated, post-quantum TLS channel to carry it, KEYS.md flow
-        // 2), else derived from the master key (flow 1), else the published
-        // development server key. Throws ArgumentException
+        // 2), else derived from the master key (flow 1), else, in development
+        // mode only, the published development server key. Throws
+        // ArgumentException; KeyRegistrationRefusedException for a host key
+        // outside development mode
 
         public byte[] ServerKey( string serverId, string? registeredKey )
         {
@@ -485,11 +503,19 @@ namespace RocketNet.Backend
             {
                 if ( !Development )
                 {
-                    throw new ArgumentException( "server_key: registering a server key needs an authenticated TLS 1.3 X25519MLKEM768 channel this example does not have, so it is refused when ROCKETNET_BACKEND_MASTER_KEY is set; the backend derives this server's key from its id" );
+                    throw new KeyRegistrationRefusedException();
                 }
                 return Key( registeredKey ) ?? throw new ArgumentException( "server_key is not the base64 of a 32 byte key that is not all zero" );
             }
-            return MasterKey != null ? ConnectToken.DeriveServerKey( MasterKey, id ) : ConnectToken.DevServerKey.AsSpan().ToArray();
+            if ( MasterKey != null )
+            {
+                return ConnectToken.DeriveServerKey( MasterKey, id );
+            }
+            if ( Development )
+            {
+                return ConnectToken.DevServerKey.AsSpan().ToArray();
+            }
+            throw new ArgumentException( "no master key, and not in development mode" );
         }
 
         // reads the config from the environment through getenv, so tests pass
@@ -530,10 +556,29 @@ namespace RocketNet.Backend
                 config.ListenAddress = address.ToString();
             }
 
+            text = getenv( DevelopmentSetting );
+            switch ( text )
+            {
+                case null:
+                case "":
+                case "0":
+                    break;
+                case "1":
+                    config.Development = true;
+                    break;
+                default:
+                    throw new ArgumentException( $"{DevelopmentSetting} is 0 or 1, not \"{text}\"" );
+            }
+
             text = getenv( "ROCKETNET_BACKEND_MASTER_KEY" );
             if ( !string.IsNullOrEmpty( text ) )
             {
                 config.MasterKey = Key( text ) ?? throw new ArgumentException( "ROCKETNET_BACKEND_MASTER_KEY is not the base64 of a 32 byte key that is not all zero (--keygen prints one)" );
+            }
+            else if ( !config.Development )
+            {
+                // a backend never falls back to a development credential on its own
+                throw new ArgumentException( $"ROCKETNET_BACKEND_MASTER_KEY is not set: set it (--keygen prints one), or set {DevelopmentSetting}=1 to run with the published development server key" );
             }
 
             text = getenv( "ROCKETNET_BACKEND_PROTOCOL_ID" );
