@@ -126,7 +126,7 @@ MCReceiveOrder.cfg	MCReceiveOrder.tla	pass	-	check	receiveorder	required	-
 MCReceiveOrderBrokenSlotsAfterKeypair.cfg	MCReceiveOrder.tla	invariant	CheapRefusalsFirst	check	receiveorder	required	-
 MCReceiveOrderBrokenVersionNotFirst.cfg	MCReceiveOrder.tla	invariant	CheapRefusalsFirst	check	receiveorder	required	-
 MCReceiveOrderBrokenTokenManyAddresses.cfg	MCReceiveOrder.tla	invariant	OneUnexpiredMappingPerToken	check	receiveorder	required	-
-MCReceiveOrderBrokenClaimBeforeSignature.cfg	MCReceiveOrder.tla	invariant	ClaimOnlyAfterSignature	check	receiveorder	required	-
+MCReceiveOrderBrokenClaimBeforeOpen.cfg	MCReceiveOrder.tla	invariant	ClaimOnlyAfterOpen	check	receiveorder	required	-
 MCReceiveOrderBrokenClaimOutlivesMapping.cfg	MCReceiveOrder.tla	invariant	ClaimHasMapping	check	receiveorder	required	-
 MCRNDriverSendStaging.cfg	MCRNDriverSendStaging.tla	pass	-	check	rndriversendstaging	required	-
 MCRNDriverSendStagingBrokenDisconnect.cfg	MCRNDriverSendStaging.tla	invariant	StagedDisconnectFlushed	check	rndriversendstaging	required	-
@@ -1270,3 +1270,5 @@ MCRNConnectTokenReachAdmit.cfg	MCRNConnectToken.tla	invariant	NothingAdmitted	ch
 MCRNConnectTokenBrokenAcceptV2.cfg	MCRNConnectToken.tla	invariant	OnlyCurrentVersion	check	connecttoken	required	-
 MCRNConnectTokenBrokenSharedKey.cfg	MCRNConnectToken.tla	invariant	ForThisServer	check	connecttoken	required	-
 MCRNConnectTokenBrokenNoAD.cfg	MCRNConnectToken.tla	invariant	PublicFieldsIntact	check	connecttoken	required	-
+MCTraceRNConnectTokenSelf.cfg	MCTraceRNConnectTokenSelf.tla	pass	-	check	connecttoken	required	-
+MCTraceRNConnectTokenSelfBrokenRewrite.cfg	MCTraceRNConnectTokenSelf.tla	invariant	TraceConsistent	check	connecttoken	required	-

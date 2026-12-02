@@ -9,6 +9,16 @@
 (* the token identifier, key derivation) are the cheap tier and spend no   *)
 (* counted cryptography.                                                   *)
 (*                                                                         *)
+(* Connect token version 3 (standard/TRANSPORT.md t6.4) has no signature:  *)
+(* the rung named "signature" is the token open, the AEAD tag check that  *)
+(* authorizes the request (rocketnet_open_connect_token in                 *)
+(* sdk/rocketnet_connect_token.cpp), and the rung named "seal" is the read *)
+(* of the opened private block inside the same call, where no version 3   *)
+(* refusal lands.  The names stay: they are the PosSignature and PosSeal   *)
+(* constants of every MCReceiveOrder cfg, and the order they pin is the   *)
+(* code's.  "verified" is a token that opened; the failed-signature       *)
+(* budget is the per-source token-verify budget a failed open charges.    *)
+(*                                                                         *)
 (* WorkBudgetOnlyForVerify: the per-update handshake work budget is        *)
 (* charged only by a request that reaches the signature, so a refusal at   *)
 (* a rung above it spends none.  The witness WorkBudgetAtCookie charges    *)
@@ -26,18 +36,17 @@
 (* The claim is split in two.  ClaimCheck, the claim rung, is read-only:   *)
 (* it refuses a second address while another holds the token's claim.      *)
 (* ClaimWrite records the request's address for its token only as the      *)
-(* request passes the signature rung, so a request that proves nothing     *)
-(* writes nothing: ClaimOnlyAfterSignature.  The capacity rung refuses a   *)
-(* full mapping table; the claimfull rung after it refuses a full          *)
-(* request-claim table, the code's claim_can_record check.                 *)
+(* request passes the signature rung (the token open), so a request that   *)
+(* proves nothing writes nothing: ClaimOnlyAfterOpen. The capacity rung    *)
+(* refuses a full mapping table; the claimfull rung after it refuses a     *)
+(* full request-claim table, the code's claim_can_record check.            *)
 (* OneLiveMappingPerToken is the consequence of check and write together:  *)
 (* a token holds at most one live half-open mapping.  MCReceiveOrder adds  *)
 (* the deadline: the claim expires first (ClaimExpire) and the mapping     *)
 (* leaves at the update's sweep (Sweep), and in that window a second       *)
 (* address can take the token, so MCReceiveOrder checks the rule over      *)
-(* unexpired mappings.  The witness ClaimBeforeSignature                   *)
-(* writes at the check rung, the code before the split, and breaks         *)
-(* ClaimOnlyAfterSignature.                                                *)
+(* unexpired mappings. The witness ClaimBeforeOpen writes at the check     *)
+(* rung, the code before the split, and breaks ClaimOnlyAfterOpen.         *)
 (*                                                                         *)
 (* A request from an address holding a half-open mapping for another      *)
 (* token replaces that mapping once it is accepted: the capacity rung      *)
@@ -144,10 +153,10 @@ None == "none"
 MapCap == 2
 ClaimAtRequest == TRUE
 
-\* the rung whose passing writes the claim: the signature, so the write
-\* follows a verified signature (sdk/rocketnet_server_protocol.cpp,
-\* rocketnet_used_token_history_claim_record after
-\* rocketnet_verify_signed_connect_data)
+\* the rung whose passing writes the claim: the signature rung, the token
+\* open, so the write follows a token that opened
+\* (sdk/rocketnet_server_protocol.cpp, rocketnet_used_token_history_claim_record
+\* after rocketnet_open_connect_token)
 ClaimWriteRung == "signature"
 
 \* a replacement releases the replaced half-open mapping's claim
@@ -293,10 +302,11 @@ WorkBudgetOnlyForVerify ==
 \* MCReceiveOrder OneUnexpiredMappingPerToken.
 OneLiveMappingPerToken == \A t \in Tokens : Cardinality({ a \in Addrs : maps[a] = t }) <= 1
 
-\* a request writes the claim table only once its signature has verified:
-\* a request refused at or above the signature rung leaves no claim behind
-\* and never held one.
-ClaimOnlyAfterSignature == claimWritten => verified
+\* a request writes the claim table only once its token has opened: a
+\* request refused at or above the signature rung (the open) leaves no claim
+\* behind and never held one.  Named ClaimOnlyAfterSignature before connect
+\* token version 3.
+ClaimOnlyAfterOpen == claimWritten => verified
 
 \* one token costs at most one verify an update: a request whose token a
 \* request earlier in the update verified and the clientid or slots rung

@@ -503,14 +503,13 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
     const uint8_t * client_ephemeral_public_key = connection_salt + ROCKETNET_CONNECTION_SALT_BYTES;
     const uint8_t * connect_data = client_ephemeral_public_key + ROCKETNET_KEY_BYTES;
 
+    // t6.4 check 1 (proofs/tla/RNConnectToken.tla Admits, the ver conjunct)
+
+    if ( !rocketnet_connect_data_version_is_current( connect_data ) )
     {
-        const uint8_t * p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_VERSION;
-        if ( rocketnet_read_uint32( &p ) != ROCKETNET_WIRE_VERSION )
-        {
-            rocketnet_debug( "server ignored connection request. wrong version" );
-            counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_VERSION]++;
-            return ROCKETNET_SERVER_PROCESS_IGNORED;
-        }
+        rocketnet_debug( "server ignored connection request. wrong version" );
+        counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_VERSION]++;
+        return ROCKETNET_SERVER_PROCESS_IGNORED;
     }
 
     {
@@ -605,15 +604,13 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
         return ROCKETNET_SERVER_PROCESS_IGNORED;
     }
 
-    // t6.4 check 3 (RNConnectToken.tla Admits, the kid conjunct): the token's
-    // server key id is this server's. A plain memcmp, not sodium_memcmp: the
-    // key id is public (it is in every token minted for this server, and is a
-    // hash of the key) and the other operand is the sender's own bytes, so an
-    // early exit leaks nothing. Constant time stays on every comparison
-    // against keyed or stored state (the cookie mac, the token identifier,
-    // the half-open mapping's salt). Not authorization: the open is.
+    // t6.4 check 3 (proofs/tla/RNConnectToken.tla Admits, the kid conjunct): the token's
+    // server key id is this server's (rocketnet_connect_data_names_server_key,
+    // a plain compare of public bytes). Constant time stays on every
+    // comparison against keyed or stored state (the cookie mac, the token
+    // identifier, the half-open mapping's salt). Not authorization: the open is.
 
-    if ( memcmp( connect_data + ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID, server->server_key_id, ROCKETNET_SERVER_KEY_ID_BYTES ) != 0 )
+    if ( !rocketnet_connect_data_names_server_key( connect_data, server->server_key_id ) )
     {
         rocketnet_debug( "server ignored connection request. token is sealed under a different server key" );
         counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_SERVER_KEY]++;

@@ -330,6 +330,15 @@ LAYERS = {
         "reach": ["AtCap"],
         "header_only": True,
     },
+    "connect-token": {
+        "modules": ["RNConnectToken.tla", "TraceRNConnectToken.tla"],
+        "untraced": {},
+        "reach": ["ForgeryAdmitted"],
+        # each record carries every seal on the wire and every admitted
+        # pair, so TLC's time grows faster than the walk: 100 steps a seed
+        # mint every token, fire the plant and stay in budget
+        "steps": 100,
+    },
 }
 
 # The CI shards (ci.yml tla-trace, --shard I/10 with --seeds 1-4; 5, 7, 8 and 9
@@ -353,14 +362,16 @@ LAYERS = {
 # msgx:4, msgxsendruns and gather it took shard 3 near the 120 s job cap
 # (v1.1.55 replays: 97.6 s alone, 123 to 129 s loaded), so it is alone in shard
 # 9 (aws-mut-4, 8f0940371, each shard alone: 9 is 73.9 s, the others 43.8 to
-# 70.7 s).
+# 70.7 s). connect-token is in shard 4 (hetzner2 at 2 cores, loaded, on
+# token-v3-2-tla): shard 4 took 69.9 s without it and 81.5 s with it, and
+# shard 6, the other choice, 97.5 s without it.
 SHARD_SEEDS = range(1, 5)
 SHARDS = [
     ["msgx:1"],
     ["msgx:2", "xdp-replay"],
     ["msgx:3", "gso"],
     ["msgx:4", "msgxsendruns", "gather"],
-    ["xdp-reply-macs:1", "example", "queue-worker"],
+    ["xdp-reply-macs:1", "example", "queue-worker", "connect-token"],
     ["xdp-reply-macs:2", "xdp-reply-macs:3", "iocp-admit", "xdp-receive-ring", "fillphase"],
     ["xdp-reply-macs:4", "xdp-gateway-refresh", "path-probe", "path-probe-retry"],
     ["ackapply", "bank", "receive", "receive-handoff-xdp", "msgxreceivefill", "client-receive-handoff"],

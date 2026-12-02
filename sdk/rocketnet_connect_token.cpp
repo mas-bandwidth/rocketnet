@@ -79,6 +79,34 @@ bool rocketnet_connect_data_pad_is_zero( const uint8_t * connect_data )
     return any == 0;
 }
 
+bool rocketnet_connect_data_version_is_current( const uint8_t * connect_data )
+{
+    // t6.4 check 1 (proofs/tla/RNConnectToken.tla Admits, the ver conjunct: a token of
+    // an earlier version is a Refuse, whatever its seal): the version field is
+    // this wire version. A version 2 token is refused here, before any other
+    // field is read.
+
+    rocketnet_assert( connect_data );
+
+    const uint8_t * p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_VERSION;
+    return rocketnet_read_uint32( &p ) == ROCKETNET_WIRE_VERSION;
+}
+
+bool rocketnet_connect_data_names_server_key( const uint8_t * connect_data, const uint8_t * server_key_id )
+{
+    // t6.4 check 3 (proofs/tla/RNConnectToken.tla Admits, the kid conjunct: another
+    // server's key id is a Refuse): the token's server key id is this
+    // server's. A plain memcmp, not sodium_memcmp: the key id is public (it is
+    // in every token minted for this server, and is a hash of the key) and
+    // the other operand is the sender's own bytes, so an early exit leaks
+    // nothing. Not authorization: the open is.
+
+    rocketnet_assert( connect_data );
+    rocketnet_assert( server_key_id );
+
+    return memcmp( connect_data + ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID, server_key_id, ROCKETNET_SERVER_KEY_ID_BYTES ) == 0;
+}
+
 bool rocketnet_connect_data_names_port_zero( const struct rocketnet_connect_data_t * fields )
 {
     rocketnet_assert( fields );
@@ -110,13 +138,25 @@ void rocketnet_server_key_id( uint8_t * server_key_id, const uint8_t * server_ke
     sodium_memzero( &state, sizeof( state ) );
 }
 
+// The associated data of the seal: connect data bytes 0 to 71 (t6.2). The
+// trace check's plant (ROCKETNET_CONNECT_TOKEN_PLANT, built only into
+// tla_trace_plant_connect_token by tests/tla_trace_connect_token.cpp)
+// is the defect MCRNConnectTokenBrokenNoAD.cfg names: the writer seals and the
+// open opens with no associated data, so a public field rewritten after
+// minting still opens.
+#if defined( ROCKETNET_CONNECT_TOKEN_PLANT )
+#define ROCKETNET_TOKEN_SEAL_AD_BYTES 0
+#else  // #if defined( ROCKETNET_CONNECT_TOKEN_PLANT )
+#define ROCKETNET_TOKEN_SEAL_AD_BYTES ROCKETNET_TOKEN_AD_BYTES
+#endif // #if defined( ROCKETNET_CONNECT_TOKEN_PLANT )
+
 static int rocketnet_write_connect_token_with_nonce( const struct rocketnet_connect_data_t * fields,
                                                      const struct rocketnet_connect_token_private_t * private_fields,
                                                      const uint8_t * server_key,
                                                      const uint8_t * token_nonce,
                                                      uint8_t * token )
 {
-    // the one writer behind both entry points (RNConnectToken.tla Mint): the
+    // the one writer behind both entry points (proofs/tla/RNConnectToken.tla Mint): the
     // connect data with the key id of server_key and the given nonce, then the
     // private block sealed in place under server_key with bytes 0 to 71 as
     // associated data, then the clear keys
@@ -135,7 +175,7 @@ static int rocketnet_write_connect_token_with_nonce( const struct rocketnet_conn
     unsigned long long sealed_bytes = 0;
     if ( crypto_aead_xchacha20poly1305_ietf_encrypt( token + ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK, &sealed_bytes,
                                                      private_block, ROCKETNET_PRIVATE_BLOCK_BYTES,
-                                                     token, ROCKETNET_TOKEN_AD_BYTES,
+                                                     token, ROCKETNET_TOKEN_SEAL_AD_BYTES,
                                                      NULL, token_nonce, server_key ) != 0 ||
          sealed_bytes != ROCKETNET_SEALED_BLOCK_BYTES )
     {
@@ -401,7 +441,7 @@ int rocketnet_open_connect_token( struct rocketnet_connect_token_private_t * out
                                   const uint8_t * connect_data,
                                   const uint8_t * server_key )
 {
-    // t6.4 check 4 (RNConnectToken.tla Admit, the Opens conjunct): the seal
+    // t6.4 check 4 (proofs/tla/RNConnectToken.tla Admit, the Opens conjunct): the seal
     // opens under this server's key, with the token nonce and bytes 0 to 71
     // of the connect data as associated data. A token for another server, or
     // one whose public bytes changed after minting, does not open.
@@ -415,7 +455,7 @@ int rocketnet_open_connect_token( struct rocketnet_connect_token_private_t * out
     if ( crypto_aead_xchacha20poly1305_ietf_decrypt( private_block, &opened_bytes, NULL,
                                                      connect_data + ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK,
                                                      ROCKETNET_SEALED_BLOCK_BYTES,
-                                                     connect_data, ROCKETNET_TOKEN_AD_BYTES,
+                                                     connect_data, ROCKETNET_TOKEN_SEAL_AD_BYTES,
                                                      connect_data + ROCKETNET_CONNECT_DATA_OFFSET_NONCE,
                                                      server_key ) != 0 ||
          opened_bytes != ROCKETNET_PRIVATE_BLOCK_BYTES )

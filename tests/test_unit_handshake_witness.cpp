@@ -1053,7 +1053,7 @@ static void test_token_create_skew_enforced_without_lifetime_cap()
 // (sdk/rocketnet_server_protocol.cpp, rocketnet_used_token_history_claim_can_record
 // at the claim rung, rocketnet_used_token_history_claim_record after
 // rocketnet_open_connect_token; proofs/tla/ReceiveOrder.tla,
-// ClaimOnlyAfterSignature). A request whose seal does not open touches nothing
+// ClaimOnlyAfterOpen). A request whose seal does not open touches nothing
 // in the claim table, so it cannot disturb a live claim either: here the
 // first address holds a live claim on the token (written directly: only a
 // request that reaches its challenge keeps a claim, and such an address then

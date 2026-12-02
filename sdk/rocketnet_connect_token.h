@@ -185,6 +185,19 @@ void rocketnet_read_connect_data( struct rocketnet_connect_data_t * output, cons
  */
 bool rocketnet_connect_data_pad_is_zero( const uint8_t * connect_data );
 
+/** @brief Whether serialized connect data is of this wire version (t6.4 check 1).
+ * @param connect_data [in] Non-NULL ROCKETNET_CONNECT_DATA_BYTES region.
+ * @return True when bytes 0 to 3 are ROCKETNET_WIRE_VERSION, little-endian.
+ */
+bool rocketnet_connect_data_version_is_current( const uint8_t * connect_data );
+
+/** @brief Whether serialized connect data names this server key id (t6.4 check 3).
+ * @param connect_data [in] Non-NULL ROCKETNET_CONNECT_DATA_BYTES region.
+ * @param server_key_id [in] Non-NULL ROCKETNET_SERVER_KEY_ID_BYTES id of this server's key.
+ * @return True when bytes 64 to 71 equal server_key_id.
+ */
+bool rocketnet_connect_data_names_server_key( const uint8_t * connect_data, const uint8_t * server_key_id );
+
 /** @brief Whether any address the connect data flags names port 0.
  * @param fields [in] Non-NULL fields read from a connect token.
  * @return True when the flagged IPv4 or IPv6 server address has port 0, where
