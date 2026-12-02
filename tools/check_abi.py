@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the 1.x C ABI against its recorded baseline, tools/abi_v1.txt.
+"""Check the C ABI (revision 2) against its recorded baseline, tools/abi_v2.txt.
 
 The owner's rule: work on the library must not change compatibility or the
 ABI. So the baseline records every way sdk/rocketnet.h can change it:
@@ -23,8 +23,8 @@ ROCKETNET_MAX_CLIENTS and ROCKETNET_MAX_CHANNELS). The check compiles a small
 C program against the current header that prints the compiled lines, reads
 the declarations from the header text, and fails when a recorded line is
 missing or different (ABI BREAK) or when a line is not recorded (NOT
-RECORDED: a 1.x addition is written into the baseline in the change that adds
-it, so it is reviewed). Within 1.x the baseline only grows.
+RECORDED: an ABI 2 addition is written into the baseline in the change that adds
+it, so it is reviewed). Within ABI 2 the baseline only grows.
 
 Macros not recorded, with the reason: ROCKETNET_H (the include guard),
 ROCKETNET_VERSION, ROCKETNET_VERSION_FULL, _MAJOR, _MINOR, _PATCH (change at
@@ -49,7 +49,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 HEADER = ROOT / "sdk" / "rocketnet.h"
 EXPORTS = ROOT / "tools" / "exports.txt"
-BASELINE = ROOT / "tools" / "abi_v1.txt"
+BASELINE = ROOT / "tools" / "abi_v2.txt"
 
 MACROS_NOT_RECORDED = {"ROCKETNET_H", "ROCKETNET_VERSION", "ROCKETNET_VERSION_FULL", "ROCKETNET_VERSION_MAJOR",
                        "ROCKETNET_VERSION_MINOR", "ROCKETNET_VERSION_PATCH", "ROCKETNET_EXPORT", "ROCKETNET_DEV"}
@@ -296,7 +296,7 @@ def compare(baseline, current):
     """Returns the problems: recorded lines missing or changed, and lines not recorded."""
     recorded, now = set(baseline), set(current)
     problems = ["ABI BREAK: %s (recorded in %s)" % (line, BASELINE.name) for line in baseline if line not in now]
-    problems += ["NOT RECORDED: %s (a 1.x addition is added to %s)" % (line, BASELINE.name)
+    problems += ["NOT RECORDED: %s (an ABI 2 addition is added to %s)" % (line, BASELINE.name)
                  for line in current if line not in recorded]
     return problems
 
@@ -335,9 +335,9 @@ def main():
     current = measured_lines(args.header, args.exports, os.environ.get("CC", "cc"))
     if args.record:
         Path(args.record).write_text(
-            "# The 1.x C ABI of sdk/rocketnet.h on 64-bit targets, default build: exports,\n"
+            "# The C ABI (revision 2) of sdk/rocketnet.h on 64-bit targets, default build: exports,\n"
             "# prototypes, typedefs, struct sizes, field offsets, sizes and types, enumerator\n"
-            "# values and macro values. Checked by tools/check_abi.py; within 1.x lines are\n"
+            "# values and macro values. Checked by tools/check_abi.py; within ABI 2 lines are\n"
             "# only added.\n" + "\n".join(current) + "\n")
         return 0
     problems = compare(read_baseline(args.baseline), current)

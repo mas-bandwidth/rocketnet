@@ -178,7 +178,7 @@ only compile definitions they carry are `ROCKETNET_DEV` and
 `ROCKETNET_MAX_CLIENTS`, the values the library was built with, and
 `ROCKETNET_SHARED` on `RocketNet::rocketnet_shared`. `tools/check_package.py`
 checks all three.
-The Unix shared-library soname follows the major version.
+The Unix shared-library soname is the ABI revision (`ROCKETNET_ABI_SOVERSION`, 2 for 1.4: `librocketnet.so.2`), set independently of the release version.
 Use a separate install prefix for each build configuration. With Visual Studio
 or another multi-config generator, pass `--config Debug` or `--config Release`
 to build/install and select the same configuration in the consumer. A

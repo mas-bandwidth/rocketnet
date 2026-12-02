@@ -4,7 +4,7 @@ This document is the rule for growing a public struct of `sdk/rocketnet.h`
 without breaking a caller compiled against an older header. It is the document
 `docs/ERRORS-AND-LOGGING.md` refers to as `docs/ABI-EVOLUTION.md`.
 
-The SDK's ABI revision is its major version (`ROCKETNET_VERSION_MAJOR`), and
+The SDK's ABI revision (2 for 1.4) is set by `ROCKETNET_ABI_SOVERSION`, and
 the shared library's soname follows it (`CMakeLists.txt`,
 `ROCKETNET_ABI_SOVERSION`). A change this document admits is additive: it keeps
 the major version; any new exports are added to `tools/exports.txt`. A change it does not
@@ -135,9 +135,9 @@ field added to one of them is an incompatible change and bumps the major
 version. `rocketnet_receipt_t` is also the element of an array
 the library hands out, so its stride is part of the ABI.
 
-## 5. The lifecycle API in ABI 1
+## 5. The lifecycle API in ABI 2
 
-The ABI revision is 1 (soname `librocketnet.so.1`).
+The ABI revision is 2 (soname `librocketnet.so.2`).
 Client creation returns a disconnected object and connection begins with
 `rocketnet_client_connect`. Server creation returns a stopped object;
 `rocketnet_server_start`, `rocketnet_server_stop` and
