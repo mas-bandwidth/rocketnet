@@ -21,6 +21,7 @@
 #include "rocketnet_config.h"
 #include "rocketnet_connect_token.h"
 #include "rocketnet_test_seams.h"
+#include "rocketnet_test_vectors.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -219,7 +220,9 @@ static void test_server_transport_create_ex_reports_every_status()
     {
         struct rocketnet_server_transport_config_t config;
         production_config( &config );
-        memcpy( config.server_key, rocketnet_dev_server_key, 32 );
+        // the test vector key is the published development key; a production
+        // library holds only its id
+        memcpy( config.server_key, rocketnet_test_server_key, ROCKETNET_SERVER_KEY_BYTES );
         status = -1;
         check( rocketnet_server_transport_create_internal( &state, "127.0.0.1:12345", &config, 1000.0, &status ) == NULL );
         check( status == ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION );
