@@ -42,7 +42,7 @@ do                                                                              
 // The functional suite also links the development library. Load the separate
 // shared library under test and call its public minter through the exported
 // signature so its token-string contract and error logging remain covered.
-typedef rocketnet_status_t ( *api_polish_dev_minter_t )( const char *, const char *, const uint8_t *, int, int, uint64_t, uint64_t, uint64_t, const uint8_t *, char * );
+typedef rocketnet_status_t ( *api_polish_dev_minter_t )( const char *, const char *, int, int, uint64_t, uint64_t, uint64_t, const uint8_t *, char * );
 typedef void ( *api_polish_dev_set_log_t )( rocketnet_log_function_t, void * );
 
 #if ROCKETNET_DEV
@@ -83,8 +83,6 @@ static api_polish_dev_minter_t api_polish_dev_minter()
 void test_api_polish_dev_token_string()
 {
     api_polish_dev_minter_t create_dev = api_polish_dev_minter();
-    uint8_t server_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    memset( server_key, 0x42, sizeof( server_key ) );
 
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES + 1];
     memset( token, 0x5A, sizeof( token ) );
@@ -93,23 +91,23 @@ void test_api_polish_dev_token_string()
 
     // no address at all: refused and named, nothing written
 
-    rocketnet_check( create_dev( NULL, NULL, server_key, 30, 10, 1, ROCKETNET_DEV_PROTOCOL_ID, 1000, NULL, token ) == ROCKETNET_STATUS_INVALID_ARGUMENT );
+    rocketnet_check( create_dev( NULL, NULL, 30, 10, 1, ROCKETNET_DEV_PROTOCOL_ID, 1000, NULL, token ) == ROCKETNET_STATUS_INVALID_ARGUMENT );
     rocketnet_check( api_polish_dev_error_lines == 1 );
     rocketnet_check( token[0] == 0x5A && token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1] == 0x5A );
 
     // an address that does not parse
 
-    rocketnet_check( create_dev( "not an address", NULL, server_key, 30, 10, 1, ROCKETNET_DEV_PROTOCOL_ID, 1000, NULL, token ) == ROCKETNET_STATUS_INVALID_ADDRESS );
+    rocketnet_check( create_dev( "not an address", NULL, 30, 10, 1, ROCKETNET_DEV_PROTOCOL_ID, 1000, NULL, token ) == ROCKETNET_STATUS_INVALID_ADDRESS );
     rocketnet_check( token[0] == 0x5A );
 
     // a dead lifetime is refused
 
-    rocketnet_check( create_dev( "127.0.0.1:40000", NULL, server_key, 0, 10, 1, ROCKETNET_DEV_PROTOCOL_ID, 1000, NULL, token ) == ROCKETNET_STATUS_INVALID_ARGUMENT );
+    rocketnet_check( create_dev( "127.0.0.1:40000", NULL, 0, 10, 1, ROCKETNET_DEV_PROTOCOL_ID, 1000, NULL, token ) == ROCKETNET_STATUS_INVALID_ARGUMENT );
     rocketnet_check( token[0] == 0x5A );
 
     // the string fills the public buffer exactly, NUL-terminated, nothing past it
 
-    rocketnet_check( create_dev( "127.0.0.1:40000", NULL, server_key, 30, 10, 1, ROCKETNET_DEV_PROTOCOL_ID, 1000, NULL, token ) == ROCKETNET_STATUS_OK );
+    rocketnet_check( create_dev( "127.0.0.1:40000", NULL, 30, 10, 1, ROCKETNET_DEV_PROTOCOL_ID, 1000, NULL, token ) == ROCKETNET_STATUS_OK );
     rocketnet_check( strlen( token ) == ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 );
     rocketnet_check( token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES] == 0x5A );
     api_polish_dev_set_log( NULL, NULL );
@@ -118,7 +116,7 @@ void test_api_polish_dev_token_string()
 // Load the dev library's exported token writer and pin the encoded timeout
 // and expiry fields with the same deterministic timestamp and known keys.
 typedef enum rocketnet_status_t ( *ctv_dev_token_minter_t )( const char * server_address_ipv4, const char * server_address_ipv6,
-                                                             const uint8_t * server_public_key, int expire_seconds,
+                                                             int expire_seconds,
                                                              int timeout_seconds, uint64_t client_id, uint64_t protocol_id,
                                                              uint64_t unix_timestamp, const uint8_t * user_data,
                                                              char * connect_token );
@@ -146,7 +144,7 @@ void test_dev_connect_token_timeout_is_the_named_constant()
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
 
     ctv_dev_token_minter_t create_dev = ctv_dev_token_minter();
-    rocketnet_check( create_dev( "127.0.0.1:40000", NULL, rocketnet_test_server_public_key,
+    rocketnet_check( create_dev( "127.0.0.1:40000", NULL,
                                  ROCKETNET_DEV_CONNECT_TOKEN_EXPIRE_SECONDS, ROCKETNET_DEV_CONNECT_TOKEN_TIMEOUT_SECONDS,
                                  1, ROCKETNET_DEV_PROTOCOL_ID, now, NULL, token_string ) == ROCKETNET_STATUS_OK );
     rocketnet_check( strlen( token_string ) == ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 );
@@ -154,8 +152,12 @@ void test_dev_connect_token_timeout_is_the_named_constant()
 
     struct rocketnet_connect_token_t read_token;
     rocketnet_read_connect_token( &read_token, token );
-    rocketnet_check( rocketnet_verify_signed_connect_data( read_token.connect_data, read_token.signature,
-                                                           rocketnet_dev_backend_public_key ) );
+    // sealed under the published development server key: its key id, and
+    // the seal opens under the key (rocketnet_test_server_key is the same key)
+    rocketnet_check( memcmp( read_token.connect_data + ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID, rocketnet_dev_server_key_id, ROCKETNET_SERVER_KEY_ID_BYTES ) == 0 );
+    struct rocketnet_connect_token_private_t opened;
+    rocketnet_check( rocketnet_open_connect_token( &opened, read_token.connect_data, rocketnet_test_server_key ) );
+    rocketnet_check( opened.client_id == 1 );
 
     struct rocketnet_connect_data_t parsed;
     rocketnet_read_connect_data( &parsed, read_token.connect_data );
@@ -170,11 +172,8 @@ void test_dev_connect_token_timeout_is_the_named_constant()
 void test_dev_token_minting_absent_in_release()
 {
 #if ROCKETNET_FUNCTIONAL_RELEASE_LIBRARY_IS_DEV
-    uint8_t server_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    memcpy( server_key, rocketnet_dev_server_public_key, sizeof( server_key ) );
-
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    rocketnet_check( rocketnet_create_dev_connect_token( "127.0.0.1:40000", NULL, server_key, 30, 10, 1, ROCKETNET_DEV_PROTOCOL_ID, 0, NULL, token ) == ROCKETNET_STATUS_OK );
+    rocketnet_check( rocketnet_create_dev_connect_token( "127.0.0.1:40000", NULL, 30, 10, 1, ROCKETNET_DEV_PROTOCOL_ID, 0, NULL, token ) == ROCKETNET_STATUS_OK );
     rocketnet_check( strlen( token ) == ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 );
 #else
     printf( "release library probe: %s\n", ROCKETNET_RELEASE_LIBRARY_PATH );

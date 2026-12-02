@@ -13,8 +13,8 @@ client profile:
 - The client writes 48 unreliable bytes a frame, and a 32-byte reliable
   message every 8th frame.
 
-Both run the production library (`-DROCKETNET_DEV=OFF`). The server makes a
-real backend keypair and a real connect token.
+Both run the production library (`-DROCKETNET_DEV=OFF`). The server draws a
+real server key and mints a real connect token under it.
 
 Each frame, the client times four windows with a monotonic clock read only
 around the call:

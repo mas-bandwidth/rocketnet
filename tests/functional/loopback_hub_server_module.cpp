@@ -16,11 +16,11 @@
 static struct rocketnet_loopback_hub_t * module_hub = NULL;
 static struct rocketnet_server_t * module_server = NULL;
 
-LOOPBACK_HUB_MODULE_EXPORT int loopback_hub_server_module_start( struct rocketnet_loopback_hub_t ** hub, char * address, int address_bytes, uint8_t * public_key );
+LOOPBACK_HUB_MODULE_EXPORT int loopback_hub_server_module_start( struct rocketnet_loopback_hub_t ** hub, char * address, int address_bytes );
 LOOPBACK_HUB_MODULE_EXPORT int loopback_hub_server_module_update( double time );
 LOOPBACK_HUB_MODULE_EXPORT int loopback_hub_server_module_stop( void );
 
-int loopback_hub_server_module_start( struct rocketnet_loopback_hub_t ** hub, char * address, int address_bytes, uint8_t * public_key )
+int loopback_hub_server_module_start( struct rocketnet_loopback_hub_t ** hub, char * address, int address_bytes )
 {
     // a second copy of the library in this process: its init succeeds only
     // because nothing it holds is shared with the host's or the client's copy
@@ -43,8 +43,8 @@ int loopback_hub_server_module_start( struct rocketnet_loopback_hub_t ** hub, ch
         return 0;
     }
 
-    const uint8_t backend_public_key[] = ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
-    memcpy( config.backend_public_key, backend_public_key, sizeof( backend_public_key ) );
+    const uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES] = ROCKETNET_DEV_SERVER_KEY;
+    memcpy( config.server_key, server_key, sizeof( config.server_key ) );
     config.protocol_id = LOOPBACK_HUB_MODULE_PROTOCOL_ID;
     config.max_clients = 1;
     config.transport = "loopback";
@@ -66,7 +66,6 @@ int loopback_hub_server_module_start( struct rocketnet_loopback_hub_t ** hub, ch
         return 0;
     }
 
-    rocketnet_server_public_key( module_server, public_key );
     *hub = module_hub;
 
     return 1;

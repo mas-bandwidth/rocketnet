@@ -7,11 +7,12 @@
 // for that address, so every request passes the cookie gate and is counted
 // against the budget:
 //
-//   valid   a validly signed token: Ed25519 verify, the sealed private block
-//           opened (X25519), an ephemeral keypair, the connection keys
-//           derived and the challenge sealed. The most a request costs.
-//   forged  a signature that does not verify: the verify alone. What a
-//           forging source that the failed-verify table cannot hold costs.
+//   valid   a validly sealed token: the private block opened under the server
+//           key (XChaCha20-Poly1305), an ephemeral keypair, the connection
+//           keys derived and the challenge sealed. The most a request costs.
+//   forged  a sealed block that does not open (one byte flipped, the key id
+//           still the server's): the token open alone. What a forging source
+//           that the failed-verify table cannot hold costs.
 //
 // The requests are built before the timed window. Time is simulated (1000.0);
 // the wall clock is read only to time the batch.
@@ -103,8 +104,6 @@ static void cost_build_request( uint8_t * request, int index, const struct rocke
     struct rocketnet_connect_token_private_t private_fields;
     memset( &private_fields, 0, sizeof( private_fields ) );
     private_fields.client_id = (uint64_t) index + 1;
-    private_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 
@@ -115,7 +114,7 @@ static void cost_build_request( uint8_t * request, int index, const struct rocke
 
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, NULL, rocketnet_test_salt, rocketnet_test_client_eph_public,
-                                               token.connect_data, token.signature );
+                                               token.connect_data );
 
     const uint64_t cookie_expire = ROCKETNET_TEST_CREATE_TS + 3;
     uint8_t cookie_mac[ROCKETNET_COOKIE_MAC_BYTES];
@@ -126,9 +125,9 @@ static void cost_build_request( uint8_t * request, int index, const struct rocke
 
     if ( forged )
     {
-        const int signature_offset = ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES + ROCKETNET_CONNECTION_SALT_BYTES +
-                                     ROCKETNET_KEY_BYTES + ROCKETNET_CONNECT_DATA_BYTES;
-        request[signature_offset] ^= 1;
+        const int sealed_offset = ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES + ROCKETNET_CONNECTION_SALT_BYTES +
+                                  ROCKETNET_KEY_BYTES + ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK;
+        request[sealed_offset] ^= 1;
     }
 }
 

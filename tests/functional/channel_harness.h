@@ -1173,8 +1173,8 @@ static inline int rocketnet_channel_harness_create_with_config( rocketnet_channe
         goto failed;
     }
 
-    // server protocol, configured with the development keys the token is
-    // signed by (the test vectors are the dev keys)
+    // server protocol, configured with the development server key the token is
+    // sealed under (the test server key is the dev key)
 
     server = &h->server;
     server->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;

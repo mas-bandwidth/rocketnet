@@ -212,25 +212,24 @@ static int lifecycle( const rocketnet_server_transport_config_t & transport_conf
     }
     rocketnet_forbid_xdp_commit();
 
-    uint8_t seed[32], backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES], backend_secret[64];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 
-    for ( int i = 0; i < 32; i++ )
+    for ( int i = 0; i < ROCKETNET_SERVER_KEY_BYTES; i++ )
     {
-        seed[i] = (uint8_t) ( 0x6C ^ i );
+        server_key[i] = (uint8_t) ( 0x6C ^ i );
     }
 
     const uint64_t protocol_id = 0x7A11C1C1E5EED0B1ULL;
     rocketnet_server_config_t server_config;
 
-    if ( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) != ROCKETNET_STATUS_OK ||
-         rocketnet_server_default_config( &server_config ) != ROCKETNET_STATUS_OK )
+    if ( rocketnet_server_default_config( &server_config ) != ROCKETNET_STATUS_OK )
     {
         rocketnet_term();
         return 1;
     }
 
     server_config.protocol_id = protocol_id;
-    memcpy( server_config.backend_public_key, backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     server_config.transport = transport;
     server_config.max_clients = transport_config.max_clients;
     copy_network_threads( server_config, transport_config );
@@ -288,7 +287,7 @@ static int lifecycle( const rocketnet_server_transport_config_t & transport_conf
 
         const char * addresses[] = { address };
         const uint64_t now = (uint64_t) time( NULL );
-        ok = rn_test_server_token_string( backend_secret, server, protocol_id, addresses, 1, 0x4C4946, now, now + 300, 30, NULL, token ) == ROCKETNET_STATUS_OK;
+        ok = rn_test_production_token_string( server_key, protocol_id, addresses, 1, 0x4C4946, now, now + 300, 30, NULL, token ) == ROCKETNET_STATUS_OK;
         client_required = rocketnet_client_required_memory( &client_config );
         client_base = live.load();
         peak.store( client_base );
@@ -671,25 +670,24 @@ static int light_lifecycle( const rocketnet_server_transport_config_t & transpor
     }
     rocketnet_forbid_xdp_commit();
 
-    uint8_t seed[32], backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES], backend_secret[64];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 
-    for ( int i = 0; i < 32; i++ )
+    for ( int i = 0; i < ROCKETNET_SERVER_KEY_BYTES; i++ )
     {
-        seed[i] = (uint8_t) ( 0x6C ^ i );
+        server_key[i] = (uint8_t) ( 0x6C ^ i );
     }
 
     const uint64_t protocol_id = 0x7A11C1C1E5EED0B1ULL;
     rocketnet_server_config_t server_config;
 
-    if ( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) != ROCKETNET_STATUS_OK ||
-         rocketnet_server_light_config( &server_config ) != ROCKETNET_STATUS_OK )
+    if ( rocketnet_server_light_config( &server_config ) != ROCKETNET_STATUS_OK )
     {
         rocketnet_term();
         return 1;
     }
 
     server_config.protocol_id = protocol_id;
-    memcpy( server_config.backend_public_key, backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     server_config.transport = transport;
     server_config.max_clients = transport_config.max_clients;
 
@@ -738,7 +736,7 @@ static int light_lifecycle( const rocketnet_server_transport_config_t & transpor
 
             const char * addresses[] = { address };
             const uint64_t now = (uint64_t) time( NULL );
-            ok = rn_test_server_token_string( backend_secret, server, protocol_id, addresses, 1, 0x4C4946, now, now + 300, 30, NULL, token ) == ROCKETNET_STATUS_OK;
+            ok = rn_test_production_token_string( server_key, protocol_id, addresses, 1, 0x4C4946, now, now + 300, 30, NULL, token ) == ROCKETNET_STATUS_OK;
         }
 
         if ( ok )

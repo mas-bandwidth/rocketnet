@@ -179,8 +179,7 @@ static const uint64_t DESTROY_EARLY_PROTOCOL = 0x44424710C0DE0002ULL;
 
 struct destroy_pair_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
     rocketnet_server_t * server;
     rocketnet_client_t * client;
     double wall_start;
@@ -194,13 +193,13 @@ static void destroy_pair_create( destroy_pair_t * pair, void * context )
     {
         seed[i] = (uint8_t) ( 0x5A ^ i );
     }
-    check( rocketnet_generate_backend_keypair_from_seed( seed, pair->backend_public, pair->backend_secret ) == ROCKETNET_STATUS_OK );
+    rn_test_server_key_from_seed( seed, pair->server_key );
 
     rocketnet_server_config_t server_config;
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = DESTROY_EARLY_PROTOCOL;
     server_config.max_clients = 4;
-    memcpy( server_config.backend_public_key, pair->backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, pair->server_key, sizeof( server_config.server_key ) );
     // transport is left at its default, so the threaded transport order decides.
     enum rocketnet_status_t status = ROCKETNET_STATUS_OK;
     pair->server = rocketnet_server_create( context, "127.0.0.1:0", NULL, &server_config, &status );
@@ -218,7 +217,7 @@ static void destroy_pair_create( destroy_pair_t * pair, void * context )
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( pair->server ) );
     const char * addresses[] = { address };
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    check( rn_test_server_token_string( pair->backend_secret, pair->server, DESTROY_EARLY_PROTOCOL,
+    check( rn_test_production_token_string( pair->server_key, DESTROY_EARLY_PROTOCOL,
                                         addresses, 1, 0xD7001ULL, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
     check( rocketnet_client_connect( pair->client, token ) == ROCKETNET_STATUS_OK );
     check( rocketnet_client_transport_name( pair->client ) != NULL );
