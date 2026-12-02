@@ -15,8 +15,8 @@
 #include "rocketnet.h"
 #include "dev_keys.h"
 
-// the published development backend key, from rocketnet.h (development builds)
-static const uint8_t dev_backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES] = ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
+// the published development server key, from rocketnet.h (development builds)
+static const uint8_t dev_server_key[ROCKETNET_SERVER_KEY_BYTES] = ROCKETNET_DEV_SERVER_KEY;
 
 #include <errno.h>
 #include <inttypes.h>
@@ -800,11 +800,11 @@ int main( int argc, char ** argv )
     struct rocketnet_server_config_t s_cfg;
     struct rocketnet_client_config_t c_cfg;
 
-    // the published development backend key (rocketnet.h) and the examples protocol id (dev_keys.h); the server makes its own keypair at create. A real server brings its own backend key, recommended through ROCKETNET_SERVER_BACKEND_PUBLIC_KEY, or set in code
+    // the published development server key (rocketnet.h), under which rocketnet_create_dev_connect_token seals, and the examples protocol id (dev_keys.h). A real server takes its own server key from its backend, recommended through ROCKETNET_SERVER_SERVER_KEY, or set in code
 
     CHECK( rocketnet_server_default_config( &s_cfg ) == ROCKETNET_STATUS_OK );
     s_cfg.protocol_id = EXAMPLE_PROTOCOL_ID;
-    memcpy( s_cfg.backend_public_key, dev_backend_public_key, sizeof( s_cfg.backend_public_key ) );
+    memcpy( s_cfg.server_key, dev_server_key, sizeof( s_cfg.server_key ) );
     CHECK( rocketnet_client_default_config( &c_cfg ) == ROCKETNET_STATUS_OK );
     s_cfg.max_clients = num_clients;
     s_cfg.transport = c_cfg.transport = transport_name;
@@ -850,9 +850,7 @@ int main( int argc, char ** argv )
     CHECK( server != NULL );
 
     char addr[ROCKETNET_MAX_ADDRESS_STRING_BYTES];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
     CHECK( rocketnet_server_ipv4_address( server, addr, sizeof( addr ) ) );
-    rocketnet_server_public_key( server, server_public_key );
     phase_start = rocketnet_time();
 
     for ( uint64_t c = 0; c < (uint64_t) num_clients; c++ )
@@ -860,7 +858,7 @@ int main( int argc, char ** argv )
         char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
         const time_t token_time = time( NULL );
         CHECK( token_time != (time_t) -1 );
-        CHECK( rocketnet_create_dev_connect_token( addr, NULL, server_public_key, 30, 10, c + 1, EXAMPLE_PROTOCOL_ID, (uint64_t) token_time, NULL, token ) == ROCKETNET_STATUS_OK );
+        CHECK( rocketnet_create_dev_connect_token( addr, NULL, 30, 10, c + 1, EXAMPLE_PROTOCOL_ID, (uint64_t) token_time, NULL, token ) == ROCKETNET_STATUS_OK );
 
         enum rocketnet_status_t create_status_2 = ROCKETNET_STATUS_OK;
         clients[c] = rocketnet_client_create( NULL, &c_cfg, &create_status_2 );

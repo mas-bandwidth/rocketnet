@@ -9,7 +9,7 @@
 // existing-mapping rung takes that answer instead of looking the address up
 // again. Counted through the encryption map's DEV hash count, for three
 // shapes: a first-contact request with no cookie, a cookie-valid request
-// whose signature fails, and a valid request, whose new mapping adds the one
+// whose sealed block does not open, and a valid request, whose new mapping adds the one
 // hash of its insert. The protocol runs on its own, time passed as 1000.0, no
 // socket.
 
@@ -52,9 +52,8 @@ static void request_one_hash_setup( struct request_one_hash_server_t * test )
     server->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     memcpy( server->packet_filter, tag, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( server->backend_public_key, rocketnet_test_backend_public_key, 32 );
-    memcpy( server->server_public_key, rocketnet_test_server_public_key, 32 );
-    memcpy( server->server_secret_key, rocketnet_test_server_secret_key, 32 );
+    memcpy( server->server_key, rocketnet_test_server_key, 32 );
+    memcpy( server->server_key_id, rocketnet_test_server_key_id, 8 );
     check( rocketnet_address_parse( &server->advertised_ipv4, "203.0.113.10:40000" ) );
     memcpy( server->cookie_key, rocketnet_test_cookie_key, 32 );
     server->cookie_lifetime_seconds = 3;
@@ -85,7 +84,7 @@ static void request_one_hash_address( struct rocketnet_address_t * address, int 
 }
 
 // a request around a fresh token: with no cookie (first contact), or with a
-// cookie valid for this address and a signature that verifies or not
+// cookie valid for this address and a seal that opens or not
 
 enum
 {
@@ -96,34 +95,31 @@ enum
 
 static void request_one_hash_build( uint8_t * request, int index, const struct rocketnet_address_t * address, int shape )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields.create_timestamp = (uint64_t) ROCKETNET_TEST_CREATE_TS - 1 - (uint64_t) index;
-    signed_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
-    signed_fields.timeout_seconds = ROCKETNET_TEST_TIMEOUT;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    struct rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields.create_timestamp = (uint64_t) ROCKETNET_TEST_CREATE_TS - 1 - (uint64_t) index;
+    token_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
+    token_fields.timeout_seconds = ROCKETNET_TEST_TIMEOUT;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
     const uint8_t server_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };
-    memcpy( signed_fields.ipv4_address, server_address, 6 );
-    memcpy( signed_fields.server_public_key, rocketnet_test_server_public_key, 32 );
+    memcpy( token_fields.ipv4_address, server_address, 6 );
 
     struct rocketnet_connect_token_private_t private_fields;
     memset( &private_fields, 0, sizeof( private_fields ) );
     private_fields.client_id = (uint64_t) index + 1;
-    private_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 
     uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+    check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
     struct rocketnet_connect_token_t token;
     rocketnet_read_connect_token( &token, token_data );
 
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, NULL, rocketnet_test_salt, rocketnet_test_client_eph_public,
-                                               token.signed_connect_data, token.signature );
+                                               token.connect_data );
     if ( shape == REQUEST_NO_COOKIE )
     {
         return;
@@ -138,9 +134,12 @@ static void request_one_hash_build( uint8_t * request, int index, const struct r
 
     if ( shape == REQUEST_FORGED )
     {
-        const int signature_offset = ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES + ROCKETNET_CONNECTION_SALT_BYTES +
-                                     ROCKETNET_KEY_BYTES + ROCKETNET_SIGNED_CONNECT_DATA_BYTES;
-        request[signature_offset] ^= 1;
+        // the last byte of the sealed block's tag: the seal no longer opens
+
+        const int tag_offset = ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES + ROCKETNET_CONNECTION_SALT_BYTES +
+                               ROCKETNET_KEY_BYTES + ROCKETNET_CONNECT_DATA_BYTES - 1;
+        check( tag_offset == ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES - 1 );
+        request[tag_offset] ^= 1;
     }
 }
 
@@ -187,7 +186,7 @@ static void test_server_request_one_hash()
         check( result == ROCKETNET_SERVER_PROCESS_SEND_COOKIE );
     }
 
-    // a valid cookie and a signature that fails: still the one hash
+    // a valid cookie and a seal that does not open: still the one hash
 
     for ( int i = 0; i < REQUEST_ONE_HASH_REQUESTS; i++ )
     {
@@ -196,7 +195,10 @@ static void test_server_request_one_hash()
         request_one_hash_build( request, 100 + i, &address, REQUEST_FORGED );
         check( request_one_hash_receive( &test, &address, request, &result ) == 1 );
         check( result == ROCKETNET_SERVER_PROCESS_IGNORED );
+        check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == (uint64_t) ( i + 1 ) );
     }
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY] == 0 );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SEALED_MISMATCH] == 0 );
 
     // a valid request: the lookup, and the insert of its new mapping. The
     // same request again finds that mapping on the rung, from the transport's

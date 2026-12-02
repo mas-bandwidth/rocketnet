@@ -165,22 +165,18 @@ int main( int argc, char ** argv )
     struct rocketnet_loopback_hub_t * hub = rocketnet_loopback_hub_create( NULL, num_clients, NULL );
     CHECK( hub );
 
-    uint8_t seed[32];
-    for ( int i = 0; i < 32; i++ )
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    for ( int i = 0; i < ROCKETNET_SERVER_KEY_BYTES; i++ )
     {
-        seed[i] = (uint8_t) ( 0xA5 ^ i );
+        server_key[i] = (uint8_t) ( 0xA5 ^ i );
     }
-
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    CHECK( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
 
     rocketnet_server_config_t server_config;
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = ACK_COST_PROTOCOL;
     server_config.max_clients = num_clients;
     server_config.per_client_send_kbps = ROCKETNET_SEND_KBPS_UNLIMITED;
-    memcpy( server_config.backend_public_key, backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     const uint8_t packet_filter[ROCKETNET_PACKET_FILTER_BYTES] = { 0x3c, 0x91, 0x5e, 0xa7 };
     memcpy( server_config.packet_filter, packet_filter, sizeof( packet_filter ) );
@@ -195,9 +191,6 @@ int main( int argc, char ** argv )
     CHECK( server );
     CHECK( rocketnet_server_start( server ) == ROCKETNET_STATUS_OK );
 
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_server_public_key( server, server_public );
-
     char address[64];
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( server ) );
     const char * addresses[] = { address };
@@ -206,7 +199,7 @@ int main( int argc, char ** argv )
     for ( int i = 0; i < num_clients; i++ )
     {
         uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-        CHECK( rocketnet_write_production_connect_token( backend_secret, server_public, ACK_COST_PROTOCOL, addresses, 1,
+        CHECK( rocketnet_write_production_connect_token( server_key, ACK_COST_PROTOCOL, addresses, 1,
                                                          (uint64_t) ( 0x5EED + i ), 1000, 1ULL << 40, 300, NULL,
                                                          token, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );
         char token_string[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];

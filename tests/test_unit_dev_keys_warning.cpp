@@ -27,6 +27,7 @@
 #include "rocketnet.h"
 #include "rocketnet_client_io.h"
 #include "rocketnet_connect_token.h"
+#include "rocketnet_test_vectors.h"
 #include "../sdk/rocketnet_driver_loopback.h"
 #include "../sdk/rocketnet_memory.h"
 #include "suite_runner.h"
@@ -83,31 +84,29 @@ static void stop_capture()
     rocketnet_log_level( ROCKETNET_LOG_LEVEL_NONE );
 }
 
-// A connect token whose signed server key is the given 32 bytes. The client
-// reads the signed fields at connect, so the signed data is enough.
+// A connect token whose server key id is the id of the given 32-byte server
+// key. The client reads the public fields at connect, so the connect data is
+// enough.
 #if ROCKETNET_DEV
 static void token_with_server_key( uint8_t * token, const uint8_t * server_key )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    signed_fields.create_timestamp = 1;
-    signed_fields.expire_timestamp = 1ULL << 40;
-    signed_fields.timeout_seconds = 300;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
-    signed_fields.ipv4_address[0] = 127;
-    signed_fields.ipv4_address[1] = 0;
-    signed_fields.ipv4_address[2] = 0;
-    signed_fields.ipv4_address[3] = 1;
-    signed_fields.ipv4_address[4] = 0x40;
-    signed_fields.ipv4_address[5] = 0x9c;
-    if ( server_key )
-    {
-        memcpy( signed_fields.server_public_key, server_key, ROCKETNET_KEY_BYTES );
-    }
+    struct rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
+    token_fields.create_timestamp = 1;
+    token_fields.expire_timestamp = 1ULL << 40;
+    token_fields.timeout_seconds = 300;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    token_fields.ipv4_address[0] = 127;
+    token_fields.ipv4_address[1] = 0;
+    token_fields.ipv4_address[2] = 0;
+    token_fields.ipv4_address[3] = 1;
+    token_fields.ipv4_address[4] = 0x40;
+    token_fields.ipv4_address[5] = 0x9c;
+    rocketnet_server_key_id( token_fields.server_key_id, server_key );
     memset( token, 0, ROCKETNET_CONNECT_TOKEN_BYTES );
-    rocketnet_write_signed_connect_data( &signed_fields, token );
+    rocketnet_write_connect_data( &token_fields, token );
 }
 
 static void client_create_and_expect_warn( const uint8_t * server_key, int expect_dev_warn )
@@ -140,11 +139,11 @@ static void client_create_and_expect_warn( const uint8_t * server_key, int expec
 }
 #endif // #if ROCKETNET_DEV
 
-// the published development keys: the development config in a development
-// build; in a production build, which has no development config and no
-// development secret key, the default config with both published public
-// keys, a server secret key, a protocol id and a packet filter of its own,
-// so the development-key check is the refusal the create reaches
+// the published development server key: the development config in a
+// development build; in a production build, which has no development config
+// and no development key compiled in, the default config with the published
+// key (the test vectors carry it), a protocol id and a packet filter of its
+// own, so the development-key check is the refusal the create reaches
 static void dev_warning_server_config( rocketnet_server_transport_config_t * config )
 {
 #if ROCKETNET_DEV
@@ -152,9 +151,7 @@ static void dev_warning_server_config( rocketnet_server_transport_config_t * con
 #else
     rocketnet_server_transport_default_config_current( config );
     memset( config->packet_filter, 0x5A, sizeof( config->packet_filter ) );
-    memcpy( config->backend_public_key, rocketnet_dev_backend_public_key, sizeof( config->backend_public_key ) );
-    memcpy( config->server_public_key, rocketnet_dev_server_public_key, sizeof( config->server_public_key ) );
-    memset( config->server_secret_key, 0x44, sizeof( config->server_secret_key ) );
+    memcpy( config->server_key, rocketnet_test_server_key, sizeof( config->server_key ) );
     config->protocol_id = 1;
 #endif // #if ROCKETNET_DEV
     config->max_clients = ROCKETNET_MAX_CLIENTS;
@@ -240,9 +237,7 @@ static void test_dev_keys_warn_on_every_start()
         dev_warning_server_config( &config );
         config.max_clients = 1;
         config.loopback_hub = rocketnet_test_loopback_hub();
-        memset( config.backend_public_key, 0x42, sizeof( config.backend_public_key ) );
-        memset( config.server_public_key, 0x43, sizeof( config.server_public_key ) );
-        memset( config.server_secret_key, 0x44, sizeof( config.server_secret_key ) );
+        memset( config.server_key, 0x42, sizeof( config.server_key ) );
 
         int status = -1;
         start_capture();
@@ -266,15 +261,13 @@ static void test_dev_keys_warn_on_every_start()
 
     // the client can tell from its token's server key: a development key warns
     {
-        uint8_t dev_key[ROCKETNET_KEY_BYTES];
-        memcpy( dev_key, rocketnet_dev_server_public_key, ROCKETNET_KEY_BYTES );
-        client_create_and_expect_warn( dev_key, 1 );
+        client_create_and_expect_warn( rocketnet_dev_server_key, 1 );
     }
 
     // the client, a non-development server key: no warning line
     {
-        uint8_t prod_key[ROCKETNET_KEY_BYTES];
-        memset( prod_key, 0x52, ROCKETNET_KEY_BYTES );
+        uint8_t prod_key[ROCKETNET_SERVER_KEY_BYTES];
+        memset( prod_key, 0x52, sizeof( prod_key ) );
         client_create_and_expect_warn( prod_key, 0 );
     }
 #endif // #if ROCKETNET_DEV

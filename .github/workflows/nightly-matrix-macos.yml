@@ -284,8 +284,8 @@ jobs:
       - name: Connect token vectors match the standard
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          ./bin/connect_token_vectors "$RUNNER_TEMP/connect_token_v2.json"
-          cmp standard/vectors/connect_token_v2.json "$RUNNER_TEMP/connect_token_v2.json"
+          ./bin/connect_token_vectors "$RUNNER_TEMP/connect_token_v3.json"
+          cmp standard/vectors/connect_token_v3.json "$RUNNER_TEMP/connect_token_v3.json"
 
   package-macos:
     name: macOS package ${{ matrix.option }}

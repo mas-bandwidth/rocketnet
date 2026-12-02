@@ -45,29 +45,26 @@ static void test_client_step_driven_destroy_returns_and_closes_once_without_work
 
     const uint64_t unix_timestamp = ROCKETNET_TEST_CREATE_TS;
 
-    struct rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields.create_timestamp = unix_timestamp;
-    signed_fields.expire_timestamp = unix_timestamp + 30;
-    signed_fields.timeout_seconds = 10;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    struct rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields.create_timestamp = unix_timestamp;
+    token_fields.expire_timestamp = unix_timestamp + 30;
+    token_fields.timeout_seconds = 10;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
 
     const uint8_t server_address[6] = { 127, 0, 0, 1, 0x40, 0x9c };     // 127.0.0.1:40000; the fake transport opens no socket
-    memcpy( signed_fields.ipv4_address, server_address, 6 );
-    memcpy( signed_fields.server_public_key, rocketnet_test_server_public_key, 32 );
+    memcpy( token_fields.ipv4_address, server_address, 6 );
 
     struct rocketnet_connect_token_private_t private_fields;
     memset( &private_fields, 0, sizeof( private_fields ) );
     private_fields.client_id = 1;
-    private_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields.expire_timestamp = unix_timestamp + 30;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token ) );
+    check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token ) );
 
     rocketnet_fake_client_transport_io_t fake = {};
     const double time = 1000.0;

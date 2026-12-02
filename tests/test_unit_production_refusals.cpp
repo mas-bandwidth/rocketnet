@@ -7,7 +7,7 @@
 // server and the client refuse the published test packet filter at create
 // with ROCKETNET_STATUS_TEST_PACKET_FILTER_IN_PRODUCTION, and the client
 // refuses a connect token sealed
-// to the published development server key with
+// under the published development server key (read by its key id) with
 // ROCKETNET_STATUS_DEV_CONNECT_TOKEN_IN_PRODUCTION. A production library
 // refuses always. A
 // development build accepts all of it, so these cases are production only.
@@ -35,31 +35,31 @@
 
 static const uint8_t production_filter[ROCKETNET_PACKET_FILTER_BYTES] = { 0x5A, 0x5A, 0x5A, 0x5A };
 
-static void production_token( uint8_t * token, const uint8_t * server_key )
+static void production_token( uint8_t * token, const uint8_t * server_key_id )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = 1;
-    signed_fields.create_timestamp = 1000;
-    signed_fields.expire_timestamp = 1ULL << 40;
-    signed_fields.timeout_seconds = 300;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
-    signed_fields.ipv4_address[0] = 127;
-    signed_fields.ipv4_address[3] = 1;
-    signed_fields.ipv4_address[4] = 0x40;
-    signed_fields.ipv4_address[5] = 0x9c;
-    memcpy( signed_fields.server_public_key, server_key, ROCKETNET_KEY_BYTES );
+    struct rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = 1;
+    token_fields.create_timestamp = 1000;
+    token_fields.expire_timestamp = 1ULL << 40;
+    token_fields.timeout_seconds = 300;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    token_fields.ipv4_address[0] = 127;
+    token_fields.ipv4_address[3] = 1;
+    token_fields.ipv4_address[4] = 0x40;
+    token_fields.ipv4_address[5] = 0x9c;
+    memcpy( token_fields.server_key_id, server_key_id, ROCKETNET_SERVER_KEY_ID_BYTES );
     memset( token, 0, ROCKETNET_CONNECT_TOKEN_BYTES );
-    rocketnet_write_signed_connect_data( &signed_fields, token );
+    rocketnet_write_connect_data( &token_fields, token );
 }
 
 // Public connect with a complete token string. Every caller here expects the
 // production-value check to refuse before the transport opens.
-static int production_client_connect( const uint8_t * server_key )
+static int production_client_connect( const uint8_t * server_key_id )
 {
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    production_token( token, server_key );
+    production_token( token, server_key_id );
 
     char token_string[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
     check( rocketnet_base64_encode_data( token, sizeof( token ), token_string, sizeof( token_string ) ) == ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 );
@@ -93,7 +93,7 @@ static void test_production_server_refuses_test_packet_filter()
         check( rocketnet_server_default_config( &config ) == ROCKETNET_STATUS_OK );
 
         config.protocol_id = 1;
-        memset( config.backend_public_key, 0x42, sizeof( config.backend_public_key ) );
+        memset( config.server_key, 0x42, sizeof( config.server_key ) );
         config.transport = "loopback";
         config.loopback_hub = rocketnet_test_loopback_hub();
         config.max_clients = 2; // the refusal, not capacity: stay under the suite's RSS bound
@@ -117,9 +117,7 @@ static void test_production_server_refuses_test_packet_filter()
     {
         struct rocketnet_server_transport_config_t config;
         rocketnet_server_transport_default_config_current( &config );
-        memset( config.backend_public_key, 0x42, 32 );
-        memset( config.server_public_key, 0x43, 32 );
-        memset( config.server_secret_key, 0x44, 32 );
+        memset( config.server_key, 0x42, 32 );
         config.protocol_id = 1;
         snprintf( config.transport, sizeof( config.transport ), "%s", "loopback" );
         config.loopback_hub = rocketnet_test_loopback_hub();
@@ -181,9 +179,9 @@ static void test_production_client_refuses_dev_connect_token()
 {
     rocketnet_quiet( true );
 
-    uint8_t dev_key[ROCKETNET_KEY_BYTES];
-    memcpy( dev_key, rocketnet_dev_server_public_key, sizeof( dev_key ) );
-    check( production_client_connect( dev_key ) == ROCKETNET_STATUS_DEV_CONNECT_TOKEN_IN_PRODUCTION );
+    // a production library holds the development key's id, not the key
+
+    check( production_client_connect( rocketnet_dev_server_key_id ) == ROCKETNET_STATUS_DEV_CONNECT_TOKEN_IN_PRODUCTION );
 
     rocketnet_quiet( false );
 }

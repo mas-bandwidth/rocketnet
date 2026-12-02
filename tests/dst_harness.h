@@ -1602,9 +1602,9 @@ static inline void rocketnet_dst_connect_client( rocketnet_dst_world_t * w, int 
 {
     rocketnet_dst_client_t * client = &w->client[index];
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
+    memset( &token_fields, 0, sizeof( token_fields ) );
     memset( &private_fields, 0, sizeof( private_fields ) );
 
     // a new session follows an end a script explains, or none before it
@@ -1629,21 +1629,20 @@ static inline void rocketnet_dst_connect_client( rocketnet_dst_world_t * w, int 
     }
 
     const uint64_t client_id = client->generation * 256 + (uint64_t) index;
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields.create_timestamp = w->unix_ts;
-    signed_fields.expire_timestamp = w->unix_ts + 300;
-    signed_fields.timeout_seconds = ROCKETNET_DST_TOKEN_TIMEOUT_SECONDS;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields.create_timestamp = w->unix_ts;
+    token_fields.expire_timestamp = w->unix_ts + 300;
+    token_fields.timeout_seconds = ROCKETNET_DST_TOKEN_TIMEOUT_SECONDS;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
 
     const uint8_t server_address_bytes[6] = { 203, 0, 113, 10, 0x40, 0x9c };
-    memcpy( signed_fields.ipv4_address, server_address_bytes, 6 );
-    memcpy( signed_fields.server_public_key, rocketnet_test_server_public_key, 32 );
+    memcpy( token_fields.ipv4_address, server_address_bytes, 6 );
     private_fields.client_id = client_id;
     randombytes_buf( private_fields.client_to_server_key, 32 );
     randombytes_buf( private_fields.server_to_client_key, 32 );
 
-    if ( !rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token ) )
+    if ( !rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token ) )
     {
         rocketnet_dst_fail( w, "connect_token", "the token was refused" );
         return;
@@ -2701,9 +2700,8 @@ static inline int rocketnet_dst_world_create( rocketnet_dst_world_t * w, uint64_
     w->server.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
     w->server.send_rate = 10.0;
     memcpy( w->server.packet_filter, rocketnet_test_filter_value, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( w->server.backend_public_key, rocketnet_test_backend_public_key, 32 );
-    memcpy( w->server.server_public_key, rocketnet_test_server_public_key, 32 );
-    memcpy( w->server.server_secret_key, rocketnet_test_server_secret_key, 32 );
+    memcpy( w->server.server_key, rocketnet_test_server_key, 32 );
+    memcpy( w->server.server_key_id, rocketnet_test_server_key_id, 8 );
     randombytes_buf( w->server.cookie_key, ROCKETNET_COOKIE_KEY_BYTES );
     w->server.cookie_lifetime_seconds = 3;
     w->server.handshakes_per_update = ROCKETNET_SERVER_MAX_HANDSHAKES_PER_UPDATE;

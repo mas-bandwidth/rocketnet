@@ -82,8 +82,8 @@ static int standard_timing_and_counters_generate( const char * id, uint8_t * out
             (uint64_t) ROCKETNET_CLIENT_NUM_DISCONNECT_PACKETS,
             (uint64_t) ROCKETNET_ACK_DEBT_THRESHOLD,
             (uint64_t) ROCKETNET_DEFAULT_SERVER_HANDSHAKES_PER_UPDATE,
-            (uint64_t) ROCKETNET_SIGNATURE_VERIFY_FAILURE_BUDGET,
-            (uint64_t) ROCKETNET_SIGNATURE_VERIFY_FAILURE_WINDOW_SECONDS,
+            (uint64_t) ROCKETNET_TOKEN_VERIFY_FAILURE_BUDGET,
+            (uint64_t) ROCKETNET_TOKEN_VERIFY_FAILURE_WINDOW_SECONDS,
         };
         const int count = (int) ( sizeof( defaults ) / sizeof( defaults[0] ) );
         if ( capacity < count * 8 )
@@ -135,63 +135,7 @@ static const rn_standard_vector_t standard_timing_and_counters_table[] = {
     RN_STANDARD_VECTOR( "t17.timing-defaults", "0a0000000000000005000000000000000a000000000000000300000000000000"
                                                "3c000000000000000a000000000000000a000000000000000100000000000000"
                                                "10000000000000005a000000000000000a00000000000000" ),
-    RN_STANDARD_VECTOR( "t18.counter-registry",
-                        "8472d40203000064f915d0000000ed4bcc7f000000d0a5f5ee000000a0f3313d000000b6f1b51a00"
-                        "0000c4cd1cf70000007b0a16790300009f6c53a8000800f4318ea9010800e9bb27a7010800e2b441"
-                        "47000800a6f4da6d0008008fbe1858000800078a62f3000800381e6d9d00080074ad3d54000800d9"
-                        "133a06000800867d97ae010800f2c0a831000800b054ce7a000800765c65f4000800c63a5e6b0008"
-                        "0083ac9718000800392db38a000800cab35227000800d44833550008002d7185d40008009e6881e9"
-                        "000800bc8fa1e80108003c90b3080008008d404106030000dda2ee3d002000785d386600200044c9"
-                        "d6310020000e509b5200200012666f95012000104e2af9002000c38d493f0020002dcb1de3012000"
-                        "142d6274030000dd093874012900a718c3610029007d7e1478002900239fe39f002900e4d57b2200"
-                        "29000ead34f4012900edc0b2220300005882f200013000e45a4fd7003000a0c9d1a9003000eed15a"
-                        "44003000036293d90030003236a2080130000f0d2e81030000eac25dfe013700a2a8d3d100370032"
-                        "33cd4e003700ac2292170037004568ca46003700b7e22fb2013700aa41977f010000e816ddd10100"
-                        "00ce68d7b201000082b49c08000000462ea274010000aa0cf9d400000083bb10c200000090a27292"
-                        "0100004a5a6ef50100004114e7e901000005ef7afd03000041c7d87901480093c7db0b004800390d"
-                        "a1710148004e9794f8030000c8f0edd4014c00d5c9a8e0004c00d1506eb9004c00ef2550d4004c00"
-                        "e4bc5985014c004a2735c20300001427179100520081ecdf6c00520085605f2c00520028d57e9100"
-                        "520002c694a60300009cf448b7015700590f01f8005700f36f06860057003d948096005700900e20"
-                        "d4015700579ee834030000af3ffc5c015d000af39798005d002aaa4800005d00d4c63f68005d00ac"
-                        "22c8ca015d0039ab6d3b030000e56b749901630080f25098006300bcfdcd35006300e2f890b50063"
-                        "0093ae2e5f016300704aeeba002900ae736c4b002900bdbdd030003000298bcc0a003000bbaf99b0"
-                        "0037007f4a291100370048125558030000ec98a5af006f00e982820e016f004bddb835006f0011fb"
-                        "6fa7006f00afcad64a006f00c0d9e357006f001a2f7e36006f00ca9866b0016f00edf37c75010000"
-                        "500c6ade000000fa02eca4005700c84be01e005700836c6012005d000732aa00005d008124966700"
-                        "63004d51b5f9006300be45d6100300005852df2f0180000edc53ed008000a51ca687008000ef8c72"
-                        "ea008000018c3c770080003c00083b008000549bf77f0180009fc827da01000032bd593400000020"
-                        "8d29eb0029001f85bd3d003000952e8fa2003700146d25e0006f00da2fc91f005700fd2fafea005d"
-                        "009bd7db8e006300364c15f1008000b81100f30000003bc4a0c50000007ed194cb000000c935a956"
-                        "000000958442e900480087ed875f0000006130e850000000c9577e8600080072480e32000800e3c7"
-                        "97df00000041af4dad0000001205760d0200005c34ae7c000000dd1ac85c000000ea22624a020000"
-                        "6e2d52bb0000006859e828000000a1b5721800000055a4ca83000000d28aa748000000fea38fb702"
-                        "0000fd92bd5f020000bc1109050000002a62770c000000286577120100009fad6596020000c22fdb"
-                        "2c0020006bc6a44102000088edb156000000d692db95000000d76a4df9000000eb037f4900000011"
-                        "1a37e10000009c475ee70000008c5c0526010000445bfe0f000000ff64f7fa010000754f7d3a0000"
-                        "00b1eb078c000000e9539e77000000b9172c0700000034b485d8000000b0cb42af010000bdb0385c"
-                        "0100009f8d1dfd000000bea9a8b8004c0022203fb10052006ac070be0008008b6d57dc000000bf7a"
-                        "1aaf0100009b861b950100007987fe4c010000f984f06e010000251195dc000000dfffa197010000"
-                        "7e014fa10000001d39f161010000ab9fe25c0000007d984f4e00000058b60b73000000f925ca2400"
-                        "0000509a50f50000000a0426b7000000dd1a0477000000ee4e501b00000037af52db0000007a3193"
-                        "2200000079b815e7000000395ff812000000a458a7b300000098214ffa00200049b0ba620008003a"
-                        "68d424000000da288aa6000000d35cc1a10000002d172e45000000b992871d000000e3127afb0000"
-                        "0043671159010000518b57c4000000b257b63d0000006549cc1d0100003cc1dc99010000a2dc5f4e"
-                        "0100002d5177640100002e8dcfce0000004d0fe9bf0000007201670e000000a4dca24d010000cef0"
-                        "27500100003198e4c3000000e49c376b00000068092ee50000000fc948b4010000821f856d010000"
-                        "d2cbe0040100008c7305280000000b08c6d9000000186220fd0000003f541685000000d6b36f4700"
-                        "0000a7b83d120100009bd60df401000011ae544d01000034c78656000000debdd713000000de1bfe"
-                        "8a0100000a8a1e7f010000781a4f7d010000466a5194000000afa79e560100008b787af1000000f6"
-                        "62a5c4010000b1a18538000000989fb0ca000000d96dc232000000d60807de0000009608d9fc0100"
-                        "009ccefc4d010000c651bf7f01000000b0c89c010000da8a2b5101000037df03d70100001c31f257"
-                        "000000d41f4d66000000697daed0010000054cede00000002a63c3160000006f546f12000000625c"
-                        "6305000000a1e90dd30000002c798ccf010000830eee6b00000086ee149c000000da282cb9000000"
-                        "9fba380a000000c1131fae000000ad332a9801000067059ade000000d20ca4a8000000485b6f9600"
-                        "000011006a390000002a8985220000008b6394cc000000dd5b1fd00100004a275c4400000065b8a7"
-                        "430100006e8685b7030000de1bdd800025015961eb790025014761afd4002501d6ac478700250126"
-                        "58e6cf00250135f7c25400250171294e4a00250123ac0a080025019a4d5ac7012501266fab790020"
-                        "00e35666440300007be2d00e0130010d301326003001a6e693bf003001780ea713003001761a1fc8"
-                        "003001d1196dff013001265eb577010000122578db0100006de075be000000ed51e25f010000fa24"
-                        "8d97012501" ),
+    RN_STANDARD_VECTOR( "t18.counter-registry", "8472d40203000064f915d0000000ed4bcc7f000000d0a5f5ee000000a0f3313d000000b6f1b51a000000c4cd1cf70000007b0a16790300009f6c53a8000800f4318ea9010800e9bb27a7010800e2b44147000800a6f4da6d0008008fbe1858000800078a62f3000800381e6d9d00080074ad3d54000800d9133a06000800867d97ae010800f2c0a831000800b054ce7a000800765c65f4000800c63a5e6b00080083ac9718000800392db38a000800cab35227000800d44833550008002d7185d40008009e6881e9000800bc8fa1e80108003c90b3080008008d404106030000dda2ee3d002000785d386600200044c9d6310020000e509b5200200012666f95012000104e2af9002000c38d493f0020002dcb1de3012000142d6274030000dd093874012900a718c3610029007d7e1478002900239fe39f002900e4d57b220029000ead34f4012900edc0b2220300005882f200013000e45a4fd7003000a0c9d1a9003000eed15a44003000036293d90030003236a2080130000f0d2e81030000eac25dfe013700a2a8d3d10037003233cd4e003700ac2292170037004568ca46003700b7e22fb2013700aa41977f010000e816ddd1010000ce68d7b201000082b49c08000000462ea274010000aa0cf9d400000083bb10c200000090a272920100004a5a6ef50100004114e7e901000005ef7afd03000041c7d87901480093c7db0b004800390da1710148004e9794f8030000c8f0edd4014c00d5c9a8e0004c00d1506eb9004c00ef2550d4004c00e4bc5985014c004a2735c20300001427179100520081ecdf6c00520085605f2c00520028d57e9100520002c694a60300009cf448b7015700590f01f8005700f36f06860057003d948096005700900e20d4015700579ee834030000af3ffc5c015d000af39798005d002aaa4800005d00d4c63f68005d00ac22c8ca015d0039ab6d3b030000e56b749901630080f25098006300bcfdcd35006300e2f890b500630093ae2e5f016300704aeeba002900ae736c4b002900bdbdd030003000298bcc0a003000bbaf99b00037007f4a291100370048125558030000ec98a5af006f00e982820e016f004bddb835006f0011fb6fa7006f00afcad64a006f00c0d9e357006f001a2f7e36006f00ca9866b0016f00edf37c75010000500c6ade000000fa02eca4005700c84be01e005700836c6012005d000732aa00005d00812496670063004d51b5f9006300be45d6100300005852df2f0180000edc53ed008000a51ca687008000ef8c72ea008000018c3c770080003c00083b008000549bf77f0180009fc827da01000032bd5934000000208d29eb0029001f85bd3d003000952e8fa2003700146d25e0006f00da2fc91f005700fd2fafea005d009bd7db8e006300364c15f1008000b81100f30000003bc4a0c50000007ed194cb000000c935a956000000958442e900480087ed875f0000006130e850000000c9577e8600080023a17c24000800e3c797df00000041af4dad0000001205760d0200005c34ae7c000000dd1ac85c000000ea22624a0200006e2d52bb0000006859e828000000a1b5721800000055a4ca83000000d28aa748000000fea38fb7020000fd92bd5f020000bc1109050000002a62770c000000286577120100009fad6596020000c22fdb2c0020006bc6a44102000088edb156000000d692db95000000d76a4df9000000eb037f49000000111a37e10000009c475ee70000008c5c0526010000445bfe0f000000ff64f7fa010000754f7d3a000000b1eb078c000000e9539e77000000b9172c0700000034b485d8000000b0cb42af010000bdb0385c0100009f8d1dfd000000bea9a8b8004c0022203fb10052006ac070be0008008b6d57dc000000bf7a1aaf0100009b861b950100007987fe4c010000f984f06e010000251195dc000000dfffa1970100007e014fa10000001d39f161010000ab9fe25c0000007d984f4e00000058b60b73000000f925ca24000000509a50f50000000a0426b7000000dd1a0477000000ee4e501b00000037af52db0000007a31932200000079b815e7000000395ff812000000a458a7b300000098214ffa00200049b0ba620008003a68d424000000da288aa6000000d35cc1a10000002d172e45000000b992871d000000e3127afb00000043671159010000518b57c4000000b257b63d0000006549cc1d0100003cc1dc99010000a2dc5f4e0100002d5177640100002e8dcfce0000004d0fe9bf0000007201670e000000a4dca24d010000cef027500100003198e4c3000000e49c376b00000068092ee50000000fc948b4010000821f856d010000d2cbe0040100008c7305280000000b08c6d9000000186220fd0000003f541685000000d6b36f47000000a7b83d120100009bd60df401000011ae544d01000034c78656000000debdd713000000de1bfe8a0100000a8a1e7f010000781a4f7d010000466a5194000000afa79e560100008b787af1000000f662a5c4010000b1a18538000000989fb0ca000000d96dc232000000d60807de0000009608d9fc0100009ccefc4d010000c651bf7f01000000b0c89c010000da8a2b5101000037df03d70100001c31f257000000d41f4d66000000697daed0010000054cede00000002a63c3160000006f546f12000000625c6305000000a1e90dd30000002c798ccf010000830eee6b00000086ee149c000000da282cb90000009fba380a000000c1131fae000000ad332a9801000067059ade000000d20ca4a8000000485b6f9600000011006a390000002a8985220000008b6394cc000000dd5b1fd00100004a275c4400000065b8a7430100006e8685b7030000de1bdd800025015961eb790025014761afd4002501d6ac47870025012658e6cf00250135f7c25400250171294e4a00250123ac0a080025019a4d5ac7012501266fab79002000e35666440300007be2d00e0130010d301326003001a6e693bf003001780ea713003001761a1fc8003001d1196dff013001265eb577010000122578db0100006de075be000000ed51e25f010000fa248d97012501" ),
 };
 
 static void test_standard_timing_and_counters_vectors()
@@ -243,37 +187,33 @@ struct timing_server_fixture_t
     struct rocketnet_address_t client_address;
 };
 
-static void timing_fill_token_fields( struct rocketnet_signed_connect_data_t * signed_fields,
+static void timing_fill_token_fields( struct rocketnet_connect_data_t * token_fields,
                                       struct rocketnet_connect_token_private_t * private_fields,
                                       uint64_t client_id )
 {
-    memset( signed_fields, 0, sizeof( *signed_fields ) );
-    signed_fields->version = ROCKETNET_WIRE_VERSION;
-    signed_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields->create_timestamp = ROCKETNET_TEST_CREATE_TS;
-    signed_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
-    signed_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
-    signed_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    memset( token_fields, 0, sizeof( *token_fields ) );
+    token_fields->version = ROCKETNET_WIRE_VERSION;
+    token_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields->create_timestamp = ROCKETNET_TEST_CREATE_TS;
+    token_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
+    token_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
+    token_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
 
     const uint8_t server_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };   // 203.0.113.10:40000
-    memcpy( signed_fields->ipv4_address, server_address, 6 );
-    memcpy( signed_fields->server_public_key, rocketnet_test_server_public_key, ROCKETNET_KEY_BYTES );
+    memcpy( token_fields->ipv4_address, server_address, 6 );
 
     memset( private_fields, 0, sizeof( *private_fields ) );
     private_fields->client_id = client_id;
-    private_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields->client_to_server_key, rocketnet_test_token_c2s_key, ROCKETNET_KEY_BYTES );
     memcpy( private_fields->server_to_client_key, rocketnet_test_token_s2c_key, ROCKETNET_KEY_BYTES );
 }
 
 static void timing_mint_token( uint8_t * token_data, uint64_t client_id )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    timing_fill_token_fields( &signed_fields, &private_fields, client_id );
-    rocketnet_unit_check( rocketnet_write_connect_token( &signed_fields, &private_fields,
-                                                         rocketnet_test_backend_secret_key, token_data ) );
+    timing_fill_token_fields( &token_fields, &private_fields, client_id );
+    rocketnet_unit_check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 }
 
 static double timing_default_handshake_deadline()
@@ -292,9 +232,8 @@ static void timing_server_setup( struct timing_server_fixture_t * test )
 
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     memcpy( server->packet_filter, tag, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( server->backend_public_key, rocketnet_test_backend_public_key, ROCKETNET_KEY_BYTES );
-    memcpy( server->server_public_key, rocketnet_test_server_public_key, ROCKETNET_KEY_BYTES );
-    memcpy( server->server_secret_key, rocketnet_test_server_secret_key, ROCKETNET_KEY_BYTES );
+    memcpy( server->server_key, rocketnet_test_server_key, 32 );
+    memcpy( server->server_key_id, rocketnet_test_server_key_id, 8 );
     rocketnet_unit_check( rocketnet_address_parse( &server->advertised_ipv4, "203.0.113.10:40000" ) );
     memcpy( server->cookie_key, rocketnet_test_cookie_key, ROCKETNET_COOKIE_KEY_BYTES );
     server->cookie_lifetime_seconds = 3;
@@ -339,13 +278,12 @@ static int timing_server_process( struct timing_server_fixture_t * test,
 
 static void timing_build_request( uint8_t * request, const struct rocketnet_address_t * address )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    timing_fill_token_fields( &signed_fields, &private_fields, ROCKETNET_TEST_CLIENT_ID );
+    timing_fill_token_fields( &token_fields, &private_fields, ROCKETNET_TEST_CLIENT_ID );
 
     uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
-    rocketnet_unit_check( rocketnet_write_connect_token( &signed_fields, &private_fields,
-                                                         rocketnet_test_backend_secret_key, token_data ) );
+    rocketnet_unit_check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 
     struct rocketnet_connect_token_t token;
     rocketnet_read_connect_token( &token, token_data );
@@ -353,7 +291,7 @@ static void timing_build_request( uint8_t * request, const struct rocketnet_addr
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, NULL, rocketnet_test_salt,
                                                rocketnet_test_client_eph_public,
-                                               token.signed_connect_data, token.signature );
+                                               token.connect_data );
 
     const uint64_t cookie_expire = ROCKETNET_TEST_CREATE_TS + 3;
     uint8_t cookie_mac[ROCKETNET_COOKIE_MAC_BYTES];

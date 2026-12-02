@@ -18,6 +18,7 @@
 #include "unit_shutdown.h"
 #include "test_unit_registry.h"
 #include "loopback_hub.h"
+#include "token_string.h"
 #include "../sdk/rocketnet_connect_token.h"
 #include "../sdk/rocketnet_base64.h"
 #include "../sdk/rocketnet.h"
@@ -96,10 +97,9 @@ static void test_contract_dev_token_without_address_is_misuse()
     contract_capture_t capture;
     contract_capture_begin( &capture );
 
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES] = {};
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
     const uint64_t before = rocketnet_api_misuse_count();
-    check( rocketnet_create_dev_connect_token( NULL, NULL, server_public_key, 30, 10, 1, CONTRACT_AUDIT_PROTOCOL, 1000, NULL, token ) == ROCKETNET_STATUS_INVALID_ARGUMENT );
+    check( rocketnet_create_dev_connect_token( NULL, NULL, 30, 10, 1, CONTRACT_AUDIT_PROTOCOL, 1000, NULL, token ) == ROCKETNET_STATUS_INVALID_ARGUMENT );
     check( rocketnet_api_misuse_count() == before + 1 );
     check( contract_errors == 1 );
 
@@ -132,10 +132,7 @@ REGISTER_UNIT_TEST( test_contract_default_channels_fit_the_build );
 
 struct contract_identity_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[sizeof( rocketnet_dev_server_secret_key )];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 };
 
 static double contract_now = 1000.0;
@@ -212,8 +209,7 @@ static void contract_identity( contract_identity_t * identity )
         seed[i] = (uint8_t) ( 0x3C ^ i );
     }
 
-    check( rocketnet_generate_backend_keypair_from_seed( seed, identity->backend_public, identity->backend_secret ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( identity->server_public, identity->server_secret ) == ROCKETNET_STATUS_OK );
+    rn_test_server_key_from_seed( seed, identity->server_key );
 }
 
 static rocketnet_server_t * contract_server_create( contract_identity_t * identity )
@@ -222,13 +218,12 @@ static rocketnet_server_t * contract_server_create( contract_identity_t * identi
     rocketnet_server_default_config( &config );
     config.protocol_id = CONTRACT_AUDIT_PROTOCOL;
     config.max_clients = 2;
-    memcpy( config.backend_public_key, identity->backend_public, sizeof( config.backend_public_key ) );
+    memcpy( config.server_key, identity->server_key, sizeof( config.server_key ) );
     config.transport = "loopback";
     config.loopback_hub = rocketnet_test_loopback_hub();
     rocketnet_server_t * server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &config, NULL );
     check( server != NULL );
 
-    rocketnet_server_public_key( server, identity->server_public );
     check( rocketnet_server_start( server ) == ROCKETNET_STATUS_OK );
     return server;
 }
@@ -256,8 +251,7 @@ static void contract_token( const contract_identity_t * identity, uint16_t port,
     char address[64];
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) port );
     const char * addresses[] = { address };
-    check( rocketnet_write_production_connect_token( identity->backend_secret, identity->server_public,
-                                                     CONTRACT_AUDIT_PROTOCOL, addresses, 1, client_id, 1000, 1ULL << 40, 300, NULL,
+    check( rocketnet_write_production_connect_token( identity->server_key, CONTRACT_AUDIT_PROTOCOL, addresses, 1, client_id, 1000, 1ULL << 40, 300, NULL,
                                                      token, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );
     check( rocketnet_base64_encode_data( token, sizeof( token ), token_string, ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES ) == ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 );
 }
@@ -889,38 +883,35 @@ struct witness_server_t
     int end_reasons[4];
 };
 
-static void witness_fill_vector_fields( struct rocketnet_signed_connect_data_t * signed_fields,
+static void witness_fill_vector_fields( struct rocketnet_connect_data_t * token_fields,
                                         struct rocketnet_connect_token_private_t * private_fields )
 {
-    memset( signed_fields, 0, sizeof( *signed_fields ) );
-    signed_fields->version = ROCKETNET_WIRE_VERSION;
-    signed_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields->create_timestamp = ROCKETNET_TEST_CREATE_TS;
-    signed_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
-    signed_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
-    signed_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    memset( token_fields, 0, sizeof( *token_fields ) );
+    token_fields->version = ROCKETNET_WIRE_VERSION;
+    token_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields->create_timestamp = ROCKETNET_TEST_CREATE_TS;
+    token_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
+    token_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
+    token_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
     const uint8_t server_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };
-    memcpy( signed_fields->ipv4_address, server_address, 6 );
-    memcpy( signed_fields->server_public_key, rocketnet_test_server_public_key, 32 );
+    memcpy( token_fields->ipv4_address, server_address, 6 );
 
     memset( private_fields, 0, sizeof( *private_fields ) );
     private_fields->client_id = ROCKETNET_TEST_CLIENT_ID;
-    private_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields->client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields->server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 }
 
 static void witness_mint_token( uint8_t * token_data, uint64_t client_id, uint64_t create, uint64_t expire, int32_t timeout )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    witness_fill_vector_fields( &signed_fields, &private_fields );
-    signed_fields.create_timestamp = create;
-    signed_fields.expire_timestamp = expire;
-    signed_fields.timeout_seconds = timeout;
+    witness_fill_vector_fields( &token_fields, &private_fields );
+    token_fields.create_timestamp = create;
+    token_fields.expire_timestamp = expire;
+    token_fields.timeout_seconds = timeout;
     private_fields.client_id = client_id;
-    check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+    check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 }
 
 static void witness_server_setup( struct witness_server_t * test )
@@ -933,9 +924,8 @@ static void witness_server_setup( struct witness_server_t * test )
 
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     memcpy( server->packet_filter, tag, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( server->backend_public_key, rocketnet_test_backend_public_key, 32 );
-    memcpy( server->server_public_key, rocketnet_test_server_public_key, 32 );
-    memcpy( server->server_secret_key, rocketnet_test_server_secret_key, 32 );
+    memcpy( server->server_key, rocketnet_test_server_key, 32 );
+    memcpy( server->server_key_id, rocketnet_test_server_key_id, 8 );
     check( rocketnet_address_parse( &server->advertised_ipv4, "203.0.113.10:40000" ) );
     memcpy( server->cookie_key, rocketnet_test_cookie_key, 32 );
     server->cookie_lifetime_seconds = 3;
@@ -2100,19 +2090,19 @@ static void test_witness_server_mapping_ratio_and_verify_budget_decay()
     }
     check( rocketnet_encryption_map_full( srv.server.encryption_map ) == 1 );
 
-    // Also verify the signature verify failure budget window ratio (90 failures per 10s window) and decay.
-    struct rocketnet_signature_verify_budget_t budget;
+    // Also verify the token verify failure budget window ratio (90 failures per 10s window) and decay.
+    struct rocketnet_token_verify_budget_t budget;
     memset( &budget, 0, sizeof( budget ) );
-    for ( int i = 0; i < ROCKETNET_SIGNATURE_VERIFY_FAILURE_BUDGET; i++ )
+    for ( int i = 0; i < ROCKETNET_TOKEN_VERIFY_FAILURE_BUDGET; i++ )
     {
-        check( rocketnet_signature_verify_budget_allow( &budget, &srv.client_address, 1000 ) == 1 );
-        rocketnet_signature_verify_budget_record_failure( &budget, &srv.client_address, 1000 );
+        check( rocketnet_token_verify_budget_allow( &budget, &srv.client_address, 1000 ) == 1 );
+        rocketnet_token_verify_budget_record_failure( &budget, &srv.client_address, 1000 );
     }
-    check( rocketnet_signature_verify_budget_allow( &budget, &srv.client_address, 1000 ) == 0 );
-    check( rocketnet_signature_verify_budget_allow( &budget, &srv.client_address,
-                                                    1000 + ROCKETNET_SIGNATURE_VERIFY_FAILURE_WINDOW_SECONDS - 1 ) == 0 );
-    check( rocketnet_signature_verify_budget_allow( &budget, &srv.client_address,
-                                                    1000 + ROCKETNET_SIGNATURE_VERIFY_FAILURE_WINDOW_SECONDS ) == 1 );
+    check( rocketnet_token_verify_budget_allow( &budget, &srv.client_address, 1000 ) == 0 );
+    check( rocketnet_token_verify_budget_allow( &budget, &srv.client_address,
+                                                    1000 + ROCKETNET_TOKEN_VERIFY_FAILURE_WINDOW_SECONDS - 1 ) == 0 );
+    check( rocketnet_token_verify_budget_allow( &budget, &srv.client_address,
+                                                    1000 + ROCKETNET_TOKEN_VERIFY_FAILURE_WINDOW_SECONDS ) == 1 );
 
     witness_server_teardown( &srv );
 }

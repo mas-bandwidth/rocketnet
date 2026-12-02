@@ -25,8 +25,7 @@ struct rocketnet_crypto_tally_t
     uint64_t scalarmult;
     uint64_t aead_seal;
     uint64_t aead_open;
-    uint64_t signature_verify;
-    uint64_t seal_open;
+    uint64_t token_open;
 };
 
 // The tally is thread-local and static to sdk/rocketnet_protocol.cpp, and
@@ -48,7 +47,7 @@ static inline struct rocketnet_crypto_tally_t rocketnet_crypto_tally_get( void )
 
 static inline void rocketnet_crypto_tally_reset( void )
 {
-    const struct rocketnet_crypto_tally_t zero = { 0, 0, 0, 0, 0, 0 };
+    const struct rocketnet_crypto_tally_t zero = { 0, 0, 0, 0, 0 };
     *rocketnet_crypto_tally_this_thread() = zero;
 }
 

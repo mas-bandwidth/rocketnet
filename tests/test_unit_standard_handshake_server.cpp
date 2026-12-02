@@ -43,27 +43,24 @@ struct handshake_server_t
     struct rocketnet_address_t client_address;
 };
 
-static void handshake_server_fill_token( struct rocketnet_signed_connect_data_t * signed_fields,
+static void handshake_server_fill_token( struct rocketnet_connect_data_t * token_fields,
                                          struct rocketnet_connect_token_private_t * private_fields,
                                          uint64_t create_timestamp,
                                          uint64_t expire_timestamp )
 {
-    memset( signed_fields, 0, sizeof( *signed_fields ) );
-    signed_fields->version = ROCKETNET_WIRE_VERSION;
-    signed_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields->create_timestamp = create_timestamp;
-    signed_fields->expire_timestamp = expire_timestamp;
-    signed_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
-    signed_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    memset( token_fields, 0, sizeof( *token_fields ) );
+    token_fields->version = ROCKETNET_WIRE_VERSION;
+    token_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields->create_timestamp = create_timestamp;
+    token_fields->expire_timestamp = expire_timestamp;
+    token_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
+    token_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
 
     const uint8_t advertised[6] = { 203, 0, 113, 10, 0x40, 0x9c };
-    memcpy( signed_fields->ipv4_address, advertised, 6 );
-    memcpy( signed_fields->server_public_key, rocketnet_test_server_public_key, ROCKETNET_KEY_BYTES );
+    memcpy( token_fields->ipv4_address, advertised, 6 );
 
     memset( private_fields, 0, sizeof( *private_fields ) );
     private_fields->client_id = ROCKETNET_TEST_CLIENT_ID;
-    private_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields->expire_timestamp = expire_timestamp;
     memcpy( private_fields->client_to_server_key, rocketnet_test_token_c2s_key, ROCKETNET_KEY_BYTES );
     memcpy( private_fields->server_to_client_key, rocketnet_test_token_s2c_key, ROCKETNET_KEY_BYTES );
 }
@@ -74,15 +71,15 @@ static void handshake_server_build_request( uint8_t * request,
                                             uint64_t expire_timestamp,
                                             int64_t cookie_expire_offset )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    handshake_server_fill_token( &signed_fields, &private_fields, create_timestamp, expire_timestamp );
+    handshake_server_fill_token( &token_fields, &private_fields, create_timestamp, expire_timestamp );
 
     uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
 #if ROCKETNET_DEV
-    check( rocketnet_write_connect_token_deterministic( &signed_fields, &private_fields,
-                                                        rocketnet_test_backend_secret_key,
-                                                        rocketnet_test_token_vector_ephemeral_secret[0], token_data ) );
+    check( rocketnet_write_connect_token_deterministic( &token_fields, &private_fields,
+                                                        rocketnet_test_server_key,
+                                                        rocketnet_test_token_nonce, token_data ) );
 #else
     if ( create_timestamp == ROCKETNET_TEST_CREATE_TS && expire_timestamp == ROCKETNET_TEST_EXPIRE_TS )
     {
@@ -90,8 +87,7 @@ static void handshake_server_build_request( uint8_t * request,
     }
     else
     {
-        check( rocketnet_write_connect_token( &signed_fields, &private_fields,
-                                              rocketnet_test_backend_secret_key, token_data ) );
+        check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
     }
 #endif // #if ROCKETNET_DEV
 
@@ -100,7 +96,7 @@ static void handshake_server_build_request( uint8_t * request,
 
     rocketnet_write_connection_request_packet( request, rocketnet_test_filter_value, NULL, rocketnet_test_salt,
                                                rocketnet_test_client_eph_public,
-                                               token.signed_connect_data, token.signature );
+                                               token.connect_data );
 
     struct rocketnet_address_t address;
     check( rocketnet_address_parse( &address, address_text ) );
@@ -121,9 +117,8 @@ static void handshake_server_setup( struct handshake_server_t * test )
     struct rocketnet_server_protocol_t * server = &test->server;
     server->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
     memcpy( server->packet_filter, rocketnet_test_filter_value, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( server->backend_public_key, rocketnet_test_backend_public_key, ROCKETNET_KEY_BYTES );
-    memcpy( server->server_public_key, rocketnet_test_server_public_key, ROCKETNET_KEY_BYTES );
-    memcpy( server->server_secret_key, rocketnet_test_server_secret_key, ROCKETNET_KEY_BYTES );
+    memcpy( server->server_key, rocketnet_test_server_key, 32 );
+    memcpy( server->server_key_id, rocketnet_test_server_key_id, 8 );
     check( rocketnet_address_parse( &server->advertised_ipv4, "203.0.113.10:40000" ) );
 
     memcpy( server->cookie_key, rocketnet_test_cookie_key, ROCKETNET_COOKIE_KEY_BYTES );
@@ -277,10 +272,10 @@ static int handshake_server_generate( const char * id, uint8_t * out, int capaci
 static const rn_standard_vector_t standard_handshake_server_table[] = {
     RN_STANDARD_VECTOR( "t12.cookie", "0700b759010053414c543030303103f9ac68000000000fb2b28f32dbd6c9eb364f577486f3e9" ),
     RN_STANDARD_VECTOR( "t12.stale-cookie", "0700b759010053414c543030303103f9ac6800000000592e1f69fa21b0744b9209f79a3394fb" ),
-    RN_STANDARD_VECTOR( "t12.challenge", "0200b7590100010000004e4f4e4345303031686fb709435ff00e1ac260eeeafbb29120201086c8276255d7d387c39232947b5feb32ffc57df01713d5bd5559d1df5c" ),
-    RN_STANDARD_VECTOR( "t12.keep-alive", "0400b759010001000000d248d810b069788627a0513c6dbcea07904be3a99abb8aab0b736833e56553" ),
-    RN_STANDARD_VECTOR( "t12.token-created-in-future", "0000b759010003f9ac68000000000fb2b28f32dbd6c9eb364f577486f3e953414c54303030313a553d74792d727efa9b9a4cde3da1ad93f1a2d0c09cb639b1a3c0fda14cbe24d914500688776655443322111ff9ac68000000002cfaac68000000000a00000001cb00710a409c0000000000000000000000000000000000003d2490889d374c296fab1d5770cb71476a06f74ef2f2540cf2215f7614f4801c34e42d4af5ef94a07a3a84201b889d4cd1a743cb27b11b6a10438a8feb8e584799ff816bdcda88475e2981511d732d3c3f0cbdb60f45eecbe38ea0a72cec1b6b42e34afd6efb436d00345c404c4de3925786d259cc06b1239e259ca8eb137f9349191a211ca7f01704ae96ddd52c86e16934789b7c3a0774d088e03528a4afa2dac5aa04d241805930ca24ff62b9417c1eb7f36248717557ad340a1a2111eb1f6b5b71abab8f6044450e18005898b6886f8baa2de5bf461ee4f9b32638732e4f4d9ea83761dea2a173c2e74f1383bb450926b3cd3889ef3b4dd3d84fb85aad0a12e5a77be701402d5207057841e35889000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007de73f9dacbad26ebfb0d8cdb8ee6697b60024c5ce3152a8783b7515ef0172b8a312bff1a93e30dc882cb8c9f56123e01e8c54a1ea3c6cc732a0abe7cac76304" ),
-    RN_STANDARD_VECTOR( "t12.token-expired", "0000b759010003f9ac68000000000fb2b28f32dbd6c9eb364f577486f3e953414c54303030313a553d74792d727efa9b9a4cde3da1ad93f1a2d0c09cb639b1a3c0fda14cbe24d914500688776655443322119cf8ac6800000000cef8ac68000000000a00000001cb00710a409c0000000000000000000000000000000000003d2490889d374c296fab1d5770cb71476a06f74ef2f2540cf2215f7614f4801c34e42d4af5ef94a07a3a84201b889d4cd1a743cb27b11b6a10438a8feb8e5847edc205760d9a85912c5807b6d340aca03f0cbdb60f45eecbe38ea0a72cec1b6ba0e14afd6efb436d00345c404c4de3925786d259cc06b1239e259ca8eb137f9349191a211ca7f01704ae96ddd52c86e16934789b7c3a0774d088e03528a4afa2dac5aa04d241805930ca24ff62b9417c1eb7f36248717557ad340a1a2111eb1f6b5b71abab8f6044450e18005898b6886f8baa2de5bf461ee4f9b32638732e4f4d9ea83761dea2a173c2e74f1383bb450926b3cd3889ef3b4dd3d84fb85aad0a12e5a77be701402d5207057841e35889000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002c2fd1fff13b388ca0f803db2dfc37ff1efbf1ebc92a5000123bf163cc171dc7f08353f593d86f6e3ab056938eae7ecf106df26af0b6941fd8a57653814ceb06" ),
+    RN_STANDARD_VECTOR( "t12.challenge", "0200b7590100010000004e4f4e4345303031686fb709435ff00e1ac260eeeafbb29120201086c8276255d7d387c39232947b06e1336232d01130f4abb1f575427086" ),
+    RN_STANDARD_VECTOR( "t12.keep-alive", "0400b759010001000000d248d810b069788627a0513c6dbceac6469acc84453a5d16e5c7cfc558c222" ),
+    RN_STANDARD_VECTOR( "t12.token-created-in-future", "0000b759010003f9ac68000000000fb2b28f32dbd6c9eb364f577486f3e953414c54303030313a553d74792d727efa9b9a4cde3da1ad93f1a2d0c09cb639b1a3c0fda14cbe249cbc371788776655443322111ff9ac68000000002cfaac68000000000a00000001cb00710a409c00000000000000000000000000000000000000000000000000e7fcffd463bff925303132333435363738393a3b3c3d3e3f4041424344454647d5424d637456175ed2a9402e1de5add916c6d4829e33be581f0a56a1fe04e720e2d4125bd65cbecbeb95d8591b9219695a118475dd2eb8af36109b3d1ed56647b7ce6b9cf3bb4850d0ca705235c855a67fd745313a5560e17b5734e80c20ac7daa81082ace36fc18f263822fdd09801b3f19aa62a321246a6e177d9a3cc94e49e577cd7267d207fb25a2ecc0dd77454187b9f801ae125f1e" ),
+    RN_STANDARD_VECTOR( "t12.token-expired", "0000b759010003f9ac68000000000fb2b28f32dbd6c9eb364f577486f3e953414c54303030313a553d74792d727efa9b9a4cde3da1ad93f1a2d0c09cb639b1a3c0fda14cbe249cbc371788776655443322119cf8ac6800000000cef8ac68000000000a00000001cb00710a409c00000000000000000000000000000000000000000000000000e7fcffd463bff925303132333435363738393a3b3c3d3e3f4041424344454647d5424d637456175ed2a9402e1de5add916c6d4829e33be581f0a56a1fe04e720e2d4125bd65cbecbeb95d8591b9219695a118475dd2eb8af36109b3d1ed56647b7ce6b9cf3bb4850d0ca705235c855a67fd745313a5560e17b5734e80c20ac7daa81082ace36fc18f263822fdd09801b3f19aa62a321246a6e177d9a3cc94e49e577cd7267d207fbd592a30d78522baa99792d16ecc911a2" ),
 };
 
 // The cookie MAC of RN-1 t12, written out from the standard's words and not
@@ -485,10 +480,10 @@ static void handshake_refusal_releases_claim( int refusal )
     uint8_t request[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
     handshake_server_build_request( request, "198.51.100.7:56789",
                                     ROCKETNET_TEST_CREATE_TS, ROCKETNET_TEST_EXPIRE_TS, 3 );
-    const uint8_t * signed_data = request + ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES +
-                                  ROCKETNET_CONNECTION_SALT_BYTES + ROCKETNET_KEY_BYTES;
+    const uint8_t * connect_data = request + ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES +
+                                   ROCKETNET_CONNECTION_SALT_BYTES + ROCKETNET_KEY_BYTES;
     uint8_t identifier[ROCKETNET_TOKEN_IDENTIFIER_BYTES];
-    rocketnet_connect_token_identifier( identifier, signed_data );
+    rocketnet_connect_token_identifier( identifier, connect_data );
 
     uint8_t user_data[ROCKETNET_USER_DATA_BYTES] = { 0 };
     int counter = 0;
@@ -496,7 +491,7 @@ static void handshake_refusal_releases_claim( int refusal )
     switch ( refusal )
     {
         case 0:
-            memset( test.server.server_secret_key, 0, ROCKETNET_KEY_BYTES );
+            memset( test.server.server_key, 0, ROCKETNET_SERVER_KEY_BYTES );
             counter = ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK;
             break;
         case 1:
@@ -896,7 +891,7 @@ static void test_claim_table_full_counts_its_own_counter()
 
 REGISTER_UNIT_TEST( test_claim_table_full_counts_its_own_counter );
 
-// The failed-signature budget rung runs before the token-claim rung: a source
+// The failed-verification budget rung runs before the token-claim rung: a source
 // that has spent its budget and presents a token claimed by another address is
 // refused for the budget alone (standard/TRANSPORT.md t12 rule 9, steps 2 and
 // 3; proofs/tla/ReceiveOrder.tla, the rung order).
@@ -909,19 +904,19 @@ static void test_request_rungs_budget_before_claim()
     handshake_server_build_request( request, "198.51.100.7:56789",
                                     ROCKETNET_TEST_CREATE_TS, ROCKETNET_TEST_EXPIRE_TS, 3 );
 
-    const uint8_t * signed_data = request + ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES +
-                                  ROCKETNET_CONNECTION_SALT_BYTES + ROCKETNET_KEY_BYTES;
+    const uint8_t * connect_data = request + ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES +
+                                   ROCKETNET_CONNECTION_SALT_BYTES + ROCKETNET_KEY_BYTES;
     uint8_t identifier[ROCKETNET_TOKEN_IDENTIFIER_BYTES];
-    rocketnet_connect_token_identifier( identifier, signed_data );
+    rocketnet_connect_token_identifier( identifier, connect_data );
 
     struct rocketnet_address_t other_address;
     check( rocketnet_address_parse( &other_address, "198.51.100.8:56789" ) );
     check( rocketnet_used_token_history_claim_record( test.server.used_token_history, identifier,
                                                       &other_address, 2000.0, 1000.0 ) );
 
-    for ( int i = 0; i < ROCKETNET_SIGNATURE_VERIFY_FAILURE_BUDGET; ++i )
+    for ( int i = 0; i < ROCKETNET_TOKEN_VERIFY_FAILURE_BUDGET; ++i )
     {
-        rocketnet_signature_verify_budget_record_failure( &test.server.signature_verify_budget,
+        rocketnet_token_verify_budget_record_failure( &test.server.token_verify_budget,
                                                           &test.client_address, ROCKETNET_TEST_CREATE_TS );
     }
 
@@ -929,7 +924,7 @@ static void test_request_rungs_budget_before_claim()
     int response_bytes = 0;
     check( handshake_server_process( &test, request, response, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
     check( response_bytes == 0 );
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == 1 );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == 1 );
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_ALREADY_USED] == 0 );
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_ADD_MAPPING] == 0 );
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_CLAIM_TABLE_FULL] == 0 );
@@ -1052,7 +1047,7 @@ REGISTER_UNIT_TEST( test_claim_released_when_response_crosses_token_expiry );
 
 // Copied-request claim lifecycle (standard/TRANSPORT.md t12 rules 9 and 14;
 // proofs/tla/ReceiveOrder.tla AdvanceStep at ClaimWriteRung, and proofs/tla/MCReceiveOrder.tla
-// IdleRemove). Only the signed request bytes are copied and only the
+// IdleRemove). Only the request bytes are copied and only the
 // address-bound cookie is recomputed for the second address; no ephemeral
 // private key is copied, derived, inspected or used.
 static void handshake_server_copy_request_for_address( uint8_t * copied,

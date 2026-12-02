@@ -686,7 +686,7 @@ runs (Apple clang, `ROCKETNET_NIGHTLY_NO_TIMEOUT=1`):
 - **binaries-macos**: `test_wide` (`ROCKETNET_MAX_CHANNELS=512`),
   `test_platform_primitives`, `test_internal_c`, and
   `connect_token_vectors`, whose output must equal
-  `standard/vectors/connect_token_v2.json` byte for byte.
+  `standard/vectors/connect_token_v3.json` byte for byte.
 - **package-macos**: a library-only build with `ROCKETNET_BUILD_SHARED=OFF` or
   `ROCKETNET_BUILD_DEV_LIBRARIES=OFF`, installed, relocated and consumed by
   `tools/check_package.py --embedded`.

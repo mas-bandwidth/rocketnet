@@ -82,7 +82,7 @@ static void client_io_decrypt_setup( client_io_decrypt_fixture_t * f )
         f->client.connection_salt[i] = (uint8_t) ( 0x90 + i );
     }
     memcpy( f->client.keys.session_server_to_client, f->key, ROCKETNET_KEY_BYTES );
-    f->client.signed_fields.protocol_id = client_io_decrypt_protocol_id;
+    f->client.token_fields.protocol_id = client_io_decrypt_protocol_id;
     f->client.state = ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECTED;
     f->client.send_sequence_session = 1;
 
@@ -101,7 +101,7 @@ static void client_io_decrypt_teardown( client_io_decrypt_fixture_t * f )
 
 static void client_io_decrypt_publish( client_io_decrypt_fixture_t * f )
 {
-    rocketnet_client_io_publish_keys( &f->io, f->client.keys.session_server_to_client, f->client.signed_fields.protocol_id,
+    rocketnet_client_io_publish_keys( &f->io, f->client.keys.session_server_to_client, f->client.token_fields.protocol_id,
                                       f->client.connection_salt, f->client.packet_filter, &f->client.server_address );
     if ( f->client.state == ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECTED )
     {

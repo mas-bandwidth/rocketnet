@@ -7,8 +7,12 @@
     darkens with netem. Public API only.
 
         outage_pair server ADDRESS survive|timeout
-        outage_pair client ADDRESS SERVER_KEY_HEX survive SEND_SECONDS
-        outage_pair client ADDRESS SERVER_KEY_HEX timeout
+        outage_pair client ADDRESS survive SEND_SECONDS
+        outage_pair client ADDRESS timeout
+
+    The server holds the published development server key and prints
+    "outage_pair server started" once it listens; the client mints a
+    development connect token, sealed under that key, for ADDRESS.
 
     Both sides send, at 60 Hz, one RELIABLE_ORDERED message (a sequence
     number) and one UNRELIABLE message on channel 0, each through
@@ -268,11 +272,11 @@ static int run_server( const char * address, int expect_timeout )
 {
     struct rocketnet_server_config_t config;
 
-    static const uint8_t dev_backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES] = ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
+    static const uint8_t dev_server_key[ROCKETNET_SERVER_KEY_BYTES] = ROCKETNET_DEV_SERVER_KEY;
 
     rocketnet_server_default_config( &config );
     config.protocol_id = EXAMPLE_PROTOCOL_ID;
-    memcpy( config.backend_public_key, dev_backend_public_key, sizeof( config.backend_public_key ) );
+    memcpy( config.server_key, dev_server_key, sizeof( config.server_key ) );
     config.max_clients = 1;
     config.transport = "portable";
 
@@ -290,16 +294,7 @@ static int run_server( const char * address, int expect_timeout )
         return 1;
     }
 
-    uint8_t server_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_server_public_key( server, server_key );
-    printf( "outage_pair server public key " );
-
-    for ( int i = 0; i < ROCKETNET_SERVER_PUBLIC_KEY_BYTES; i++ )
-    {
-        printf( "%02x", server_key[i] );
-    }
-
-    printf( "\n" );
+    printf( "outage_pair server started\n" );
     fflush( stdout );
 
     struct outage_pair_side_t side;
@@ -490,58 +485,10 @@ static int client_send( struct rocketnet_client_t * client, enum rocketnet_relia
     return rocketnet_client_finish_message( client, OUTAGE_PAIR_MESSAGE_BYTES ) != 0;
 }
 
-static int parse_key( const char * key_hex, uint8_t * server_key )
+static int run_client( const char * address, int expect_timeout, double send_seconds )
 {
-    if ( strlen( key_hex ) != 2 * ROCKETNET_SERVER_PUBLIC_KEY_BYTES )
-    {
-        return 0;
-    }
-
-    for ( int i = 0; i < ROCKETNET_SERVER_PUBLIC_KEY_BYTES; i++ )
-    {
-        int value = 0;
-        for ( int j = 0; j < 2; j++ )
-        {
-            const char c = key_hex[2 * i + j];
-            int nibble = -1;
-            if ( c >= '0' && c <= '9' )
-            {
-                nibble = c - '0';
-            }
-            else if ( c >= 'a' && c <= 'f' )
-            {
-                nibble = c - 'a' + 10;
-            }
-            else if ( c >= 'A' && c <= 'F' )
-            {
-                nibble = c - 'A' + 10;
-            }
-
-            if ( nibble < 0 )
-            {
-                return 0;
-            }
-
-            value = value * 16 + nibble;
-        }
-
-        server_key[i] = (uint8_t) value;
-    }
-
-    return 1;
-}
-
-static int run_client( const char * address, const char * key_hex, int expect_timeout, double send_seconds )
-{
-    uint8_t server_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    if ( !parse_key( key_hex, server_key ) )
-    {
-        printf( "outage_pair client FAIL the server public key is not 64 hex characters\n" );
-        return 1;
-    }
-
     char connect_token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    if ( rocketnet_create_dev_connect_token( address, NULL, server_key, OUTAGE_PAIR_EXPIRE_SECONDS, OUTAGE_PAIR_TIMEOUT_SECONDS, 1,
+    if ( rocketnet_create_dev_connect_token( address, NULL, OUTAGE_PAIR_EXPIRE_SECONDS, OUTAGE_PAIR_TIMEOUT_SECONDS, 1,
                                              EXAMPLE_PROTOCOL_ID, (uint64_t) time( NULL ), NULL, connect_token ) != ROCKETNET_STATUS_OK )
     {
         printf( "outage_pair client FAIL cannot mint a development connect token\n" );
@@ -755,8 +702,8 @@ static int run_client( const char * address, const char * key_hex, int expect_ti
 static int usage( void )
 {
     printf( "usage: outage_pair server ADDRESS survive|timeout\n" );
-    printf( "       outage_pair client ADDRESS SERVER_KEY_HEX survive SEND_SECONDS\n" );
-    printf( "       outage_pair client ADDRESS SERVER_KEY_HEX timeout\n" );
+    printf( "       outage_pair client ADDRESS survive SEND_SECONDS\n" );
+    printf( "       outage_pair client ADDRESS timeout\n" );
     return 2;
 }
 
@@ -769,7 +716,7 @@ int main( int argc, char ** argv )
 
     const int is_server = strcmp( argv[1], "server" ) == 0;
     const int is_client = strcmp( argv[1], "client" ) == 0;
-    const char * mode = is_server ? argv[3] : ( argc > 4 ? argv[4] : "" );
+    const char * mode = argv[3];
     const int expect_timeout = strcmp( mode, "timeout" ) == 0;
     const int survive = strcmp( mode, "survive" ) == 0;
 
@@ -781,12 +728,12 @@ int main( int argc, char ** argv )
     double send_seconds = 0.0;
     if ( is_client && survive )
     {
-        if ( argc < 6 )
+        if ( argc < 5 )
         {
             return usage();
         }
 
-        send_seconds = atof( argv[5] );
+        send_seconds = atof( argv[4] );
         if ( send_seconds <= 0.0 )
         {
             return usage();
@@ -799,7 +746,7 @@ int main( int argc, char ** argv )
         return 1;
     }
 
-    const int result = is_server ? run_server( argv[2], expect_timeout ) : run_client( argv[2], argv[3], expect_timeout, send_seconds );
+    const int result = is_server ? run_server( argv[2], expect_timeout ) : run_client( argv[2], expect_timeout, send_seconds );
 
     rocketnet_term();
 

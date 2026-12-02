@@ -5,7 +5,7 @@
 
 // The two server handshake budgets STANDARD.md publishes: the post-cookie
 // handshake work budget per update (the server config's
-// handshakes_per_update) and the failed-signature budget per window. Both
+// handshakes_per_update) and the failed-verification budget per window. Both
 // are local policy with defaults the standard states, and this pins the
 // defaults and the refusal each one produces -- no answer, and the counter
 // it fires. Time is always an argument; the test clock starts at 1000.0 and
@@ -55,24 +55,21 @@ struct budgets_server_t
     uint64_t cookie_reply_sources[64];          // a harness-sized bitmap: 4096 bits
 };
 
-static void budgets_fill_vector_fields( struct rocketnet_signed_connect_data_t * signed_fields,
+static void budgets_fill_vector_fields( struct rocketnet_connect_data_t * token_fields,
                                         struct rocketnet_connect_token_private_t * private_fields )
 {
-    memset( signed_fields, 0, sizeof( *signed_fields ) );
-    signed_fields->version = ROCKETNET_WIRE_VERSION;
-    signed_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields->create_timestamp = ROCKETNET_TEST_CREATE_TS;
-    signed_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
-    signed_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
-    signed_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    memset( token_fields, 0, sizeof( *token_fields ) );
+    token_fields->version = ROCKETNET_WIRE_VERSION;
+    token_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields->create_timestamp = ROCKETNET_TEST_CREATE_TS;
+    token_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
+    token_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
+    token_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
     const uint8_t server_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };   // 203.0.113.10:40000
-    memcpy( signed_fields->ipv4_address, server_address, 6 );
-    memcpy( signed_fields->server_public_key, rocketnet_test_server_public_key, 32 );
+    memcpy( token_fields->ipv4_address, server_address, 6 );
 
     memset( private_fields, 0, sizeof( *private_fields ) );
     private_fields->client_id = ROCKETNET_TEST_CLIENT_ID;
-    private_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields->client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields->server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 }
@@ -86,9 +83,8 @@ static void budgets_server_setup( struct budgets_server_t * test )
 
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     memcpy( server->packet_filter, tag, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( server->backend_public_key, rocketnet_test_backend_public_key, 32 );
-    memcpy( server->server_public_key, rocketnet_test_server_public_key, 32 );
-    memcpy( server->server_secret_key, rocketnet_test_server_secret_key, 32 );
+    memcpy( server->server_key, rocketnet_test_server_key, 32 );
+    memcpy( server->server_key_id, rocketnet_test_server_key_id, 8 );
     check( rocketnet_address_parse( &server->advertised_ipv4, "203.0.113.10:40000" ) );
     memcpy( server->cookie_key, rocketnet_test_cookie_key, 32 );
     server->cookie_lifetime_seconds = 3;
@@ -149,14 +145,14 @@ static void budgets_build_request_salted( uint8_t * request, int index,
                                           const uint8_t * cookie_key,
                                           const uint8_t * salt )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    budgets_fill_vector_fields( &signed_fields, &private_fields );
-    signed_fields.create_timestamp = (uint64_t) ROCKETNET_TEST_CREATE_TS - 1 - (uint64_t) index;
+    budgets_fill_vector_fields( &token_fields, &private_fields );
+    token_fields.create_timestamp = (uint64_t) ROCKETNET_TEST_CREATE_TS - 1 - (uint64_t) index;
     private_fields.client_id = (uint64_t) index;
 
     uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+    check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 
     struct rocketnet_connect_token_t token;
     rocketnet_read_connect_token( &token, token_data );
@@ -164,7 +160,7 @@ static void budgets_build_request_salted( uint8_t * request, int index,
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, NULL, salt,
                                                rocketnet_test_client_eph_public,
-                                               token.signed_connect_data, token.signature );
+                                               token.connect_data );
 
     budgets_write_cookie( request, address, cookie_key, salt );
 }
@@ -176,21 +172,21 @@ static void budgets_build_request( uint8_t * request, int index,
     budgets_build_request_salted( request, index, address, cookie_key, rocketnet_test_salt );
 }
 
-// one window, one source: the 91st failed signature is refused before the
+// one window, one source: the 91st seal that does not open is refused before the
 // verify, unanswered and counted as the limit rather than as another failed
 // verify.
 
-static void budgets_check_signature_budget()
+static void budgets_check_verification_budget()
 {
     struct budgets_server_t test;
     budgets_server_setup( &test );
 
     // the 91 requests arrive in one update: the work budget at its ceiling
-    // keeps this case about the failed-signature budget alone
+    // keeps this case about the failed-verification budget alone
     test.server.handshakes_per_update = ROCKETNET_SERVER_MAX_HANDSHAKES_PER_UPDATE;
 
-    const int budget = ROCKETNET_SIGNATURE_VERIFY_FAILURE_BUDGET;
-    const int window_seconds = ROCKETNET_SIGNATURE_VERIFY_FAILURE_WINDOW_SECONDS;
+    const int budget = ROCKETNET_TOKEN_VERIFY_FAILURE_BUDGET;
+    const int window_seconds = ROCKETNET_TOKEN_VERIFY_FAILURE_WINDOW_SECONDS;
     check( budget == 90 );
     check( window_seconds == 10 );
 
@@ -200,15 +196,13 @@ static void budgets_check_signature_budget()
     uint8_t response[ROCKETNET_RECEIVE_CEILING];
     int response_bytes = 0;
 
-    const int signature_offset = ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES +
-                                 ROCKETNET_CONNECTION_SALT_BYTES + ROCKETNET_KEY_BYTES +
-                                 ROCKETNET_SIGNED_CONNECT_DATA_BYTES;
+    const int sealed_offset = ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES - 1;
 
     for ( int i = 0; i <= budget; i++ )
     {
         uint8_t mutated[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
         memcpy( mutated, request, sizeof( mutated ) );
-        mutated[signature_offset] ^= 1;
+        mutated[sealed_offset] ^= 1;
 
         response_bytes = 0;
 
@@ -224,8 +218,8 @@ static void budgets_check_signature_budget()
         check( response_bytes == 0 );
     }
 
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY] == (uint64_t) budget );
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == 1 );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == (uint64_t) budget );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == 1 );
 
     budgets_server_teardown( &test );
 }
@@ -280,7 +274,7 @@ static void test_handshake_budgets_pinned()
 
     budgets_server_teardown( &test );
 
-    budgets_check_signature_budget();
+    budgets_check_verification_budget();
 }
 
 REGISTER_UNIT_TEST( test_handshake_budgets_pinned );
@@ -334,17 +328,15 @@ static void budgets_forged_address( struct rocketnet_address_t * address, int i 
     check( rocketnet_address_parse( address, addr_str ) );
 }
 
-// one forged request from this address: a valid cookie for it, a signature
-// that does not verify. returns the check sequence's result; it is never answered.
+// one forged request from this address: a valid cookie for it, a sealed block
+// that does not open. returns the check sequence's result; it is never answered.
 
 static int budgets_send_forged( struct budgets_server_t * test, const struct rocketnet_address_t * address, int index )
 {
-    const int signature_offset = ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES +
-                                 ROCKETNET_CONNECTION_SALT_BYTES + ROCKETNET_KEY_BYTES +
-                                 ROCKETNET_SIGNED_CONNECT_DATA_BYTES;
+    const int sealed_offset = ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES - 1;
     uint8_t request[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
     budgets_build_request( request, index, address, test->server.cookie_key );
-    request[signature_offset] ^= 1;
+    request[sealed_offset] ^= 1;
 
     uint8_t response[ROCKETNET_RECEIVE_CEILING];
     int response_bytes = 0;
@@ -357,7 +349,7 @@ static int budgets_send_forged( struct budgets_server_t * test, const struct roc
     return result;
 }
 
-// The failed-signature budget is no global lockout (standard/TRANSPORT.md
+// The failed-verification budget is no global lockout (standard/TRANSPORT.md
 // t17 item 11, proofs/tla/RNSecurityTables.tla HonestConnectsUnderFlood): 64 forging
 // sources, each with a valid cookie for its own address, fill the source
 // table and spend the window's budget. An honest client from a 65th address,
@@ -371,12 +363,12 @@ static void test_handshake_failure_budget_no_global_lockout()
     budgets_server_setup( &test );
 
     // the forging sources and the honest client arrive in one update: the
-    // work budget at its ceiling lets the failed-signature budget be spent
+    // work budget at its ceiling lets the failed-verification budget be spent
     // first; the flood below still checks the work budget bounds the verifies
     test.server.handshakes_per_update = ROCKETNET_SERVER_MAX_HANDSHAKES_PER_UPDATE;
 
-    const int budget = ROCKETNET_SIGNATURE_VERIFY_FAILURE_BUDGET;
-    const int slots = ROCKETNET_SIGNATURE_VERIFY_TABLE_SLOTS;
+    const int budget = ROCKETNET_TOKEN_VERIFY_FAILURE_BUDGET;
+    const int slots = ROCKETNET_TOKEN_VERIFY_TABLE_SLOTS;
     check( budget == 90 );
     check( slots == 64 );
 
@@ -392,12 +384,12 @@ static void test_handshake_failure_budget_no_global_lockout()
         check( budgets_send_forged( &test, &address, ++index ) == ROCKETNET_SERVER_PROCESS_IGNORED );
     }
 
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY] == (uint64_t) budget );
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == 0 );
-    check( test.server.signature_verify_budget.failure_count == (uint32_t) budget );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == (uint64_t) budget );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == 0 );
+    check( test.server.token_verify_budget.failure_count == (uint32_t) budget );
     for ( int i = 0; i < slots; i++ )
     {
-        check( test.server.signature_verify_budget.sources[i].fail_count > 0 );
+        check( test.server.token_verify_budget.sources[i].fail_count > 0 );
     }
 
     // a source that has failed this window is refused before the verify
@@ -405,8 +397,8 @@ static void test_handshake_failure_budget_no_global_lockout()
         struct rocketnet_address_t address;
         budgets_forged_address( &address, 7 );
         check( budgets_send_forged( &test, &address, ++index ) == ROCKETNET_SERVER_PROCESS_IGNORED );
-        check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == 1 );
-        check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY] == (uint64_t) budget );
+        check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == 1 );
+        check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == (uint64_t) budget );
     }
 
     // the honest client, from a 65th address with a valid token and a valid
@@ -424,7 +416,7 @@ static void test_handshake_failure_budget_no_global_lockout()
                                                                        challenge, &challenge_bytes );
     check( result == ROCKETNET_SERVER_PROCESS_SEND_CHALLENGE );
     check( challenge_bytes == ROCKETNET_CONNECTION_CHALLENGE_WIRE_BYTES );
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == 1 );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == 1 );
 
     // and its response seats it: connected
     {
@@ -449,7 +441,7 @@ static void test_handshake_failure_budget_no_global_lockout()
     {
         const uint64_t work_budget = (uint64_t) test.server.handshakes_per_update;
         const uint64_t processed = test.server.counters->handshakes_processed_this_update;
-        const uint64_t failed_before = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY];
+        const uint64_t failed_before = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK];
         const uint64_t exceeded_before = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_HANDSHAKE_BUDGET_EXCEEDED];
         const int flood = (int) work_budget + 16;
         for ( int i = 0; i < flood; i++ )
@@ -459,7 +451,7 @@ static void test_handshake_failure_budget_no_global_lockout()
             budgets_send_forged( &test, &address, ++index );
         }
 
-        const uint64_t failed = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY] - failed_before;
+        const uint64_t failed = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] - failed_before;
         const uint64_t exceeded = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_HANDSHAKE_BUDGET_EXCEEDED] - exceeded_before;
         check( failed == work_budget - processed );
         check( test.server.counters->handshakes_processed_this_update == work_budget );
@@ -471,10 +463,10 @@ static void test_handshake_failure_budget_no_global_lockout()
 
 REGISTER_UNIT_TEST( test_handshake_failure_budget_no_global_lockout );
 
-// A source past the failed-signature budget is refused before the verify,
+// A source past the failed-verification budget is refused before the verify,
 // and that refusal spends none of the update's handshake work budget: the
-// budget bounds asymmetric work, so only a request that reaches the
-// signature verify is charged (standard/TRANSPORT.md t12 rule 9;
+// budget bounds the crypto work, so only a request that reaches the
+// open is charged (standard/TRANSPORT.md t12 rule 9;
 // proofs/tla/ReceiveOrder.tla WorkBudgetOnlyForVerify). One unspoofed
 // source with valid cookies spends the window's failures, then floods the
 // next update with more forged requests; an honest client in that update
@@ -493,15 +485,15 @@ static void test_handshake_refused_source_spends_no_work_budget()
     test.server.handshakes_per_update = ROCKETNET_SERVER_MAX_HANDSHAKES_PER_UPDATE;
 
     int index = 0;
-    for ( int i = 0; i < ROCKETNET_SIGNATURE_VERIFY_FAILURE_BUDGET; i++ )
+    for ( int i = 0; i < ROCKETNET_TOKEN_VERIFY_FAILURE_BUDGET; i++ )
     {
         check( budgets_send_forged( &test, &forger, ++index ) == ROCKETNET_SERVER_PROCESS_IGNORED );
     }
 
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY] == (uint64_t) ROCKETNET_SIGNATURE_VERIFY_FAILURE_BUDGET );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == (uint64_t) ROCKETNET_TOKEN_VERIFY_FAILURE_BUDGET );
 
     // the next update, at the default budget: the forger floods past it, and
-    // every request is refused by the failed-signature budget before the
+    // every request is refused by the failed-verification budget before the
     // verify, none of them charged
 
     test.server.handshakes_per_update = ROCKETNET_DEFAULT_SERVER_HANDSHAKES_PER_UPDATE;
@@ -513,8 +505,8 @@ static void test_handshake_refused_source_spends_no_work_budget()
         check( budgets_send_forged( &test, &forger, ++index ) == ROCKETNET_SERVER_PROCESS_IGNORED );
     }
 
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == (uint64_t) flood );
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY] == (uint64_t) ROCKETNET_SIGNATURE_VERIFY_FAILURE_BUDGET );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == (uint64_t) flood );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == (uint64_t) ROCKETNET_TOKEN_VERIFY_FAILURE_BUDGET );
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_HANDSHAKE_BUDGET_EXCEEDED] == 0 );
     check( test.server.counters->handshakes_processed_this_update == 0 );
 
@@ -538,79 +530,39 @@ static void test_handshake_refused_source_spends_no_work_budget()
 
 REGISTER_UNIT_TEST( test_handshake_refused_source_spends_no_work_budget );
 
-// The refusals past the verify that the sender makes for itself charge the
-// failed-signature budget as a failed signature does (standard/TRANSPORT.md
-// t17 item 12; proofs/tla/RNSecurityTables.tla ChargedRefusal): a sealed
-// block that does not open and a small-order client key. Such a request
-// carries a token whose signature verifies, so without the charge one source
-// with one valid token spends the work budget, a verify, a sealed-box open and
+// The refusals past the open that the sender makes for itself charge the
+// failed-verification budget as a seal that does not open does
+// (standard/TRANSPORT.md t17 item 12; proofs/tla/RNSecurityTables.tla
+// ChargedRefusal): a sealed block that does not open and a small-order client
+// key. A small-order request carries a token that opens, so without the
+// charge one source with one valid token spends the work budget, an open and
 // a key exchange on every request of every update.
 
 #define BUDGETS_REFUSE_SMALL_ORDER_KEY        0
 #define BUDGETS_REFUSE_SEALED_BLOCK           1
-#define BUDGETS_REFUSE_SEALED_PROTOCOL_ID     2
-#define BUDGETS_REFUSE_SEALED_EXPIRE          3
 
 static void budgets_build_refused_request( uint8_t * request, int index, const struct rocketnet_address_t * address,
                                            const uint8_t * cookie_key, int refusal )
 {
-    if ( refusal == BUDGETS_REFUSE_SEALED_PROTOCOL_ID || refusal == BUDGETS_REFUSE_SEALED_EXPIRE )
-    {
-        // a block that opens under a signature that verifies, whose sealed
-        // protocol id or expiry disagrees with the signed one: SEALED_MISMATCH
-        struct rocketnet_signed_connect_data_t signed_fields;
-        struct rocketnet_connect_token_private_t private_fields;
-        budgets_fill_vector_fields( &signed_fields, &private_fields );
-        signed_fields.create_timestamp = (uint64_t) ROCKETNET_TEST_CREATE_TS - 1 - (uint64_t) index;
-        private_fields.client_id = (uint64_t) index;
-        if ( refusal == BUDGETS_REFUSE_SEALED_PROTOCOL_ID )
-        {
-            private_fields.protocol_id ^= 1;
-        }
-        else
-        {
-            private_fields.expire_timestamp += 1;
-        }
-
-        // sealed by hand: rocketnet_write_connect_token writes the signed
-        // protocol id and expiry into the block, by construction
-
-        uint8_t private_block[ROCKETNET_PRIVATE_BLOCK_BYTES];
-        rocketnet_write_connect_token_private( &private_fields, private_block );
-        check( crypto_box_seal( signed_fields.sealed_private_block, private_block, sizeof( private_block ), signed_fields.server_public_key ) == 0 );
-
-        uint8_t signed_data[ROCKETNET_SIGNED_CONNECT_DATA_BYTES];
-        rocketnet_write_signed_connect_data( &signed_fields, signed_data );
-        uint8_t signature[ROCKETNET_SIGNATURE_BYTES];
-        check( crypto_sign_detached( signature, NULL, signed_data, sizeof( signed_data ), rocketnet_test_backend_secret_key ) == 0 );
-
-        const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
-        rocketnet_write_connection_request_packet( request, tag, NULL, rocketnet_test_salt, rocketnet_test_client_eph_public,
-                                                   signed_data, signature );
-        budgets_write_cookie( request, address, cookie_key, rocketnet_test_salt );
-        return;
-    }
-
     budgets_build_request( request, index, address, cookie_key );
 
     const int key_offset = ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES + ROCKETNET_CONNECTION_SALT_BYTES;
-    uint8_t * signed_data = request + key_offset + ROCKETNET_KEY_BYTES;
+    uint8_t * connect_data = request + key_offset + ROCKETNET_KEY_BYTES;
 
     if ( refusal == BUDGETS_REFUSE_SMALL_ORDER_KEY )
     {
-        // the client's ephemeral key is outside the signed data: zero is a
+        // the client's ephemeral key is outside the connect data: zero is a
         // small-order point, refused at the key exchange
         memset( request + key_offset, 0, ROCKETNET_KEY_BYTES );
         return;
     }
 
-    // a sealed block that does not open, under a signature that verifies
-    struct rocketnet_signed_connect_data_t fields;
-    rocketnet_read_signed_connect_data( &fields, signed_data );
+    // a sealed block that does not open: one byte of it changed after minting,
+    // under the server's own key id
+    struct rocketnet_connect_data_t fields;
+    rocketnet_read_connect_data( &fields, connect_data );
     fields.sealed_private_block[0] ^= 1;
-    rocketnet_write_signed_connect_data( &fields, signed_data );
-    check( crypto_sign_detached( signed_data + ROCKETNET_SIGNED_CONNECT_DATA_BYTES, NULL, signed_data,
-                                 ROCKETNET_SIGNED_CONNECT_DATA_BYTES, rocketnet_test_backend_secret_key ) == 0 );
+    rocketnet_write_connect_data( &fields, connect_data );
 }
 
 static int budgets_send( struct budgets_server_t * test, const struct rocketnet_address_t * address,
@@ -629,16 +581,12 @@ static void budgets_charged_refusal_limits_its_source( int refusal )
     budgets_server_setup( &test );
     test.server.handshakes_per_update = ROCKETNET_SERVER_MAX_HANDSHAKES_PER_UPDATE;
 
-    int reason = ROCKETNET_COUNTER_CONNECTION_REQUEST_SEALED_MISMATCH;
+    int reason = ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK;
     if ( refusal == BUDGETS_REFUSE_SMALL_ORDER_KEY )
     {
         reason = ROCKETNET_COUNTER_CONNECTION_REQUEST_SMALL_ORDER_KEY;
     }
-    else if ( refusal == BUDGETS_REFUSE_SEALED_BLOCK )
-    {
-        reason = ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK;
-    }
-    const uint64_t budget = (uint64_t) ROCKETNET_SIGNATURE_VERIFY_FAILURE_BUDGET;
+    const uint64_t budget = (uint64_t) ROCKETNET_TOKEN_VERIFY_FAILURE_BUDGET;
     const int sent = 100;
 
     struct rocketnet_address_t source;
@@ -657,8 +605,9 @@ static void budgets_charged_refusal_limits_its_source( int refusal )
     }
 
     check( test.counters.values[reason] == budget );
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == (uint64_t) sent - budget );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == (uint64_t) sent - budget );
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY] == 0 );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SEALED_MISMATCH] == 0 );
     check( test.server.counters->handshakes_processed_this_update == budget );
 
     // an honest source in the same update is still verified and challenged
@@ -673,7 +622,7 @@ static void budgets_charged_refusal_limits_its_source( int refusal )
 
     // once the window rolls over the source is verified again
     {
-        const uint64_t later = ROCKETNET_TEST_CREATE_TS + (uint64_t) ROCKETNET_SIGNATURE_VERIFY_FAILURE_WINDOW_SECONDS;
+        const uint64_t later = ROCKETNET_TEST_CREATE_TS + (uint64_t) ROCKETNET_TOKEN_VERIFY_FAILURE_WINDOW_SECONDS;
         // a cookie current at that time, for the same address and salt
         uint8_t cookie_mac[ROCKETNET_COOKIE_MAC_BYTES];
         check( rocketnet_generate_cookie_mac( cookie_mac, &source, rocketnet_test_salt, later + 3, test.server.cookie_key ) );
@@ -685,7 +634,7 @@ static void budgets_charged_refusal_limits_its_source( int refusal )
         int response_bytes = 0;
         check( budgets_send( &test, &source, request, later, 1010.0, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
         check( test.counters.values[reason] == budget + 1 );
-        check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == (uint64_t) sent - budget );
+        check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == (uint64_t) sent - budget );
         check( test.server.counters->handshakes_processed_this_update == 1 );
     }
 
@@ -697,17 +646,6 @@ static void test_handshake_unopened_sealed_block_charges_failure_budget() { budg
 REGISTER_UNIT_TEST( test_handshake_small_order_key_charges_failure_budget );
 REGISTER_UNIT_TEST( test_handshake_unopened_sealed_block_charges_failure_budget );
 
-// SEALED_MISMATCH is charged the same way (sdk/rocketnet_server_protocol.cpp,
-// rocketnet_server_process_opened_request): a sealed block that opens and
-// disagrees with the signed fields, in its protocol id or its expiry.
-
-static void test_handshake_sealed_mismatch_charges_failure_budget()
-{
-    budgets_charged_refusal_limits_its_source( BUDGETS_REFUSE_SEALED_PROTOCOL_ID );
-    budgets_charged_refusal_limits_its_source( BUDGETS_REFUSE_SEALED_EXPIRE );
-}
-REGISTER_UNIT_TEST( test_handshake_sealed_mismatch_charges_failure_budget );
-
 // The refusals past the verify that the sender does not choose charge
 // nothing: a client id already connected, and a full server's denial. Sent
 // 100 times in one update from one source, the first is verified and refused
@@ -717,7 +655,7 @@ REGISTER_UNIT_TEST( test_handshake_sealed_mismatch_charges_failure_budget );
 // t12 rule 9 item 6; proofs/tla/ReceiveOrder.tla RepeatSpendsNoVerify). An
 // honest request in that update is still verified. Across updates the
 // source is never limited: each update's first request is verified again,
-// and the failed-signature budget is never charged.
+// and the failed-verification budget is never charged.
 
 static void budgets_uncharged_refusal_never_limits( int full_server )
 {
@@ -762,8 +700,8 @@ static void budgets_uncharged_refusal_never_limits( int full_server )
                                    : ROCKETNET_COUNTER_CONNECTION_REQUEST_CLIENT_ID_ALREADY_CONNECTED;
     check( test.counters.values[reason] == (uint64_t) sent );
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_HANDSHAKE_BUDGET_EXCEEDED] == 0 );
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == 0 );
-    check( test.server.signature_verify_budget.failure_count == 0 );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == 0 );
+    check( test.server.token_verify_budget.failure_count == 0 );
 
     // an honest request for another token in the same update is verified
     {
@@ -794,8 +732,8 @@ static void budgets_uncharged_refusal_never_limits( int full_server )
 
     // the honest request's denial counts once more on a full server
     check( test.counters.values[reason] == (uint64_t) ( sent + 3 * updates + ( full_server ? 1 : 0 ) ) );
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == 0 );
-    check( test.server.signature_verify_budget.failure_count == 0 );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == 0 );
+    check( test.server.token_verify_budget.failure_count == 0 );
 
     budgets_server_teardown( &test );
 }
@@ -811,7 +749,7 @@ REGISTER_UNIT_TEST( test_handshake_full_server_denial_never_limits );
 // another address, a token claimed by another address, a full mapping table
 // and a full claim table. Each case stages its refusal in one update, then
 // floods the next update past the budget with requests that hit it, each with
-// a valid cookie and a valid signature, and an honest request in that same
+// a valid cookie and a token that opens, and an honest request in that same
 // update is still verified and challenged.
 
 // one request from this address, at this time. returns the check sequence's result;
@@ -885,7 +823,7 @@ static void budgets_flood_spends_nothing( struct budgets_server_t * test, const 
                                           int counter, double current_time )
 {
     const uint64_t counter_before = test->counters.values[counter];
-    const uint64_t verified_before = test->counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY];
+    const uint64_t verified_before = test->counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK];
 
     const int flood = 4 * test->server.handshakes_per_update;
     for ( int i = 0; i < flood; i++ )
@@ -910,7 +848,7 @@ static void budgets_flood_spends_nothing( struct budgets_server_t * test, const 
     }
 
     check( test->counters.values[counter] - counter_before == (uint64_t) flood );
-    check( test->counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY] == verified_before );
+    check( test->counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == verified_before );
     check( test->counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_HANDSHAKE_BUDGET_EXCEEDED] == 0 );
     check( test->server.counters->handshakes_processed_this_update == 0 );
 }
@@ -1129,7 +1067,7 @@ REGISTER_UNIT_TEST( test_handshake_claim_table_full_spends_no_work_budget );
 
 // the claim-capacity rung's second witness (t12 rule 9, step 5), in another
 // shape: a claim table of one, held by one half-open handshake. One fresh
-// token from a second address is refused before the signature, then admitted
+// token from a second address is refused before the open, then admitted
 // once the held claim's handshake deadline has passed, with nothing
 // connecting in between.
 
@@ -1161,8 +1099,8 @@ static void test_handshake_claim_table_of_one_frees_at_the_handshake_deadline()
     check( budgets_send_request( &test, &newcomer, fresh, 1000.0, response, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_CLAIM_TABLE_FULL] ==
            before.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_CLAIM_TABLE_FULL] + 1 );
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY] ==
-           before.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY] );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] ==
+           before.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] );
     check( test.server.counters->handshakes_processed_this_update == work_before );
     check( rocketnet_encryption_map_num_mappings( test.server.encryption_map ) == 1 );
 

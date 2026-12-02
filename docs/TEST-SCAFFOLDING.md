@@ -9,7 +9,7 @@ This document records the complete inventory of development and test-only scaffo
    - `ROCKETNET_DEV=0` (CMake `-DROCKETNET_DEV=OFF`, production) compiles out all development and test scaffolding from `rocketnet` (static) and `rocketnet_shared` (shared/DLL + Windows import library), links `test` and `rocketnet_test_support` against the production library, and installs no development key, token minter or simulator. Development libraries may still be built as separate, uninstalled targets when `ROCKETNET_BUILD_DEV_LIBRARIES=ON`; that does not make them production artifacts.
 2. **Public Header (`sdk/rocketnet.h`)**:
    - `sdk/rocketnet.h` never declares any internal test seam, `_for_test` witness, deterministic connect-token fixture helper, or reset-inventory walker.
-   - Development-only public helpers (`ROCKETNET_DEV_BACKEND_PUBLIC_KEY` and `rocketnet_create_dev_connect_token`) are guarded by `#if ROCKETNET_DEV` in `sdk/rocketnet.h` and compiled only when `ROCKETNET_DEV=1`.
+   - Development-only public helpers (`ROCKETNET_DEV_SERVER_KEY` and `rocketnet_create_dev_connect_token`) are guarded by `#if ROCKETNET_DEV` in `sdk/rocketnet.h` and compiled only when `ROCKETNET_DEV=1`.
 
 ---
 
@@ -45,12 +45,11 @@ One build shape remains that is not a development switch: `ROCKETNET_CONFIG_PARS
 
 1. **Connect Token Minting and Deterministic Fixture Writer (`sdk/rocketnet_connect_token.h`, `sdk/rocketnet_connect_token.cpp`, `sdk/rocketnet.cpp`)**:
    - **Production (`ROCKETNET_DEV=0` and `ROCKETNET_DEV=1`)**:
-     - `rocketnet_write_connect_token_sealed`: seals connect tokens using fresh ephemeral X25519 keypairs (`crypto_box_keypair`), with zero caller-supplied ephemeral secret key path in `DEV=0`.
-     - `rocketnet_open_connect_token_private`: opens the sealed private block of a verified connect token.
+     - `rocketnet_write_connect_token`: seals the private block with XChaCha20-Poly1305 under the server key, with a fresh random token nonce for every token.
+     - `rocketnet_open_connect_token`: opens the sealed private block under the server's own key, with the public fields as associated data.
+     - `rocketnet_dev_server_key_id[8]` (`sdk/rocketnet_connect_token.cpp`): the development key's id, so a production build recognises and refuses the development key without holding it.
    - **Development / Test Only (`#if ROCKETNET_DEV`)**:
-     - `rocketnet_dev_server_secret_key[32]` and `rocketnet_dev_backend_secret_key[32]` (`sdk/rocketnet_connect_token.cpp`, `sdk/rocketnet.cpp`).
-     - `rocketnet_box_seal_with_ephemeral` (`sdk/rocketnet_connect_token.cpp`): deterministic X25519 box seal helper with caller-supplied ephemeral secret key.
-     - `ephemeral_secret_key` parameter/branch in `rocketnet_write_connect_token_sealed` (`sdk/rocketnet_connect_token.cpp`): compiled only under `#if ROCKETNET_DEV`.
+     - `rocketnet_dev_server_key[32]` (`sdk/rocketnet_connect_token.cpp`): the published development server key.
      - `rocketnet_write_connect_token_deterministic` (`sdk/rocketnet_connect_token.h`, `sdk/rocketnet_connect_token.cpp`): deterministic connect-token writer for known-answer vectors and unit tests.
      - `rocketnet_create_dev_connect_token` (`sdk/rocketnet.h`, `sdk/rocketnet.cpp`): public development token minter.
 

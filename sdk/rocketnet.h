@@ -31,13 +31,13 @@
 #endif // #if defined( _MSC_VER )
 
 /// ROCKETNET_DEV is 1 by default: a development build. Development builds
-/// provide rocketnet_create_dev_connect_token and
-/// ROCKETNET_DEV_BACKEND_PUBLIC_KEY, and accept the published development
-/// keys and the test packet filter. Production builds
-/// define ROCKETNET_DEV 0 (CMake: -DROCKETNET_DEV=OFF), which compiles all of
-/// that out. A production build refuses the development keys at server start
-/// and at connect token creation, a token sealed to the development server
-/// key at client connect, and the test packet filter at create. Portable
+/// provide rocketnet_create_dev_connect_token and ROCKETNET_DEV_SERVER_KEY,
+/// and accept the published development server key and the test packet
+/// filter. Production builds define ROCKETNET_DEV 0 (CMake:
+/// -DROCKETNET_DEV=OFF), which compiles all of that out. A production build
+/// refuses the development server key at server start and at connect token
+/// creation, a token sealed under it at client connect, and the test packet
+/// filter at create. Portable
 /// clients and servers are available in both modes.
 
 #if !defined( ROCKETNET_DEV )
@@ -161,9 +161,9 @@
 
 #define ROCKETNET_MAX_UNRELIABLE_MESSAGE_BYTES             1411
 
-/// Connect-token buffer bytes: 768 base64 characters plus the terminating NUL.
+/// Connect-token buffer bytes: 416 base64 characters plus the terminating NUL.
 
-#define ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES           769
+#define ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES           417
 
 /// Connect-token user-data bytes. User data is for small items: an index or
 /// key into the backend's own records (a session key or a user hash), not
@@ -177,24 +177,19 @@
 
 #define ROCKETNET_PACKET_FILTER_BYTES                       4
 
-/// Backend signing public-key bytes.
+/// Server key bytes: the 256-bit symmetric key a server's connect tokens are
+/// sealed under. Each server has its own.
 
-#define ROCKETNET_BACKEND_PUBLIC_KEY_BYTES                  32
+#define ROCKETNET_SERVER_KEY_BYTES                          32
 
-/// Server public-key bytes.
-/// rocketnet_server_public_key copies this many bytes.
+/// Master key bytes: the backend's 256-bit key that server keys are derived
+/// from with rocketnet_derive_server_key.
 
-#define ROCKETNET_SERVER_PUBLIC_KEY_BYTES                   32
+#define ROCKETNET_MASTER_KEY_BYTES                          32
 
-/// Backend signing secret-key bytes: the Ed25519 secret, whose last
-/// ROCKETNET_BACKEND_PUBLIC_KEY_BYTES are the public key.
+/// The most bytes of a server id rocketnet_derive_server_key takes.
 
-#define ROCKETNET_BACKEND_SECRET_KEY_BYTES                  64
-
-/// Server secret-key bytes: the X25519 secret key in the server config's
-/// server_secret_key.
-
-#define ROCKETNET_SERVER_SECRET_KEY_BYTES                   32
+#define ROCKETNET_SERVER_ID_MAX_BYTES                       64
 
 /// Maximum address-string bytes including the NUL.
 /// IPv4 uses "a.b.c.d:port". IPv6 uses "[v6]:port".
@@ -281,7 +276,7 @@ enum rocketnet_status_t
     /// The crypto library failed. Init returns it when the library did not
     /// start, and the library stays uninitialized. The connect token makers
     /// return it when a token could not be sealed; nothing is created. The
-    /// keypair generators return it when the crypto library did not start.
+    /// key generators return it when the crypto library did not start.
     /// rocketnet_server_create returns it when the server's key could not be
     /// made; nothing is created. Retrying will not help unless the cause is corrected. An unavailable OS
     /// random source is not a status: the crypto library aborts the process,
@@ -309,8 +304,8 @@ enum rocketnet_status_t
     // -9 is unassigned: no call returns it, and the codes after it keep
     // their values.
 
-    /// Start refused. The server config's backend_public_key is all zeros.
-    /// Set it, or set ROCKETNET_SERVER_BACKEND_PUBLIC_KEY.
+    /// Start refused. The server config's server_key is all zeros. Set it,
+    /// or set ROCKETNET_SERVER_SERVER_KEY.
 
     ROCKETNET_STATUS_MISSING_KEYS = -10,
 
@@ -320,9 +315,9 @@ enum rocketnet_status_t
     ROCKETNET_STATUS_INVALID_PROTOCOL_ID = -11,
 
     /// Start or rocketnet_create_connect_token refused. A production build
-    /// (ROCKETNET_DEV=0) was given the published development backend key,
-    /// or the published development server key in server_secret_key or a
-    /// token config's server_public_key. Supply production keys.
+    /// (ROCKETNET_DEV=0) was given the published development server key, in
+    /// the server config's server_key or a token config's server_key. Supply
+    /// a production server key.
 
     ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION = -12,
 
@@ -439,7 +434,7 @@ enum rocketnet_status_t
     ROCKETNET_STATUS_TEST_PACKET_FILTER_IN_PRODUCTION = -29,
 
     /// Connect refused. A production build (ROCKETNET_DEV=0) was given a
-    /// connect token sealed to the published development server key. Use a
+    /// connect token sealed under the published development server key. Use a
     /// token from the production backend.
 
     ROCKETNET_STATUS_DEV_CONNECT_TOKEN_IN_PRODUCTION = -30,
@@ -1495,7 +1490,7 @@ ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_loopback_hub_destroy( struct 
 
 /// Initialize each config with its default_config function, then set the
 /// fields the game needs. Environment values override config values. Every
-/// field except callbacks, loopback_hub, server_secret_key and config_bytes
+/// field except callbacks, loopback_hub and config_bytes
 /// names its environment variable.
 /// Overrides are logged with the displaced value. Invalid values refuse
 /// create. Values are not clamped. Empty variables are ignored and logged.
@@ -1783,16 +1778,16 @@ struct rocketnet_client_config_t
     int num_link_mtus;
 };
 
-/// The server config starts without a backend public key or protocol id.
-/// Supply both in config or with ROCKETNET_SERVER_BACKEND_PUBLIC_KEY and
+/// The server config starts without a server key or protocol id. Supply both
+/// in config or with ROCKETNET_SERVER_SERVER_KEY and
 /// ROCKETNET_SERVER_PROTOCOL_ID.
 ///
-/// Each server object generates its own X25519 keypair during create, unless
-/// the config supplies server_secret_key. Destroy wipes its secret key. Read
-/// the public key with rocketnet_server_public_key.
-/// After start, read the server addresses and register them with the backend
-/// over an authenticated channel. The backend issues tokens for that key and
-/// those addresses.
+/// The server key is the server's own 256-bit key: derived by the backend
+/// from its master key (rocketnet_derive_server_key), or drawn by the host
+/// (rocketnet_generate_key) and registered with the backend over TLS
+/// (KEYS.md). Destroy wipes the server's copy. After start, read the server
+/// addresses and register them with the backend; the backend mints tokens
+/// for that key and those addresses.
 
 struct rocketnet_server_config_t
 {
@@ -1828,11 +1823,16 @@ struct rocketnet_server_config_t
 
     uint8_t packet_filter[ROCKETNET_PACKET_FILTER_BYTES];
 
-    /// ROCKETNET_SERVER_BACKEND_PUBLIC_KEY is the backend's public key. Start
-    /// requires a nonzero value or returns ROCKETNET_STATUS_MISSING_KEYS.
-    /// Default is all zeros.
+    /// ROCKETNET_SERVER_SERVER_KEY is the server's key, base64 in the
+    /// environment, logged redacted. Tokens sealed under it are the only ones
+    /// the server accepts. Start requires a nonzero value or returns
+    /// ROCKETNET_STATUS_MISSING_KEYS. A production build (ROCKETNET_DEV=0)
+    /// refuses the published development server key at start with
+    /// ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION. Create copies it; the caller
+    /// wipes its own copy once create returns, and destroy wipes the
+    /// server's. Default is all zeros.
 
-    uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 
     /// ROCKETNET_SERVER_NUM_XDP_THREADS sets the xdp transport's network
     /// threads: one XDP thread per NIC queue. Default is 1 (zero selects it).
@@ -2017,9 +2017,9 @@ struct rocketnet_server_config_t
     int disconnect_packets_per_update;
 
     /// ROCKETNET_SERVER_HANDSHAKES_PER_UPDATE sets the handshake work budget:
-    /// the most connection requests the server takes to the signature check
-    /// in one update, each one signature verification and, for a valid token,
-    /// the key exchange. Range is 1 .. 1024. Default is 16. A request past it
+    /// the most connection requests the server takes to the token open in one
+    /// update, each one open of a sealed block and, for a valid token, the key
+    /// exchange. Range is 1 .. 1024. Default is 16. A request past it
     /// is dropped unanswered and counted in handshakes_dropped_over_budget;
     /// the client sends it again and a later update processes it, so a mass
     /// join or a flood of requests spreads across updates. The game backend
@@ -2034,18 +2034,11 @@ struct rocketnet_server_config_t
 
     struct rocketnet_loopback_hub_t * loopback_hub;
 
-    /// The server's X25519 secret key, for a backend that seals tokens to a
-    /// fixed server public key. All zeros, the default, makes create generate
-    /// a fresh keypair. Otherwise create uses this key and derives its public
-    /// key, which rocketnet_server_public_key returns. Always start from
-    /// rocketnet_server_default_config: a config that skipped it carries
-    /// whatever bytes were here, and create takes nonzero bytes as the key.
-    /// Create copies it; the caller wipes its own copy of a supplied secret
-    /// once create returns, and destroy wipes the server's. A production build (ROCKETNET_DEV=0) refuses the published
-    /// development server key at start with
-    /// ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION. It has no environment form.
+    /// Reserved. It keeps every later field at the offset it had in 1.3, so
+    /// a program built against an earlier 1.x header still loads. The library
+    /// never reads it. Leave it zero. It has no environment form.
 
-    uint8_t server_secret_key[ROCKETNET_SERVER_SECRET_KEY_BYTES];
+    uint8_t reserved_0[32];
 
     /// ROCKETNET_SERVER_TOKEN_EPOCH_UNIX_SECONDS is the Unix time, in seconds,
     /// at zero of the time the caller passes to rocketnet_server_update. The connect
@@ -2316,31 +2309,34 @@ struct rocketnet_receipt_t
 /// Connect tokens
 
 /// A connect token is an opaque base64 string identifying one server.
-/// It is exactly ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 (768)
+/// It is exactly ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 (416)
 /// characters, followed by a NUL terminator. Any other length is refused.
 /// Production tokens come from your backend. Development tokens come from
 /// rocketnet_create_dev_connect_token.
 
 /// Keys and token minting
 
-/// rocketnet_generate_backend_keypair, rocketnet_generate_server_keypair and
-/// rocketnet_create_connect_token mint keys and production tokens in process.
-/// They are for ephemeral keys: singleplayer and listen servers, debug tools,
-/// test and build tools, and a title's own backend written in C or C++. They
-/// are available in production builds. Never compile a real backend secret
-/// key into a shipped client: anyone holding it can mint tokens every server
-/// of the title accepts (KEYS.md).
+/// A connect token is sealed with XChaCha20-Poly1305 under the server key of
+/// the one server it names, and only that key opens it (KEYS.md). Each
+/// server has its own 256-bit server key, either derived by the backend from
+/// its master key with rocketnet_derive_server_key, or drawn by the server's
+/// host with rocketnet_generate_key and registered with the backend.
+/// rocketnet_generate_key, rocketnet_derive_server_key and
+/// rocketnet_create_connect_token are available in production builds: for a
+/// title's own backend written in C or C++, test and build tools, and an
+/// endpoint that mints and connects in one process (singleplayer, and a
+/// listen server's own client). Every client in another process gets its
+/// token from the backend. Never compile a master key or another server's
+/// key into a shipped program.
 
-/// Generates a backend signing keypair (Ed25519). The server config's
-/// backend_public_key takes the public key; the secret key signs tokens and
-/// stays with whatever mints them.
+/// Generates a fresh 256-bit key from the OS random source: a master key, or
+/// a server key for a host that registers its key with the backend.
 ///
 /// Needs no client, server or library state: it runs before rocketnet_init
-/// too. Thread: any thread; it writes only its arguments.
+/// too. Thread: any thread; it writes only its argument.
 ///
-/// @param public_key Receives ROCKETNET_BACKEND_PUBLIC_KEY_BYTES.
-/// @param secret_key Receives ROCKETNET_BACKEND_SECRET_KEY_BYTES. Wipe it
-/// when done.
+/// @param key Receives ROCKETNET_SERVER_KEY_BYTES (the same size as
+/// ROCKETNET_MASTER_KEY_BYTES). Wipe it when done.
 /// An unavailable OS random source aborts the process after one error line
 /// (rocketnet_init installs the line; a ROCKETNET_USE_SYSTEM_SODIUM build has
 /// none).
@@ -2348,26 +2344,28 @@ struct rocketnet_receipt_t
 /// NULL buffer, or ROCKETNET_STATUS_CRYPTO_INIT_FAILED when the crypto
 /// library did not start.
 
-ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_generate_backend_keypair( uint8_t * public_key, uint8_t * secret_key );
+ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_generate_key( uint8_t * key );
 
-/// Generates a server keypair (X25519): the kind a server object makes for
-/// itself at create. A token is sealed to the server's public key, which
-/// rocketnet_server_public_key reads from a running server.
+/// Derives a server's key from the backend's master key and the server's
+/// id: BLAKE2b with a 32-byte output, keyed by the master key, over
+/// "RKTNSKEY" then the id (TRANSPORT.md t6.6). The same master key and id
+/// always give the same key; different ids give unrelated keys. The backend
+/// gives the derived key to the server as configuration; the master key
+/// never leaves the backend.
 ///
 /// Needs no client, server or library state: it runs before rocketnet_init
 /// too. Thread: any thread; it writes only its arguments.
 ///
-/// @param public_key Receives ROCKETNET_SERVER_PUBLIC_KEY_BYTES.
-/// @param secret_key Receives ROCKETNET_SERVER_SECRET_KEY_BYTES. Wipe it
-/// when done.
-/// An unavailable OS random source aborts the process after one error line
-/// (rocketnet_init installs the line; a ROCKETNET_USE_SYSTEM_SODIUM build has
-/// none).
+/// @param master_key ROCKETNET_MASTER_KEY_BYTES.
+/// @param server_id The backend's name for the server, any bytes.
+/// @param server_id_bytes 1 .. ROCKETNET_SERVER_ID_MAX_BYTES.
+/// @param server_key Receives ROCKETNET_SERVER_KEY_BYTES. Wipe it when done.
 /// @return ROCKETNET_STATUS_OK, ROCKETNET_STATUS_INVALID_ARGUMENT for a
-/// NULL buffer, or ROCKETNET_STATUS_CRYPTO_INIT_FAILED when the crypto
-/// library did not start.
+/// NULL argument or an id length out of range, or
+/// ROCKETNET_STATUS_CRYPTO_INIT_FAILED when the crypto library did not
+/// start.
 
-ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_generate_server_keypair( uint8_t * public_key, uint8_t * secret_key );
+ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_derive_server_key( const uint8_t * master_key, const uint8_t * server_id, int server_id_bytes, uint8_t * server_key );
 
 /// The inputs of one connect token. Initialize it with
 /// rocketnet_connect_token_default_config, then set the fields. No field has
@@ -2381,12 +2379,18 @@ struct rocketnet_connect_token_config_t
 
     size_t config_bytes;
 
-    /// The backend secret key from rocketnet_generate_backend_keypair. The
-    /// server must hold the matching backend public key. A production build
-    /// refuses the published development key. The config holds a copy of the
-    /// secret: wipe it when done. Default is all zeros.
+    /// The server key of the server the token names: the key that server's
+    /// config holds. All zeros, the default, is refused with
+    /// ROCKETNET_STATUS_INVALID_ARGUMENT. A production build refuses the
+    /// published development server key. The config holds a copy of the
+    /// secret: wipe it when done.
 
-    uint8_t backend_secret_key[ROCKETNET_BACKEND_SECRET_KEY_BYTES];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+
+    /// Reserved. It keeps every later field at the offset it had in 1.3. The
+    /// library never reads it. Leave it zero.
+
+    uint8_t reserved_0[32];
 
     /// The server's IPv4 address as "a.b.c.d:port", or NULL. Pass the address
     /// rocketnet_server_ipv4_address returns. Default is NULL.
@@ -2401,10 +2405,10 @@ struct rocketnet_connect_token_config_t
 
     const char * server_address_ipv6;
 
-    /// The server's public key, from rocketnet_server_public_key. Default is
-    /// all zeros.
+    /// Reserved. It keeps every later field at the offset it had in 1.3. The
+    /// library never reads it. Leave it zero.
 
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
+    uint8_t reserved_1[32];
 
     /// The client's id, carried to the server. Default is 0.
 
@@ -2478,23 +2482,25 @@ static inline enum rocketnet_status_t rocketnet_connect_token_default_config( st
     return rocketnet_connect_token_default_config_internal( config );
 }
 
-/// Writes a production connect token for rocketnet_client_connect: signed
-/// with the config's backend secret key and sealed to its server public key.
+/// Writes a production connect token for rocketnet_client_connect, sealed
+/// under the config's server key with a fresh random nonce.
 /// The output buffer must hold ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES. It
 /// allocates nothing and reads no clock.
 ///
-/// For in-process minting with ephemeral keys: singleplayer, debug tools,
-/// tools, and a title's own C or C++ backend. Never compile a real backend
-/// secret key into a shipped client.
+/// For a title's own C or C++ backend, tools, and an endpoint that mints and
+/// connects in one process (singleplayer, a listen server's own client).
+/// Never compile a master key or another server's key into a shipped
+/// program.
 ///
-/// Returns ROCKETNET_STATUS_OK on success. A NULL argument, no address,
+/// Returns ROCKETNET_STATUS_OK on success. A NULL argument, an all-zero
+/// server_key, no address,
 /// a non-positive expire_seconds or timeout_seconds, a zero protocol_id, or an
 /// expiry past the range of a Unix time returns
 /// ROCKETNET_STATUS_INVALID_ARGUMENT, as rocketnet_create_dev_connect_token
 /// does. An address that
 /// does not parse, is overlong, is of the other family, or has port 0 returns
 /// ROCKETNET_STATUS_INVALID_ADDRESS. In a production build, the published
-/// development backend or server key returns
+/// development server key returns
 /// ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION. A crypto failure returns
 /// ROCKETNET_STATUS_CRYPTO_INIT_FAILED. A config_bytes that is too small
 /// returns ROCKETNET_STATUS_CONFIG_NOT_INITIALIZED. Failure leaves the
@@ -2641,60 +2647,33 @@ ROCKETNET_EXPORT size_t rocketnet_client_required_memory( const struct rocketnet
 
 #if ROCKETNET_DEV
 
-    /// The public development backend key. Use it to initialize backend_public_key.
+    /// The published development server key (TRANSPORT.md t19.2). Copy it
+    /// into the server config's server_key to run a development server that
+    /// accepts the tokens rocketnet_create_dev_connect_token mints, or into a
+    /// token config's server_key to mint them from your own backend code.
     ///
-    ///     static const uint8_t dev_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES] =
-    ///         ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
-    ///     memcpy( config.backend_public_key, dev_key, sizeof( dev_key ) );
+    ///     static const uint8_t dev_key[ROCKETNET_SERVER_KEY_BYTES] =
+    ///         ROCKETNET_DEV_SERVER_KEY;
+    ///     memcpy( config.server_key, dev_key, sizeof( dev_key ) );
     ///
-    /// A server using this key accepts development tokens.
-    /// A production server refuses it with ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION.
-
-    #define ROCKETNET_DEV_BACKEND_PUBLIC_KEY { 0xb0, 0xab, 0x03, 0xb3, 0xe2, 0x6e, 0xf1, 0x7c, 0x72, 0xe3, 0xbd, 0x99, 0x29, 0xa5, 0xb4, 0xbf, \
-                                               0x48, 0xbd, 0xba, 0x50, 0x57, 0x3f, 0x1b, 0x8d, 0x08, 0x4a, 0x08, 0xd8, 0x58, 0xbd, 0x24, 0x2c }
-
-    /// The published development backend secret key, the Ed25519 secret of
-    /// ROCKETNET_DEV_BACKEND_PUBLIC_KEY (its last 32 bytes are that public key).
-    /// Initialize a uint8_t[ROCKETNET_BACKEND_SECRET_KEY_BYTES] with it and pass
-    /// it as backend_secret_key to rocketnet_create_connect_token to mint the
-    /// tokens rocketnet_create_dev_connect_token mints, from your own backend code.
-    ///
-    /// It is printed in the standard, so a token signed with it proves nothing.
-    /// A production build compiles it out and refuses it.
-
-    #define ROCKETNET_DEV_BACKEND_SECRET_KEY { 0x75, 0x29, 0x02, 0x15, 0xe1, 0xff, 0x4d, 0xf2, 0x09, 0x92, 0x57, 0x8a, 0x22, 0x3c, 0x7c, 0xd4, \
-                                               0x63, 0xb9, 0xa2, 0x7c, 0xf8, 0x3a, 0xa7, 0x1c, 0x7a, 0x16, 0x93, 0x1c, 0x01, 0x9b, 0x7c, 0x30, \
-                                               0xb0, 0xab, 0x03, 0xb3, 0xe2, 0x6e, 0xf1, 0x7c, 0x72, 0xe3, 0xbd, 0x99, 0x29, 0xa5, 0xb4, 0xbf, \
-                                               0x48, 0xbd, 0xba, 0x50, 0x57, 0x3f, 0x1b, 0x8d, 0x08, 0x4a, 0x08, 0xd8, 0x58, 0xbd, 0x24, 0x2c }
-
-    /// The published development server public key: the X25519 public key of
-    /// ROCKETNET_DEV_SERVER_SECRET_KEY. A backend under test that seals tokens
-    /// to a fixed key passes it as server_public_key.
-
-    #define ROCKETNET_DEV_SERVER_PUBLIC_KEY  { 0x3d, 0x24, 0x90, 0x88, 0x9d, 0x37, 0x4c, 0x29, 0x6f, 0xab, 0x1d, 0x57, 0x70, 0xcb, 0x71, 0x47, \
-                                               0x6a, 0x06, 0xf7, 0x4e, 0xf2, 0xf2, 0x54, 0x0c, 0xf2, 0x21, 0x5f, 0x76, 0x14, 0xf4, 0x80, 0x1c }
-
-    /// The published development server secret key. Copy it into the server
-    /// config's server_secret_key for a server whose public key is
-    /// ROCKETNET_DEV_SERVER_PUBLIC_KEY, so a backend under test can seal tokens
-    /// to a key known before the server starts.
-    ///
-    /// It is printed in the standard, so anyone can open a token sealed to it. A
-    /// production build compiles it out, refuses it at server start with
-    /// ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION, and refuses a token sealed to its
-    /// public half at client connect with
+    /// It is printed in the standard, so anyone can mint a token a server
+    /// using it accepts and open every token sealed under it. A server never
+    /// uses it unless its config names it. A production build compiles it
+    /// out, refuses it at server start and token creation with
+    /// ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION, and refuses a token sealed
+    /// under it at client connect with
     /// ROCKETNET_STATUS_DEV_CONNECT_TOKEN_IN_PRODUCTION.
 
-    #define ROCKETNET_DEV_SERVER_SECRET_KEY  { 0x6f, 0xfb, 0x8f, 0x73, 0x37, 0xec, 0x37, 0x76, 0x97, 0xf5, 0x68, 0xde, 0x31, 0x18, 0xd8, 0x39, \
-                                               0x59, 0x56, 0x0b, 0x25, 0x92, 0x8d, 0x22, 0x70, 0x7b, 0xa2, 0x29, 0x75, 0x89, 0xd0, 0x8b, 0x97 }
+    #define ROCKETNET_DEV_SERVER_KEY { 0xd7, 0x80, 0x35, 0x84, 0xca, 0x62, 0x86, 0x1b, 0x1f, 0x23, 0x22, 0x1b, 0xc1, 0xc0, 0xac, 0xde, \
+                                       0xb0, 0x48, 0x17, 0x51, 0x11, 0xea, 0x1b, 0xda, 0x15, 0x4f, 0x74, 0x8e, 0x65, 0x08, 0x4e, 0x80 }
 
-    /// Writes a development token for rocketnet_client_connect.
-    /// The output buffer must hold ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES.
-    /// The server must use ROCKETNET_DEV_BACKEND_PUBLIC_KEY.
+    /// Writes a development token for rocketnet_client_connect, sealed under
+    /// ROCKETNET_DEV_SERVER_KEY. The output buffer must hold
+    /// ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES. The server's config must
+    /// hold ROCKETNET_DEV_SERVER_KEY as its server_key.
     ///
     /// Supply the addresses returned by the server's address getters.
     /// Pass NULL for an unavailable address family. At least one is required.
-    /// Supply ROCKETNET_SERVER_PUBLIC_KEY_BYTES from rocketnet_server_public_key.
     ///
     /// expire_seconds is the token lifetime from unix_timestamp.
     /// timeout_seconds is the maximum time the connection may be silent.
@@ -2716,8 +2695,6 @@ ROCKETNET_EXPORT size_t rocketnet_client_required_memory( const struct rocketnet
     /// NULL.
     /// @param server_address_ipv6 The server's IPv6 address as "[v6]:port", or
     /// NULL.
-    /// @param server_public_key ROCKETNET_SERVER_PUBLIC_KEY_BYTES from
-    /// rocketnet_server_public_key.
     /// @param expire_seconds The token lifetime in seconds. Must be positive.
     /// @param timeout_seconds The longest silence the connection allows, in
     /// seconds. Must be positive.
@@ -2732,7 +2709,6 @@ ROCKETNET_EXPORT size_t rocketnet_client_required_memory( const struct rocketnet
 
     ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_create_dev_connect_token( const char * server_address_ipv4,
                                                                                  const char * server_address_ipv6,
-                                                                                 const uint8_t * server_public_key,
                                                                                  int expire_seconds,
                                                                                  int timeout_seconds,
                                                                                  uint64_t client_id,
@@ -3258,7 +3234,7 @@ ROCKETNET_EXPORT bool rocketnet_client_conditions( const struct rocketnet_client
 ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_server_default_config_internal( struct rocketnet_server_config_t * config );
 
 /// Initializes every config field to its default and sets config_bytes.
-/// Leaves backend_public_key empty. Returns ROCKETNET_STATUS_OK on success.
+/// Leaves server_key empty. Returns ROCKETNET_STATUS_OK on success.
 ///
 /// Needs no server and no library state. Thread: any thread, one config at a
 /// time.
@@ -3292,7 +3268,7 @@ ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_server_light_config_internal(
 /// geometry: messages of at most 1415 bytes, each sent in at most two parts, one
 /// per 100 ms to each client, 10 Hz, with a 256-kbps send budget per client.
 /// Use it in place of rocketnet_server_default_config. The caller still sets
-/// its protocol id and backend key. It changes no default and adds no field.
+/// its protocol id and server key. It changes no default and adds no field.
 /// Returns ROCKETNET_STATUS_OK on success.
 ///
 /// Needs no server and no library state. Thread: any thread, one config at a
@@ -3333,8 +3309,8 @@ static inline enum rocketnet_status_t rocketnet_server_light_config( struct rock
 ROCKETNET_EXPORT size_t rocketnet_server_required_memory( const struct rocketnet_server_config_t * config );
 
 /// Creates a stopped server. No address is bound until start.
-/// Validates the config and logs any failure. The backend key is checked at
-/// start. NULL config selects defaults, which lack a backend key.
+/// Validates the config and logs any failure. The server key is checked at
+/// start. NULL config selects defaults, which lack a server key.
 ///
 /// ipv4_address accepts "a.b.c.d:port". ipv6_address accepts "[v6]:port".
 /// Either may be NULL. That family is then not served. Both NULL is refused.
@@ -3375,11 +3351,7 @@ ROCKETNET_EXPORT size_t rocketnet_server_required_memory( const struct rocketnet
 /// ROCKETNET_STATUS_LOOPBACK_HUB_MISSING or
 /// ROCKETNET_STATUS_LOOPBACK_HUB_MISMATCH for a loopback pin,
 /// ROCKETNET_STATUS_TEST_PACKET_FILTER_IN_PRODUCTION,
-/// ROCKETNET_STATUS_OUT_OF_MEMORY, or ROCKETNET_STATUS_CRYPTO_INIT_FAILED when
-/// the server keypair cannot be made or derived.
-/// An unavailable OS random source aborts the process after one error line
-/// while the server key is made (rocketnet_init installs the line; a
-/// ROCKETNET_USE_SYSTEM_SODIUM build has none).
+/// or ROCKETNET_STATUS_OUT_OF_MEMORY.
 
 ROCKETNET_EXPORT struct rocketnet_server_t * rocketnet_server_create( void * context, const char * ipv4_address, const char * ipv6_address, const struct rocketnet_server_config_t * config, enum rocketnet_status_t * status );
 
@@ -3401,7 +3373,7 @@ ROCKETNET_EXPORT struct rocketnet_server_t * rocketnet_server_create( void * con
 /// @param server The server.
 /// @return ROCKETNET_STATUS_OK, or ROCKETNET_STATUS_INVALID_ARGUMENT for a
 /// NULL server, ROCKETNET_STATUS_SERVER_NOT_STOPPED,
-/// ROCKETNET_STATUS_MISSING_KEYS without a backend key,
+/// ROCKETNET_STATUS_MISSING_KEYS without a server key,
 /// ROCKETNET_STATUS_INVALID_PROTOCOL_ID, ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION,
 /// ROCKETNET_STATUS_INVALID_ADDRESS,
 /// ROCKETNET_STATUS_TRANSPORT_PORT_ZERO_UNSUPPORTED,
@@ -3607,20 +3579,6 @@ ROCKETNET_EXPORT void rocketnet_server_send_packets( struct rocketnet_server_t *
 
 ROCKETNET_EXPORT uint16_t rocketnet_server_port( const struct rocketnet_server_t * server );
 
-/// Copies ROCKETNET_SERVER_PUBLIC_KEY_BYTES into public_key.
-/// Create generates this key for the server object.
-/// Register it with your backend before issuing connect tokens.
-/// The key is available while running or stopped.
-///
-/// Callable running or stopped. Thread: not thread-safe; the caller owns the
-/// server one thread at a time.
-///
-/// @param server The server. NULL counts as API misuse and writes nothing.
-/// @param public_key The output buffer of ROCKETNET_SERVER_PUBLIC_KEY_BYTES.
-/// NULL counts as API misuse and writes nothing.
-
-ROCKETNET_EXPORT void rocketnet_server_public_key( const struct rocketnet_server_t * server, uint8_t * public_key );
-
 /// Writes the server's IPv4 address and bound port as "a.b.c.d:port".
 /// Returns true if the running server serves IPv4.
 /// Use a buffer of ROCKETNET_MAX_ADDRESS_STRING_BYTES.
@@ -3791,7 +3749,7 @@ ROCKETNET_EXPORT uint64_t rocketnet_server_client_connection_id( const struct ro
 /// Copies the user data from the slot's connect token into user_data.
 ///
 /// The bytes are the ROCKETNET_CONNECT_TOKEN_USER_DATA_BYTES the backend put
-/// in the token, exactly as signed. They are readable from the moment the slot
+/// in the token, exactly as sealed. They are readable from the moment the slot
 /// connects, the same moment rocketnet_server_client_id reads the token's
 /// client ID, until the slot is released: a disconnect, a timeout, or the
 /// server stopping. Release wipes the server's copy, so a later read of the

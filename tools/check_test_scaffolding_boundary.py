@@ -55,7 +55,6 @@ SWITCH_SCAN_SUFFIXES = (".h", ".hpp", ".c", ".cpp", ".inc", ".txt", ".cmake", ".
 FORBIDDEN_PUBLIC_HEADER_TOKENS = (
     "_for_test",
     "rocketnet_write_connect_token_deterministic",
-    "rocketnet_box_seal_with_ephemeral",
     "rocketnet_reset_inventory_matches",
     "rocketnet_reset_member_t",
     "ROCKETNET_RESET_MEMBER",
@@ -64,14 +63,12 @@ FORBIDDEN_PUBLIC_HEADER_TOKENS = (
 
 FORBIDDEN_DEV0_SYMBOLS = (
     "rocketnet_write_connect_token_deterministic",
-    "rocketnet_box_seal_with_ephemeral",
     "rocketnet_reset_inventory_matches",
     "rocketnet_client_transport_inventory_matches_for_test",
     "rocketnet_client_slots_inventory_matches_for_test",
     "rocketnet_server_replay_marks_inventory_matches_for_test",
     "rocketnet_dev_session_sequence_start",
-    "rocketnet_dev_server_secret_key",
-    "rocketnet_dev_backend_secret_key",
+    "rocketnet_dev_server_key",
     "g_ack_visit_count",
     "rn_message_payload_copy_count",
 )
@@ -80,6 +77,7 @@ FORBIDDEN_DEV0_SYMBOLS = (
 DEV_ONLY_DECLARATIONS = (
     ("rocketnet_dev_session_sequence_start", "rocketnet_test_seams.h"),
     ("rocketnet_write_connect_token_deterministic", "rocketnet_connect_token.h"),
+    ("rocketnet_dev_server_key", "rocketnet_connect_token.h"),
     ("rocketnet_reset_inventory_matches", "rocketnet_connection_reset.h"),
     ("rocketnet_client_transport_inventory_matches_for_test", "rocketnet_connection_reset.h"),
     ("rocketnet_client_slots_inventory_matches_for_test", "rocketnet_connection_reset.h"),
@@ -146,7 +144,7 @@ def check_sources(repo_root: Path) -> list[str]:
         problems.append("sdk/rocketnet_connect_token.h missing #if ROCKETNET_DEV guard for deterministic token writer")
 
     token_source = (repo_root / "sdk" / "rocketnet_connect_token.cpp").read_text()
-    for name in ("rocketnet_box_seal_with_ephemeral", "rocketnet_write_connect_token_deterministic"):
+    for name in ("rocketnet_write_connect_token_deterministic",):
         if name not in token_source:
             problems.append(f"sdk/rocketnet_connect_token.cpp missing {name}")
 
@@ -173,7 +171,6 @@ def check_sources(repo_root: Path) -> list[str]:
         for sym in (
             "ROCKETNET_DEV",
             "rocketnet_write_connect_token_deterministic",
-            "rocketnet_box_seal_with_ephemeral",
             "rocketnet_reset_inventory_matches",
         ):
             if sym not in doc_text:

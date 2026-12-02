@@ -18,7 +18,7 @@
 #include <math.h>
 #include <string.h>
 
-void rocketnet_client_protocol_pick_server_address( const struct rocketnet_signed_connect_data_t * signed_fields,
+void rocketnet_client_protocol_pick_server_address( const struct rocketnet_connect_data_t * token_fields,
                                                     bool ipv6_available,
                                                     struct rocketnet_address_t * address );
 
@@ -188,7 +188,7 @@ static void rocketnet_client_build_response( struct rocketnet_client_protocol_t 
     int response_bytes = rocketnet_write_sealed_packet( client->stored_response, ROCKETNET_CONNECTION_RESPONSE_PACKET,
                                                         client->packet_filter, client->send_sequence_handshake,
                                                         NULL, response_padding, ROCKETNET_RESPONSE_PADDING_BYTES,
-                                                        client->signed_fields.protocol_id, client->connection_salt,
+                                                        client->token_fields.protocol_id, client->connection_salt,
                                                         client->client_ephemeral_public_key,
                                                         client->keys.handshake_client_to_server );
     rocketnet_assert( response_bytes == ROCKETNET_CONNECTION_RESPONSE_WIRE_BYTES );
@@ -222,7 +222,7 @@ static int rocketnet_client_write_probe( struct rocketnet_client_protocol_t * cl
     const int bytes = rocketnet_write_sealed_packet( out_packet, ROCKETNET_CONNECTION_PROBE_PACKET,
                                                      client->packet_filter, sequence,
                                                      NULL, plaintext, plaintext_bytes,
-                                                     client->signed_fields.protocol_id, client->connection_salt,
+                                                     client->token_fields.protocol_id, client->connection_salt,
                                                      NULL, client->keys.session_client_to_server );
     rocketnet_assert( bytes == wire_bytes );
 
@@ -347,14 +347,14 @@ static void rocketnet_client_rtt_sample( struct rocketnet_client_protocol_t * cl
 // transport refuses on a host with no IPv6). A pure function of its
 // arguments (proofs/tla/ServerConnection.tla PickFamily).
 
-void rocketnet_client_protocol_pick_server_address( const struct rocketnet_signed_connect_data_t * signed_fields,
+void rocketnet_client_protocol_pick_server_address( const struct rocketnet_connect_data_t * token_fields,
                                                     bool ipv6_available,
                                                     struct rocketnet_address_t * address )
 {
-    rocketnet_assert( signed_fields );
+    rocketnet_assert( token_fields );
     rocketnet_assert( address );
 
-    const uint8_t flags = signed_fields->address_flags;
+    const uint8_t flags = token_fields->address_flags;
     const bool use_ipv6 = ( flags & ROCKETNET_ADDRESS_FLAG_IPV6 ) != 0 &&
                           ( ipv6_available || ( flags & ROCKETNET_ADDRESS_FLAG_IPV4 ) == 0 );
 
@@ -364,7 +364,7 @@ void rocketnet_client_protocol_pick_server_address( const struct rocketnet_signe
     {
         address->type = ROCKETNET_ADDRESS_IPV6;
 
-        const uint8_t * p = signed_fields->ipv6_address;
+        const uint8_t * p = token_fields->ipv6_address;
 
         for ( int i = 0; i < 8; i++ )
         {
@@ -377,7 +377,7 @@ void rocketnet_client_protocol_pick_server_address( const struct rocketnet_signe
     {
         address->type = ROCKETNET_ADDRESS_IPV4;
 
-        const uint8_t * p = signed_fields->ipv4_address;
+        const uint8_t * p = token_fields->ipv4_address;
         rocketnet_read_bytes( &p, address->data.ipv4, 4 );
 
         address->port = rocketnet_read_uint16( &p );
@@ -412,15 +412,10 @@ int rocketnet_client_protocol_connect( struct rocketnet_client_protocol_t * clie
 
     client->state = ROCKETNET_CLIENT_TRANSPORT_STATE_DISCONNECTED;
 
-    // the token's zero pad (TRANSPORT.md t1 rule 3, t6.3) and the signed
-    // connect data's zero pad (t6.2) are read by no field, so they are
-    // checked on the buffer before the split
+    // the connect data's zero pad (TRANSPORT.md t1 rule 3, t6.2, t6.4) is
+    // read by no field, so it is checked on the buffer before the split
 
-    const int outer_pad_offset = ROCKETNET_SIGNED_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES + 2 * ROCKETNET_KEY_BYTES;
-    const int signed_pad_offset = ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES;
-
-    if ( sodium_is_zero( connect_token + outer_pad_offset, (size_t) ( ROCKETNET_CONNECT_TOKEN_BYTES - outer_pad_offset ) ) == 0 ||
-         sodium_is_zero( connect_token + signed_pad_offset, (size_t) ( ROCKETNET_SIGNED_CONNECT_DATA_BYTES - signed_pad_offset ) ) == 0 )
+    if ( !rocketnet_connect_data_pad_is_zero( connect_token ) )
     {
         rocketnet_debug( "client connect failed. connect token zero pad is not zero" );
 
@@ -430,18 +425,18 @@ int rocketnet_client_protocol_connect( struct rocketnet_client_protocol_t * clie
 
     rocketnet_read_connect_token( &client->token, connect_token );
 
-    rocketnet_read_signed_connect_data( &client->signed_fields, client->token.signed_connect_data );
+    rocketnet_read_connect_data( &client->token_fields, client->token.connect_data );
 
     // the pre-send token checks, from the standard (TRANSPORT.md t11 rule 2).
     // a timeout of zero or below is invalid at both ends: the server ignores
     // such a request, and a client that accepted the token would never time
     // out (the deadline check below reads only a positive timeout)
 
-    uint8_t flags = client->signed_fields.address_flags;
+    uint8_t flags = client->token_fields.address_flags;
     if ( flags == 0 || ( flags & ~( ROCKETNET_ADDRESS_FLAG_IPV4 | ROCKETNET_ADDRESS_FLAG_IPV6 ) ) != 0 ||
-         client->signed_fields.create_timestamp > client->signed_fields.expire_timestamp ||
-         client->signed_fields.timeout_seconds <= 0 ||
-         client->signed_fields.version != ROCKETNET_WIRE_VERSION )
+         client->token_fields.create_timestamp > client->token_fields.expire_timestamp ||
+         client->token_fields.timeout_seconds <= 0 ||
+         client->token_fields.version != ROCKETNET_WIRE_VERSION )
     {
         rocketnet_debug( "client connect failed. invalid connect token" );
 
@@ -449,7 +444,7 @@ int rocketnet_client_protocol_connect( struct rocketnet_client_protocol_t * clie
         return 0;
     }
 
-    if ( client->signed_fields.expire_timestamp <= current_timestamp )
+    if ( client->token_fields.expire_timestamp <= current_timestamp )
     {
         rocketnet_debug( "client connect failed. connect token expired" );
 
@@ -461,7 +456,7 @@ int rocketnet_client_protocol_connect( struct rocketnet_client_protocol_t * clie
     // the transport selects again with the host's IPv6 capability before it
     // binds (rocketnet_client_transport_create_impl).
 
-    rocketnet_client_protocol_pick_server_address( &client->signed_fields, true, &client->server_address );
+    rocketnet_client_protocol_pick_server_address( &client->token_fields, true, &client->server_address );
 
     // one salt and one ephemeral keypair per attempt, sequences at one and never reset within it
 
@@ -492,8 +487,8 @@ int rocketnet_client_protocol_connect( struct rocketnet_client_protocol_t * clie
     client->attempt_start_time = current_time;
     client->last_receive_time = current_time;
     client->last_send_time = current_time - 1000.0;         // the first update sends immediately
-    client->total_deadline_seconds = client->signed_fields.expire_timestamp - client->signed_fields.create_timestamp;
-    client->timeout_seconds = client->signed_fields.timeout_seconds;
+    client->total_deadline_seconds = client->token_fields.expire_timestamp - client->token_fields.create_timestamp;
+    client->timeout_seconds = client->token_fields.timeout_seconds;
 
     rocketnet_client_set_state( client, ROCKETNET_CLIENT_TRANSPORT_STATE_REQUESTING_COOKIE );
 
@@ -591,7 +586,7 @@ static int rocketnet_client_write_session_packet( struct rocketnet_client_protoc
     int bytes = rocketnet_write_sealed_packet( out_packet, packet_type,
                                                client->packet_filter, sequence,
                                                NULL, plaintext, block_bytes + type_data_bytes,
-                                               client->signed_fields.protocol_id, client->connection_salt,
+                                               client->token_fields.protocol_id, client->connection_salt,
                                                NULL, client->keys.session_client_to_server );
     if ( bytes == 0 )
     {
@@ -732,8 +727,7 @@ void rocketnet_client_protocol_update( struct rocketnet_client_protocol_t * clie
                                                        return_cookie,
                                                        client->connection_salt,
                                                        client->client_ephemeral_public_key,
-                                                       client->token.signed_connect_data,
-                                                       client->token.signature );
+                                                       client->token.connect_data );
 
             *out_packet_bytes = ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES;
 
@@ -919,7 +913,7 @@ static int rocketnet_client_process_challenge( struct rocketnet_client_protocol_
     int opened_bytes = rocketnet_open_sealed_packet( server_ephemeral_public_key, nonce_out, ROCKETNET_KEY_BYTES,
                                                      packet_data, packet_bytes,
                                                      ROCKETNET_CONNECTION_CHALLENGE_PACKET, sequence,
-                                                     client->signed_fields.protocol_id, client->connection_salt,
+                                                     client->token_fields.protocol_id, client->connection_salt,
                                                      client->client_ephemeral_public_key,
                                                      temporary_keys.handshake_server_to_client );
     if ( opened_bytes != ROCKETNET_KEY_BYTES )
@@ -1059,7 +1053,7 @@ static int rocketnet_client_process_probe( struct rocketnet_client_protocol_t * 
     uint8_t opened[ROCKETNET_CONNECTION_PROBE_MAX_WIRE_BYTES];
     const int opened_bytes = rocketnet_open_sealed_packet( opened, NULL, (int) sizeof( opened ), packet_data, packet_bytes,
                                                            ROCKETNET_CONNECTION_PROBE_PACKET, sequence,
-                                                           client->signed_fields.protocol_id, client->connection_salt,
+                                                           client->token_fields.protocol_id, client->connection_salt,
                                                            NULL, client->keys.session_server_to_client );
     if ( opened_bytes < 0 )
     {
@@ -1434,7 +1428,7 @@ static int rocketnet_client_process_denied( struct rocketnet_client_protocol_t *
         opened_bytes = rocketnet_open_sealed_packet( opened, nonce_out, ROCKETNET_CONNECTION_DENIED_WIRE_BYTES,
                                                      packet_data, packet_bytes,
                                                      ROCKETNET_CONNECTION_DENIED_PACKET, sequence,
-                                                     client->signed_fields.protocol_id, client->connection_salt,
+                                                     client->token_fields.protocol_id, client->connection_salt,
                                                      NULL, client->keys.handshake_server_to_client );
     }
     else
@@ -1451,7 +1445,7 @@ static int rocketnet_client_process_denied( struct rocketnet_client_protocol_t *
         opened_bytes = rocketnet_open_sealed_packet( opened, nonce_out, ROCKETNET_CONNECTION_DENIED_WIRE_BYTES,
                                                      packet_data, packet_bytes,
                                                      ROCKETNET_CONNECTION_DENIED_PACKET, sequence,
-                                                     client->signed_fields.protocol_id, client->connection_salt,
+                                                     client->token_fields.protocol_id, client->connection_salt,
                                                      NULL, temporary_keys.handshake_server_to_client );
 
         sodium_memzero( &temporary_keys, sizeof( temporary_keys ) );
@@ -1597,7 +1591,7 @@ static int rocketnet_client_open_session( struct rocketnet_client_protocol_t * c
     {
         case ROCKETNET_CLIENT_IO_VERDICT_RAW:
             opened_bytes = rocketnet_open_sealed_packet( opened, NULL, opened_capacity, packet_data, packet_bytes, packet_type,
-                                                         sequence, client->signed_fields.protocol_id,
+                                                         sequence, client->token_fields.protocol_id,
                                                          client->connection_salt, NULL,
                                                          client->keys.session_server_to_client );
             if ( opened_bytes < 0 )
@@ -2142,7 +2136,7 @@ int rocketnet_client_protocol_seal_payload_frame( struct rocketnet_client_protoc
 
     int wire_bytes = rocketnet_write_sealed_payload_in_place( wire_start, client->packet_filter, sequence,
                                                               ack_block, ack_block_bytes,
-                                                              payload_bytes, client->signed_fields.protocol_id,
+                                                              payload_bytes, client->token_fields.protocol_id,
                                                               client->connection_salt,
                                                               client->keys.session_client_to_server );
     if ( wire_bytes == 0 )
@@ -2198,7 +2192,7 @@ int rocketnet_client_protocol_write_payload( struct rocketnet_client_protocol_t 
     int bytes = rocketnet_write_sealed_packet( out_packet, ROCKETNET_CONNECTION_PAYLOAD_PACKET,
                                                client->packet_filter, sequence,
                                                NULL, plaintext, block_bytes + payload_bytes,
-                                               client->signed_fields.protocol_id, client->connection_salt,
+                                               client->token_fields.protocol_id, client->connection_salt,
                                                NULL, client->keys.session_client_to_server );
     if ( bytes == 0 )
     {

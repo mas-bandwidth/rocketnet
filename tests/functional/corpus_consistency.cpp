@@ -250,49 +250,48 @@ static pcapng_outcome_t pcapng_connect_request( const uint8_t * packet, int byte
     }
 
     // after the prefilter header: return cookie (24), salt (8), client
-    // ephemeral public key (32), signed connect data (384), signature (64)
+    // ephemeral public key (32), connect data (248)
 
-    const uint8_t * signed_connect_data = packet + ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES +
+    const uint8_t * connect_data = packet + ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES +
                                           ROCKETNET_CONNECTION_SALT_BYTES + ROCKETNET_KEY_BYTES;
 
-    const uint8_t * signature = signed_connect_data + ROCKETNET_SIGNED_CONNECT_DATA_BYTES;
-
     {
-        const uint8_t * p = signed_connect_data + ROCKETNET_SIGNED_OFFSET_VERSION;
+        const uint8_t * p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_VERSION;
         if ( rocketnet_read_uint32( &p ) != ROCKETNET_WIRE_VERSION )
         {
             return pcapng_refused( ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_VERSION );
         }
     }
+    if ( !rocketnet_connect_data_pad_is_zero( connect_data ) )
     {
-        const uint8_t * p = signed_connect_data + ROCKETNET_SIGNED_OFFSET_PROTOCOL_ID;
+        // t6.4: a nonzero pad counts as a wrong version
+        return pcapng_refused( ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_VERSION );
+    }
+    {
+        const uint8_t * p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_PROTOCOL_ID;
         if ( rocketnet_read_uint64( &p ) != ROCKETNET_TEST_PROTOCOL_ID )
         {
             return pcapng_refused( ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_PROTOCOL_ID );
         }
     }
+    if ( memcmp( connect_data + ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID, rocketnet_test_server_key_id, ROCKETNET_SERVER_KEY_ID_BYTES ) != 0 )
+    {
+        return pcapng_refused( ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_SERVER_KEY );
+    }
 
-    // the signed part of a token travels in the request; the token's two
+    // the connect data travels in the request whole; the token's two clear
     // client keys never do, so they stand as zero in the split
 
     uint8_t token_bytes[ROCKETNET_CONNECT_TOKEN_BYTES];
     memset( token_bytes, 0, sizeof( token_bytes ) );
-    memcpy( token_bytes, signed_connect_data, ROCKETNET_SIGNED_CONNECT_DATA_BYTES );
-    memcpy( token_bytes + ROCKETNET_SIGNED_CONNECT_DATA_BYTES, signature, ROCKETNET_SIGNATURE_BYTES );
+    memcpy( token_bytes, connect_data, ROCKETNET_CONNECT_DATA_BYTES );
 
     struct rocketnet_connect_token_t token;
     rocketnet_read_connect_token( &token, token_bytes );
-    check( memcmp( token.signed_connect_data, signed_connect_data, ROCKETNET_SIGNED_CONNECT_DATA_BYTES ) == 0 );
-
-    if ( !rocketnet_verify_signed_connect_data( token.signed_connect_data, token.signature, rocketnet_test_backend_public_key ) )
-    {
-        return pcapng_refused( ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY );
-    }
+    check( memcmp( token.connect_data, connect_data, ROCKETNET_CONNECT_DATA_BYTES ) == 0 );
 
     struct rocketnet_connect_token_private_t private_fields;
-    const int opened = rocketnet_open_connect_token_private( &private_fields, token.signed_connect_data,
-                                                             rocketnet_test_server_public_key, rocketnet_test_server_secret_key );
-    const int consistent = opened && rocketnet_connect_token_private_consistent( &private_fields, token.signed_connect_data );
+    const int opened = rocketnet_open_connect_token( &private_fields, token.connect_data, rocketnet_test_server_key );
     volatile uint8_t * wipe = (volatile uint8_t *) &private_fields;
 
     for ( size_t i = 0; i < sizeof( private_fields ); i++ )
@@ -303,10 +302,6 @@ static pcapng_outcome_t pcapng_connect_request( const uint8_t * packet, int byte
     if ( !opened )
     {
         return pcapng_refused( ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK );
-    }
-    if ( !consistent )
-    {
-        return pcapng_refused( ROCKETNET_COUNTER_CONNECTION_REQUEST_SEALED_MISMATCH );
     }
 
     return pcapng_read_as( "server REQUEST token" );
@@ -593,12 +588,12 @@ struct pcapng_pin_t
 
 static const pcapng_pin_t pcapng_pins[] = {
     { "test_harness_one_message_each_way_lossy.pcapng", "read client CHALLENGE=1;read client COOKIE=2;read client KEEP_ALIVE=9;read client PAYLOAD=5;read client ack block KEEP_ALIVE=8;read client ack block PAYLOAD=6;read client message payload=4;read server ACK=9;read server KEEP_ALIVE=5;read server PAYLOAD=5;read server REQUEST token=2;read server RESPONSE=2;read server ack block ACK=9;read server ack block KEEP_ALIVE=6;read server ack block PAYLOAD=2;read server message payload=2;" },
-    { "hostile_prefilter.pcapng", "CONNECTION_REQUEST_WRONG_VERSION=1;PREFILTER_TOO_SHORT=2;PREFILTER_WRONG_EPOCH=1;PREFILTER_WRONG_VALUE=1;RESERVED_TYPE=1;read server KEEP_ALIVE=1;read server PAYLOAD=2;" },
-    { "test_ordered_small_and_large_interleaved.pcapng", "read client CHALLENGE=1;read client COOKIE=1;read client KEEP_ALIVE=4;read client PAYLOAD=1;read client ack block KEEP_ALIVE=3;read client ack block PAYLOAD=1;read client message payload=1;read server ACK=3;read server KEEP_ALIVE=1;read server PAYLOAD=24;read server REQUEST token=2;read server RESPONSE=1;read server ack block ACK=2;read server ack block KEEP_ALIVE=1;read server ack block PAYLOAD=19;read server message payload=17;" },
+    { "hostile_prefilter.pcapng", "CONNECTION_REQUEST_WRONG_SIZE=1;PREFILTER_TOO_LARGE=1;PREFILTER_TOO_SHORT=2;PREFILTER_WRONG_EPOCH=1;PREFILTER_WRONG_VALUE=1;RESERVED_TYPE=1;read server KEEP_ALIVE=1;read server PAYLOAD=1;" },
+    { "test_ordered_small_and_large_interleaved.pcapng", "read client CHALLENGE=1;read client COOKIE=1;read client KEEP_ALIVE=5;read client PAYLOAD=1;read client ack block KEEP_ALIVE=5;read client ack block PAYLOAD=1;read client message payload=1;read server ACK=4;read server KEEP_ALIVE=1;read server PAYLOAD=24;read server REQUEST token=2;read server RESPONSE=1;read server ack block ACK=4;read server ack block KEEP_ALIVE=1;read server ack block PAYLOAD=19;read server message payload=17;" },
     { "test_reliable_duplicate_after_gap_delivered_once.pcapng", "read client CHALLENGE=1;read client COOKIE=1;read client KEEP_ALIVE=30;read client PAYLOAD=1;read client ack block KEEP_ALIVE=30;read client ack block PAYLOAD=1;read client message payload=1;read server ACK=30;read server KEEP_ALIVE=36;read server PAYLOAD=4;read server REQUEST token=2;read server RESPONSE=1;read server ack block ACK=30;read server ack block KEEP_ALIVE=36;read server ack block PAYLOAD=4;read server message payload=4;" },
-    { "test_reliable_mixed_sizes_over_lossy_link.pcapng", "read client CHALLENGE=1;read client COOKIE=2;read client KEEP_ALIVE=2;read client PAYLOAD=13;read client ack block KEEP_ALIVE=1;read client ack block PAYLOAD=14;read client message payload=10;read server ACK=2;read server PAYLOAD=13;read server REQUEST token=2;read server RESPONSE=2;read server ack block ACK=1;read server ack block PAYLOAD=10;read server message payload=9;" },
+    { "test_reliable_mixed_sizes_over_lossy_link.pcapng", "read client CHALLENGE=1;read client COOKIE=2;read client KEEP_ALIVE=2;read client PAYLOAD=13;read client ack block KEEP_ALIVE=1;read client ack block PAYLOAD=14;read client message payload=10;read server ACK=3;read server PAYLOAD=13;read server REQUEST token=2;read server RESPONSE=2;read server ack block ACK=2;read server ack block PAYLOAD=11;read server message payload=9;" },
     { "test_reliable_sequenced_held_record_released.pcapng", "read client CHALLENGE=1;read client COOKIE=1;read client KEEP_ALIVE=31;read client PAYLOAD=1;read client ack block KEEP_ALIVE=31;read client ack block PAYLOAD=1;read client message payload=1;read server ACK=31;read server KEEP_ALIVE=29;read server PAYLOAD=3;read server REQUEST token=2;read server RESPONSE=1;read server ack block ACK=31;read server ack block KEEP_ALIVE=29;read server ack block PAYLOAD=3;read server message payload=3;" },
-    { "test_unreliable_at_most_once_over_duplicating_link.pcapng", "read client CHALLENGE=1;read client COOKIE=1;read client KEEP_ALIVE=1;read client PAYLOAD=81;read client ack block KEEP_ALIVE=1;read client ack block PAYLOAD=120;read client message payload=79;read server ACK=1;read server PAYLOAD=82;read server REQUEST token=2;read server RESPONSE=1;read server ack block ACK=1;read server ack block PAYLOAD=119;read server message payload=77;" },
+    { "test_unreliable_at_most_once_over_duplicating_link.pcapng", "read client CHALLENGE=1;read client COOKIE=1;read client KEEP_ALIVE=1;read client PAYLOAD=81;read client ack block KEEP_ALIVE=1;read client ack block PAYLOAD=120;read client message payload=79;read server ACK=1;read server PAYLOAD=81;read server REQUEST token=2;read server RESPONSE=1;read server ack block ACK=1;read server ack block PAYLOAD=121;read server message payload=78;" },
     { "test_unreliable_dropped_when_builder_out_of_budget_never_arrives.pcapng", "read client CHALLENGE=1;read client COOKIE=1;read client KEEP_ALIVE=52;read client PAYLOAD=1;read client ack block KEEP_ALIVE=52;read client ack block PAYLOAD=1;read client message payload=1;read server ACK=52;read server KEEP_ALIVE=50;read server PAYLOAD=2;read server REQUEST token=2;read server RESPONSE=1;read server ack block ACK=52;read server ack block KEEP_ALIVE=50;read server ack block PAYLOAD=2;read server message payload=2;" },
     { "test_unreliable_receipts_over_lossy_link.pcapng", "read client CHALLENGE=2;read client COOKIE=2;read client KEEP_ALIVE=23;read client PAYLOAD=50;read client ack block KEEP_ALIVE=23;read client ack block PAYLOAD=48;read client message payload=46;read server ACK=25;read server KEEP_ALIVE=16;read server PAYLOAD=49;read server REQUEST token=3;read server RESPONSE=3;read server ack block ACK=21;read server ack block KEEP_ALIVE=16;read server ack block PAYLOAD=44;read server message payload=41;" },
     { "test_control_denied_when_server_full.pcapng", "read client COOKIE=1;read client DENIED=1;read client KEEP_ALIVE=168;read client PAYLOAD=3;read server REQUEST token=2;" },

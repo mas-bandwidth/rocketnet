@@ -53,14 +53,13 @@ static bool packet_size_pair_create( packet_size_pair_t & pair, bool small_size 
     rocketnet_quiet( 1 );
     packet_size_now = 1000.0;
 
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
     uint8_t seed[32];
     for ( int i = 0; i < 32; i++ )
     {
         seed[i] = (uint8_t) ( 0x5A ^ i );
     }
-    check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
+    rn_test_server_key_from_seed( seed, server_key );
 
     static const int link_mtus[3] = { 1492, 1200, 576 };
 
@@ -69,7 +68,7 @@ static bool packet_size_pair_create( packet_size_pair_t & pair, bool small_size 
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = protocol_id;
     server_config.max_clients = 1;
-    memcpy( server_config.backend_public_key, backend_public, sizeof( backend_public ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = rocketnet_test_loopback_hub();
     if ( small_size )
@@ -104,7 +103,7 @@ static bool packet_size_pair_create( packet_size_pair_t & pair, bool small_size 
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( pair.server ) );
     const char * addresses[] = { address };
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    check( rn_test_server_token_string( backend_secret, pair.server, protocol_id, addresses, 1, 42, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+    check( rn_test_production_token_string( server_key, protocol_id, addresses, 1, 42, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
     check( rn_test_client_connect_after_completion( pair.client, token ) == ROCKETNET_STATUS_OK );
     for ( int i = 0; i < 4000 && ( rocketnet_client_state( pair.client ) != ROCKETNET_CLIENT_STATE_CONNECTED || !rocketnet_server_client_connected( pair.server, 0 ) ); i++ )
     {
@@ -395,7 +394,7 @@ REGISTER_UNIT_TEST( test_link_mtu_packet_size_ack_block_budget );
 struct reuse_world_t
 {
     rocketnet_server_t * server;
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
     uint64_t protocol_id;
     uint64_t client_id;
     int max_message_bytes;
@@ -418,13 +417,12 @@ static void reuse_world_create( reuse_world_t & world )
     packet_size_now = 1000.0;
     rocketnet_loopback_test_link_max_bytes( 0 );
 
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
     uint8_t seed[32];
     for ( int i = 0; i < 32; i++ )
     {
         seed[i] = (uint8_t) ( 0x3C ^ i );
     }
-    check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, world.backend_secret ) == ROCKETNET_STATUS_OK );
+    rn_test_server_key_from_seed( seed, world.server_key );
 
     static const int link_mtus[3] = { 1492, 1200, 576 };
     world.protocol_id = 0x7A11C1C1E5EED577ULL;
@@ -433,7 +431,7 @@ static void reuse_world_create( reuse_world_t & world )
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = world.protocol_id;
     server_config.max_clients = 1;
-    memcpy( server_config.backend_public_key, backend_public, sizeof( backend_public ) );
+    memcpy( server_config.server_key, world.server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = rocketnet_test_loopback_hub();
     memcpy( server_config.link_mtus, link_mtus, sizeof( link_mtus ) );
@@ -599,7 +597,7 @@ static bool reuse_connect( reuse_world_t & world, rocketnet_client_t * client, r
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( world.server ) );
     const char * addresses[] = { address };
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    check( rn_test_server_token_string( world.backend_secret, world.server, world.protocol_id, addresses, 1, world.client_id++, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+    check( rn_test_production_token_string( world.server_key, world.protocol_id, addresses, 1, world.client_id++, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
     check( rn_test_client_connect_after_completion( client, token ) == ROCKETNET_STATUS_OK );
     start.taken = false;
     for ( int i = 0; i < 4000 && ( rocketnet_client_state( client ) != ROCKETNET_CLIENT_STATE_CONNECTED || !rocketnet_server_client_connected( world.server, 0 ) ); i++ )

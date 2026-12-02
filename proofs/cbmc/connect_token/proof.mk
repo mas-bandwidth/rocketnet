@@ -13,17 +13,17 @@ proofs-connect_token:
 	@set -e; \
 	for harness in \
 	    harness_read_connect_token \
-	    harness_read_signed_connect_data \
+	    harness_read_connect_data \
+	    harness_connect_data_pad_is_zero \
 	    harness_read_connect_token_private \
-	    harness_verify_signed_connect_data \
-	    harness_open_connect_token_private \
-	    harness_private_consistent \
+	    harness_open_connect_token \
 	    harness_connect_token_identifier; do \
 	    case "$$harness" in \
-	      harness_read_connect_token) unwind=385 ;; \
-	      harness_read_signed_connect_data) unwind=241 ;; \
+	      harness_read_connect_token) unwind=249 ;; \
+	      harness_read_connect_data) unwind=153 ;; \
+	      harness_connect_data_pad_is_zero) unwind=8 ;; \
 	      harness_read_connect_token_private) unwind=65 ;; \
-	      harness_open_connect_token_private) unwind=193 ;; \
+	      harness_open_connect_token) unwind=137 ;; \
 	      harness_connect_token_identifier) unwind=17 ;; \
 	      *) unwind=1 ;; \
 	    esac; \

@@ -146,8 +146,7 @@ void rocketnet_write_connection_request_packet( uint8_t * packet_data,
                                                 const uint8_t * return_cookie,        // 24 bytes, or NULL for all zero
                                                 const uint8_t * connection_salt,
                                                 const uint8_t * client_ephemeral_public_key,
-                                                const uint8_t * signed_connect_data,
-                                                const uint8_t * signature );
+                                                const uint8_t * connect_data );
 
 void rocketnet_write_connection_cookie_packet( uint8_t * packet_data,
                                                const uint8_t * packet_filter,

@@ -41,6 +41,7 @@
 #include "../sdk/rocketnet_send_budget.h"
 #include "../sdk/rocketnet_wire.h"
 #include "loopback_hub.h"
+#include "token_string.h"
 
 #define check rocketnet_unit_check
 
@@ -4755,10 +4756,7 @@ static double reconnect_clock( void * ) { return reconnect_now; }
 
 struct reconnect_world_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[sizeof( rocketnet_dev_server_secret_key )];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
     rocketnet_server_t * server;
     rocketnet_client_t * clients[2];
     double time;
@@ -4786,8 +4784,7 @@ static void reconnect_connect( reconnect_world_t * world, int client )
 
     const char * addresses[] = { address };
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_production_connect_token( world->backend_secret, world->server_public,
-                                                     RECONNECT_PROTOCOL, addresses, 1, RECONNECT_CLIENT_ID, 1000, 1ULL << 40, 300, NULL,
+    check( rocketnet_write_production_connect_token( world->server_key, RECONNECT_PROTOCOL, addresses, 1, RECONNECT_CLIENT_ID, 1000, 1ULL << 40, 300, NULL,
                                                      token, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );
 
     char token_string[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
@@ -4879,20 +4876,18 @@ static void test_same_client_id_reconnect_in_one_update_resets_the_slot()
     {
         seed[i] = (uint8_t) ( 0x5A ^ i );
     }
-    check( rocketnet_generate_backend_keypair_from_seed( seed, world.backend_public, world.backend_secret ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( world.server_public, world.server_secret ) == ROCKETNET_STATUS_OK );
+    rn_test_server_key_from_seed( seed, world.server_key );
 
     rocketnet_server_config_t server_config;
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = RECONNECT_PROTOCOL;
     server_config.max_clients = 1;                                              // the new connection can only take slot 0
     server_config.reliable_message_timeout_ms = RECONNECT_CONFIG_WAIT_MS;      // opted in: the CONFIG wait has a clock (m11)
-    memcpy( server_config.backend_public_key, world.backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, world.server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = rocketnet_test_loopback_hub();
     world.server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &server_config, NULL );
     check( world.server != NULL );
-    rocketnet_server_public_key( world.server, world.server_public );
     check( rocketnet_server_start( world.server ) == ROCKETNET_STATUS_OK );
 
     for ( int i = 0; i < 2; i++ )

@@ -126,7 +126,7 @@ static inline int rocketnet_wire_header_bytes( int address_type )
 // block and the payload vary -- each keeps its own hard minimum here, and
 // they share the one receive ceiling.
 
-#define ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES         518
+#define ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES         318
 #define ROCKETNET_CONNECTION_DENIED_WIRE_BYTES          34
 #define ROCKETNET_CONNECTION_CHALLENGE_WIRE_BYTES       66
 #define ROCKETNET_CONNECTION_RESPONSE_WIRE_BYTES        50

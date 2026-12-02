@@ -37,7 +37,7 @@
 
 // sdk/rocketnet_client_protocol.cpp: the server address a token selects on a
 // host with or without IPv6
-void rocketnet_client_protocol_pick_server_address( const struct rocketnet_signed_connect_data_t * signed_fields,
+void rocketnet_client_protocol_pick_server_address( const struct rocketnet_connect_data_t * token_fields,
                                                     bool ipv6_available,
                                                     struct rocketnet_address_t * address );
 
@@ -1270,7 +1270,7 @@ static void rocketnet_client_transport_publish_keys( void * context, const struc
 {
     rocketnet_client_transport_t * client_transport = (rocketnet_client_transport_t *) context;
     rocketnet_client_io_publish_keys( &client_transport->client_io, client->keys.session_server_to_client,
-                                      client->signed_fields.protocol_id, client->connection_salt, client->packet_filter,
+                                      client->token_fields.protocol_id, client->connection_salt, client->packet_filter,
                                       &client->server_address );
 }
 
@@ -1761,7 +1761,7 @@ void rocketnet_client_transport_seed_refusal_state_for_test(
 
     rocketnet_client_protocol_t * protocol = &client_transport->protocol;
     protocol->state = ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECTED;
-    protocol->signed_fields.protocol_id = protocol_id;
+    protocol->token_fields.protocol_id = protocol_id;
     memcpy( protocol->packet_filter, packet_filter, ROCKETNET_FILTER_VALUE_BYTES );
     memcpy( protocol->connection_salt, connection_salt, ROCKETNET_CONNECTION_SALT_BYTES );
     memcpy( protocol->keys.session_server_to_client, session_server_to_client, ROCKETNET_KEY_BYTES );
@@ -2183,19 +2183,20 @@ static rocketnet_client_transport_t * rocketnet_client_transport_create_impl( vo
         return NULL;
     }
 
-    // The published development keys are public and not for production: an
-    // implementation must warn on every start that uses them, at each end that
-    // can tell. The client can tell only from a token sealed to the fixed test
-    // server key; a public server's key is its own, so the server warns.
-    // A production build (ROCKETNET_DEV=0) refuses such a token outright.
+    // The published development key is public and not for production: an
+    // implementation must warn on every start that uses it, at each end that
+    // can tell (TRANSPORT.md t19.2 rule 3). The client tells from the token's
+    // server key id, which is the development server key's id; the server
+    // warns from its own key. A production build (ROCKETNET_DEV=0) refuses
+    // such a token outright (rule 2).
 
-    if ( memcmp( client_transport->protocol.signed_fields.server_public_key, rocketnet_dev_server_public_key, ROCKETNET_KEY_BYTES ) == 0 )
+    if ( rocketnet_server_key_id_is_dev( client_transport->protocol.token_fields.server_key_id ) )
     {
         rocketnet_warn( "development keys are public and not for production" );
 
         if ( rocketnet_development_values_refused() )
         {
-            rocketnet_error( "connect token sealed to the development server key in a production build (ROCKETNET_DEV=0); refusing to connect" );
+            rocketnet_error( "connect token sealed under the development server key in a production build (ROCKETNET_DEV=0); refusing to connect" );
 
             rocketnet_client_transport_abort_create( client_transport );
 
@@ -2213,7 +2214,7 @@ static rocketnet_client_transport_t * rocketnet_client_transport_create_impl( vo
     // server. Every flagged address is checked, so the refusal does not
     // depend on the host's IPv6.
 
-    if ( rocketnet_signed_connect_data_names_port_zero( &client_transport->protocol.signed_fields ) )
+    if ( rocketnet_connect_data_names_port_zero( &client_transport->protocol.token_fields ) )
     {
         rocketnet_error( "connect token names a server address with port 0; refusing to connect" );
 
@@ -2234,7 +2235,7 @@ static rocketnet_client_transport_t * rocketnet_client_transport_create_impl( vo
     const bool dual_stack = rocketnet_platform_client_dual_stack();
     const bool ipv6_available = rocketnet_platform_client_ipv6_available();
 
-    rocketnet_client_protocol_pick_server_address( &client_transport->protocol.signed_fields, ipv6_available,
+    rocketnet_client_protocol_pick_server_address( &client_transport->protocol.token_fields, ipv6_available,
                                                    &client_transport->protocol.server_address );
 
     char string_buffer[ROCKETNET_MAX_ADDRESS_STRING_LENGTH];
@@ -2312,7 +2313,7 @@ static rocketnet_client_transport_t * rocketnet_client_transport_create_impl( vo
     // as a host without IPv6 binds for an IPv4 server, so a host that refuses
     // IPv6 sockets does not refuse it too.
 
-    const uint8_t token_flags = client_transport->protocol.signed_fields.address_flags;
+    const uint8_t token_flags = client_transport->protocol.token_fields.address_flags;
     const bool both_families = client_transport->protocol.server_address.type == ROCKETNET_ADDRESS_IPV6 &&
                                ( token_flags & ROCKETNET_ADDRESS_FLAG_IPV4 ) != 0 && ( token_flags & ROCKETNET_ADDRESS_FLAG_IPV6 ) != 0;
 
@@ -2320,7 +2321,7 @@ static rocketnet_client_transport_t * rocketnet_client_transport_create_impl( vo
     memset( &ipv4_server, 0, sizeof( ipv4_server ) );
     if ( both_families )
     {
-        struct rocketnet_signed_connect_data_t ipv4_only = client_transport->protocol.signed_fields;
+        struct rocketnet_connect_data_t ipv4_only = client_transport->protocol.token_fields;
         ipv4_only.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
         rocketnet_client_protocol_pick_server_address( &ipv4_only, false, &ipv4_server );
     }

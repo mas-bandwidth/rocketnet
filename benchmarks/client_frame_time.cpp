@@ -511,11 +511,10 @@ static int cft_server( int argc, char ** argv )
         cft_fail( "init" );
     }
 
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[ROCKETNET_BACKEND_SECRET_KEY_BYTES];
-    if ( rocketnet_generate_backend_keypair( backend_public, backend_secret ) != ROCKETNET_STATUS_OK )
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    if ( rocketnet_generate_key( server_key ) != ROCKETNET_STATUS_OK )
     {
-        cft_fail( "backend keypair" );
+        cft_fail( "server key" );
     }
 
     struct rocketnet_server_config_t config;
@@ -523,7 +522,7 @@ static int cft_server( int argc, char ** argv )
     const uint8_t filter[] = CFT_FILTER;
     config.protocol_id = CFT_PROTOCOL_ID;
     memcpy( config.packet_filter, filter, sizeof( filter ) );
-    memcpy( config.backend_public_key, backend_public, sizeof( backend_public ) );
+    memcpy( config.server_key, server_key, sizeof( config.server_key ) );
     config.max_clients = 1;
     config.transport = transport;
     config.per_client_send_kbps = 100000;
@@ -613,9 +612,8 @@ static int cft_server( int argc, char ** argv )
 
     struct rocketnet_connect_token_config_t token_config;
     rocketnet_connect_token_default_config( &token_config );
-    memcpy( token_config.backend_secret_key, backend_secret, sizeof( backend_secret ) );
+    memcpy( token_config.server_key, server_key, sizeof( token_config.server_key ) );
     token_config.server_address_ipv4 = served;
-    rocketnet_server_public_key( server, token_config.server_public_key );
     token_config.client_id = 1;
     token_config.protocol_id = CFT_PROTOCOL_ID;
     token_config.expire_seconds = 3600;

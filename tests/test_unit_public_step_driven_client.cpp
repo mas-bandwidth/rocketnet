@@ -204,7 +204,7 @@ static void test_public_step_driven_client_refused_on_a_threaded_only_transport(
     public_step_identity( &identity );
 
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    public_step_token( 40000, identity.server_public, &identity, token );
+    public_step_token( 40000, &identity, token );
 
     rocketnet_fake_client_transport_io_t fake = {};
     rocketnet_client_transport_config_t config;

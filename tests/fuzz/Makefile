@@ -1,8 +1,8 @@
 # rocketnet fuzz targets (the discovery half), built against the development
-# library. Two of the three targets mint a connect token with the published
-# development backend secret key (rocketnet_dev_backend_secret_key), which is
-# compiled out of the release library, so they must link the development
-# archive and see ROCKETNET_DEV=1. ci.yml's fuzz-smoke covers
+# library. The token targets mint a connect token under the published
+# development server key (rocketnet_dev_server_key), which is compiled
+# out of the release library, so they must link the development archive
+# and see ROCKETNET_DEV=1. ci.yml's fuzz-smoke covers
 # rocketnet_fuzz against the release library; fuzz-nightly.yml drives the
 # sixteen targets in TARGETS below, with the same flags and link set.
 #

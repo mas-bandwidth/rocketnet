@@ -48,31 +48,14 @@
 // production library under test supplies every transport; this code runs in
 // the test executable only and is compiled only for functional_production.
 static const uint64_t rocketnet_functional_production_protocol_id = UINT64_C( 0x50524F4455435401 );
-static void rocketnet_functional_production_keys( uint8_t * backend_public, uint8_t * backend_secret, uint8_t * server_public, uint8_t * server_secret )
+const uint8_t rocketnet_functional_production_server_key[32] = {
+    0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f,
+    0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f
+};
+static void rocketnet_functional_production_key( uint8_t * server_key )
 {
-    uint8_t seed[32];
-
-    for ( int i = 0; i < 32; i++ )
-    {
-        seed[i] = (uint8_t) ( 0x50 + i );
-    }
-
-    if ( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) != ROCKETNET_STATUS_OK )
-    {
-        exit( 1 );
-    }
-
-    for ( int i = 0; i < 32; i++ )
-    {
-        server_secret[i] = (uint8_t) ( 0x70 + i );
-    }
-
-    if ( crypto_scalarmult_base( server_public, server_secret ) != 0 )
-    {
-        exit( 1 );
-    }
+    memcpy( server_key, rocketnet_functional_production_server_key, ROCKETNET_SERVER_KEY_BYTES );
 }
-const uint8_t rocketnet_functional_production_backend_secret_key[64] = { 0 };
 void rocketnet_functional_production_server_config( struct rocketnet_server_transport_config_t * config )
 {
     if ( !config )
@@ -80,29 +63,25 @@ void rocketnet_functional_production_server_config( struct rocketnet_server_tran
         return;
     }
 
-    uint8_t backend_public[32], backend_secret[64], server_public[32], server_secret[32];
-    rocketnet_functional_production_keys( backend_public, backend_secret, server_public, server_secret );
     rocketnet_server_transport_default_config_current( config );
     config->protocol_id = rocketnet_functional_production_protocol_id;
-    memcpy( config->backend_public_key, backend_public, 32 );
-    memcpy( config->server_public_key, server_public, 32 );
-    memcpy( config->server_secret_key, server_secret, 32 );
+    rocketnet_functional_production_key( config->server_key );
 
     static const uint8_t production_filter[4] = { 0x51, 0x52, 0x53, 0x54 };
     memcpy( config->packet_filter, production_filter, sizeof( production_filter ) );
 }
 enum rocketnet_status_t rocketnet_functional_production_write_token( const char * server_address_string, uint64_t client_id, uint64_t current_timestamp, uint8_t * connect_token, size_t connect_token_bytes )
 {
-    uint8_t backend_public[32], backend_secret[64], server_public[32], server_secret[32];
-    rocketnet_functional_production_keys( backend_public, backend_secret, server_public, server_secret );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    rocketnet_functional_production_key( server_key );
 
     const char * addresses[1] = { server_address_string };
-    return rocketnet_write_production_connect_token( backend_secret, server_public, rocketnet_functional_production_protocol_id, addresses, 1, client_id, current_timestamp, current_timestamp + 30, ROCKETNET_DEV_CONNECT_TOKEN_TIMEOUT_SECONDS, NULL, connect_token, connect_token_bytes );
+    return rocketnet_write_production_connect_token( server_key, rocketnet_functional_production_protocol_id, addresses, 1, client_id, current_timestamp, current_timestamp + 30, ROCKETNET_DEV_CONNECT_TOKEN_TIMEOUT_SECONDS, NULL, connect_token, connect_token_bytes );
 }
-enum rocketnet_status_t rocketnet_functional_production_create_token( const char * server_address_ipv4, const char * server_address_ipv6, const uint8_t * server_public_key, int expire_seconds, int timeout_seconds, uint64_t client_id, uint64_t protocol_id, uint64_t unix_timestamp, const uint8_t * user_data, char * connect_token )
+enum rocketnet_status_t rocketnet_functional_production_create_token( const char * server_address_ipv4, const char * server_address_ipv6, int expire_seconds, int timeout_seconds, uint64_t client_id, uint64_t protocol_id, uint64_t unix_timestamp, const uint8_t * user_data, char * connect_token )
 {
-    uint8_t backend_public[32], backend_secret[64], server_public[32], server_secret[32];
-    rocketnet_functional_production_keys( backend_public, backend_secret, server_public, server_secret );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    rocketnet_functional_production_key( server_key );
 
     const char * addresses[2];
     int count = 0;
@@ -117,13 +96,13 @@ enum rocketnet_status_t rocketnet_functional_production_create_token( const char
         addresses[count++] = server_address_ipv6;
     }
 
-    if ( count == 0 || !server_public_key || !connect_token )
+    if ( count == 0 || !connect_token )
     {
         return ROCKETNET_STATUS_INVALID_ARGUMENT;
     }
 
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    enum rocketnet_status_t status = rocketnet_write_production_connect_token( backend_secret, server_public_key, protocol_id, addresses, count, client_id, unix_timestamp, unix_timestamp + (uint64_t) expire_seconds, timeout_seconds, user_data, token, sizeof( token ) );
+    enum rocketnet_status_t status = rocketnet_write_production_connect_token( server_key, protocol_id, addresses, count, client_id, unix_timestamp, unix_timestamp + (uint64_t) expire_seconds, timeout_seconds, user_data, token, sizeof( token ) );
     if ( status != ROCKETNET_STATUS_OK )
     {
         return status;

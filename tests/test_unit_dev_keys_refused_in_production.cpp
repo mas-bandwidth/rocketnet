@@ -4,10 +4,11 @@
 */
 
 // A production build (ROCKETNET_DEV=0) refuses a server whose config carries
-// either published development public key, each on its own: a token forged
-// with the published development backend key is otherwise a full
-// authentication bypass, and the published server pair lets anyone read the
-// traffic. The refusal comes before any socket opens.
+// the published development server key, recognized by its key id: anyone can
+// mint a token the server accepts under the published key, a full
+// authentication bypass, and open every token sealed under it. The refusal
+// comes before any socket opens. The key itself is not in a production build;
+// the test vectors carry it.
 //
 // A development build accepts what this checks is refused, so the case is
 // registered in the production unit suite only.
@@ -18,6 +19,7 @@
 #include "rocketnet_internal.h"
 #include "rocketnet_config.h"
 #include "rocketnet_connect_token.h"
+#include "rocketnet_test_vectors.h"
 #include "loopback_hub.h"
 
 #include <stdio.h>
@@ -28,7 +30,7 @@
 
 #define check rocketnet_unit_check
 
-// production keys, a protocol id and a packet filter of the caller's own, so
+// a production key, a protocol id and a packet filter of the caller's own, so
 // the development-key check is the only refusal the config can reach. The
 // transport is the in-memory loopback (with the test hub), so a refusal that
 // regressed would create a server here and fail the check, never bind a
@@ -37,9 +39,7 @@ static void production_config( struct rocketnet_server_transport_config_t * conf
 {
     rocketnet_server_transport_default_config_current( config );
     memset( config->packet_filter, 0x5A, sizeof( config->packet_filter ) );
-    memset( config->backend_public_key, 0x42, 32 );
-    memset( config->server_public_key, 0x43, 32 );
-    memset( config->server_secret_key, 0x44, 32 );
+    memset( config->server_key, 0x44, sizeof( config->server_key ) );
     config->protocol_id = 1;
     snprintf( config->transport, sizeof( config->transport ), "%s", "loopback" );
     config->loopback_hub = rocketnet_test_loopback_hub();
@@ -59,23 +59,15 @@ static bool dev_keys_refused( struct rocketnet_server_transport_t * server )
 
 static void test_dev_keys_refused_in_production()
 {
-    // the development backend key with a production server pair
+    // the development server key
 
     {
         struct rocketnet_server_transport_config_t config;
         production_config( &config );
-        memcpy( config.backend_public_key, rocketnet_dev_backend_public_key, 32 );
-        int status = -1;
-        check( dev_keys_refused( rocketnet_server_transport_create_current_internal( NULL, "127.0.0.1:12345", &config, 1000.0, &status ) ) );
-        check( status == ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION );
-    }
-
-    // the development server public key with a production backend key
-
-    {
-        struct rocketnet_server_transport_config_t config;
-        production_config( &config );
-        memcpy( config.server_public_key, rocketnet_dev_server_public_key, 32 );
+        memcpy( config.server_key, rocketnet_test_server_key, sizeof( config.server_key ) );
+        uint8_t key_id[ROCKETNET_SERVER_KEY_ID_BYTES];
+        rocketnet_server_key_id( key_id, config.server_key );
+        check( rocketnet_server_key_id_is_dev( key_id ) );
         int status = -1;
         check( dev_keys_refused( rocketnet_server_transport_create_current_internal( NULL, "127.0.0.1:12345", &config, 1000.0, &status ) ) );
         check( status == ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION );
@@ -86,8 +78,8 @@ REGISTER_UNIT_TEST( test_dev_keys_refused_in_production );
 
 // The refusal comes after the transport's own block is allocated, so the
 // refused create must return it: a counting allocator sees nothing left live
-// after each refusal (either key alone, both, and with no status pointer,
-// which the refusal must not write through).
+// after each refusal (with a status pointer, and with none, which the refusal
+// must not write through).
 
 struct dev_keys_allocator_t
 {
@@ -131,29 +123,19 @@ static void test_dev_keys_refusal_leaves_nothing_live()
     // too; it is made by the first config, before any live count is read
     rocketnet_test_loopback_hub_context( &state );
 
-    for ( int keys = 1; keys <= 3; ++keys )
+    for ( int with_status = 0; with_status <= 1; ++with_status )
     {
-        for ( int with_status = 0; with_status <= 1; ++with_status )
-        {
-            struct rocketnet_server_transport_config_t config;
-            production_config( &config );
-            if ( keys & 1 )
-            {
-                memcpy( config.backend_public_key, rocketnet_dev_backend_public_key, 32 );
-            }
-            if ( keys & 2 )
-            {
-                memcpy( config.server_public_key, rocketnet_dev_server_public_key, 32 );
-            }
+        struct rocketnet_server_transport_config_t config;
+        production_config( &config );
+        memcpy( config.server_key, rocketnet_test_server_key, sizeof( config.server_key ) );
 
-            const int live = state.live;
-            const int calls = state.calls;
-            status = -1;
-            check( dev_keys_refused( rocketnet_server_transport_create_current_internal( &state, "127.0.0.1:12345", &config, 1000.0, with_status ? &status : NULL ) ) );
-            check( status == ( with_status ? (int) ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION : -1 ) );
-            check( state.calls > calls );
-            check( state.live == live );
-        }
+        const int live = state.live;
+        const int calls = state.calls;
+        status = -1;
+        check( dev_keys_refused( rocketnet_server_transport_create_current_internal( &state, "127.0.0.1:12345", &config, 1000.0, with_status ? &status : NULL ) ) );
+        check( status == ( with_status ? (int) ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION : -1 ) );
+        check( state.calls > calls );
+        check( state.live == live );
     }
 
     // a clean term, then the default allocator back for the worker's own term

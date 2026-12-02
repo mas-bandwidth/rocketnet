@@ -450,7 +450,7 @@ frozen connect token of [t6 Connect token](#t6) it is:
 ```vector t3.token-identifier
 input: connect data, bytes 0 to 247 of the frozen connect token
 input: crypto_generichash, output 16 bytes, no key
-f1 09 52 a0 db 61 d3 61 30 36 75 89 cb bc 40 61
+d4 cb 5a c5 a5 1e 3c 62 31 3e 9b 64 78 1d d0 da
 ```
 
 <a id="t4"></a>
@@ -914,31 +914,107 @@ input: token keys 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
 input: token nonce 303132333435363738393a3b3c3d3e3f4041424344454647
 input: sealed under the development server key printed under Development keys
 input: the connect data (248 bytes), then the clear keys
-REGENERATED-BY-LAYER-2
+9c bc 37 17 88 77 66 55 44 33 22 11 00 f9 ac 68
+00 00 00 00 2c fa ac 68 00 00 00 00 0a 00 00 00
+01 cb 00 71 0a 40 9c 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+e7 fc ff d4 63 bf f9 25 30 31 32 33 34 35 36 37
+38 39 3a 3b 3c 3d 3e 3f 40 41 42 43 44 45 46 47
+d5 42 4d 63 74 56 17 5e d2 a9 40 2e 1d e5 ad d9
+16 c6 d4 82 9e 33 be 58 1f 0a 56 a1 fe 04 e7 20
+e2 d4 12 5b d6 5c be cb eb 95 d8 59 1b 92 19 69
+5a 11 84 75 dd 2e b8 af 36 10 9b 3d 1e d5 66 47
+b7 ce 6b 9c f3 bb 48 50 d0 ca 70 52 35 c8 55 a6
+7f d7 45 31 3a 55 60 e1 7b 57 34 e8 0c 20 ac 7d
+aa 81 08 2a ce 36 fc 18 f2 63 82 2f dd 09 80 1b
+3f 19 aa 62 a3 21 24 6a 6e 17 7d 9a 3c c9 4e 49
+e5 77 cd 72 67 d2 07 fb c9 8a 04 56 cd be a6 9b
+e4 47 71 a2 74 7a fd 8b 01 02 03 04 05 06 07 08
+09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17 18
+19 1a 1b 1c 1d 1e 1f 20 a1 a2 a3 a4 a5 a6 a7 a8
+a9 aa ab ac ad ae af b0 b1 b2 b3 b4 b5 b6 b7 b8
+b9 ba bb bc bd be bf c0
 ```
 
 ```vector t6.token-identifier
 input: the connect data, bytes 0 to 247 of the frozen connect token
 input: BLAKE2b, output 16 bytes, no key
-REGENERATED-BY-LAYER-2
+d4 cb 5a c5 a5 1e 3c 62 31 3e 9b 64 78 1d d0 da
 ```
 
 ```vector t6.bad-address-flags
 input: the frozen token's inputs, IPv4 127.0.0.1, port 40000, address flags 0x05 (a bit above bit 1 set)
 input: a token the server MUST refuse at the address-flags check, before any cryptographic work
-REGENERATED-BY-LAYER-2
+9c bc 37 17 88 77 66 55 44 33 22 11 00 f9 ac 68
+00 00 00 00 2c fa ac 68 00 00 00 00 0a 00 00 00
+05 7f 00 00 01 40 9c 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+e7 fc ff d4 63 bf f9 25 70 71 72 73 74 75 76 77
+78 79 7a 7b 7c 7d 7e 7f 80 81 82 83 84 85 86 87
+d6 ff af c4 02 71 0b aa 40 b3 9b 19 20 7d 72 dd
+4a 0d 77 bd cb 78 45 1c 8d 0f d4 97 f4 24 b1 67
+97 ed f1 3b 82 d9 c0 d2 ac 54 a9 3f f5 fc 22 c0
+cd 74 12 e6 8a 87 d0 49 7d 24 eb 71 a6 c2 75 d0
+40 90 e6 3f cb 1a ad da 93 48 c1 57 f4 df 0c 6e
+6b eb ef e9 c8 49 32 60 88 b9 18 dc 14 fa 19 51
+50 c9 2a 95 e1 5e 9e a7 2a a8 43 d9 cb 0f 69 51
+79 6d ea 9b bc 94 8f f0 06 e1 67 43 20 77 c8 a1
+48 37 1d c7 de 74 d4 ed 17 3b 06 e8 87 e4 a4 96
+69 be 59 c9 81 f8 b9 48 01 02 03 04 05 06 07 08
+09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17 18
+19 1a 1b 1c 1d 1e 1f 20 a1 a2 a3 a4 a5 a6 a7 a8
+a9 aa ab ac ad ae af b0 b1 b2 b3 b4 b5 b6 b7 b8
+b9 ba bb bc bd be bf c0
 ```
 
 ```vector t6.wrong-server-key
 input: the frozen token's inputs, IPv4 127.0.0.1, port 40000, sealed under the server key 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff, which is not the target server's
 input: a token the server MUST refuse at the server key id check
-REGENERATED-BY-LAYER-2
+9c bc 37 17 88 77 66 55 44 33 22 11 00 f9 ac 68
+00 00 00 00 2c fa ac 68 00 00 00 00 0a 00 00 00
+01 7f 00 00 01 40 9c 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+fc c3 2b f1 83 e0 e1 2f 90 91 92 93 94 95 96 97
+98 99 9a 9b 9c 9d 9e 9f a0 a1 a2 a3 a4 a5 a6 a7
+8f ac 55 10 fe 3a 10 e6 6a 00 d2 7b 07 2e 7e 51
+d8 83 87 30 89 28 7f d0 6f 5c 0e db 98 61 76 2f
+24 a3 d3 68 18 35 06 a9 5a 67 2f 2e 9c b5 d1 40
+2a 42 f6 e1 c7 0a 6d 57 13 c7 e3 9f de 1e 2d b6
+7d 32 09 bc 72 a5 80 4c 59 57 cc 08 3d 11 10 ba
+a5 59 8b 64 e5 f3 ed 4f de af ae d9 f4 af 8d 58
+43 f1 73 f0 a8 dd 01 08 b4 71 1d 60 71 31 ec 07
+b1 98 74 a2 74 4a a7 ab ef 1b 17 58 e9 b9 4f 50
+7d 78 83 58 a3 1f 1c 2e 8a 48 de a4 b7 40 3a 2f
+ad bb 12 16 7b 06 b2 c6 01 02 03 04 05 06 07 08
+09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17 18
+19 1a 1b 1c 1d 1e 1f 20 a1 a2 a3 a4 a5 a6 a7 a8
+a9 aa ab ac ad ae af b0 b1 b2 b3 b4 b5 b6 b7 b8
+b9 ba bb bc bd be bf c0
 ```
 
 ```vector t6.tampered-public-field
 input: the frozen token's inputs, IPv4 127.0.0.1, port 40000, with the expire timestamp raised by one after sealing
 input: a token whose server key id matches and whose seal MUST NOT open, because the associated data changed
-REGENERATED-BY-LAYER-2
+9c bc 37 17 88 77 66 55 44 33 22 11 00 f9 ac 68
+00 00 00 00 2d fa ac 68 00 00 00 00 0a 00 00 00
+01 7f 00 00 01 40 9c 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+e7 fc ff d4 63 bf f9 25 b0 b1 b2 b3 b4 b5 b6 b7
+b8 b9 ba bb bc bd be bf c0 c1 c2 c3 c4 c5 c6 c7
+e4 53 22 ee eb ba c5 b9 11 3d fc d7 86 12 6a c8
+12 44 c5 c4 c6 f5 a3 b5 61 45 c0 dd 71 bf b8 39
+53 b6 aa 98 96 ce d3 63 06 a8 b8 8c 83 7c 8e 5a
+d2 5b f3 bb 1b 50 7d 60 fc 2d 0f 84 ca a8 3a b5
+b3 af d3 44 22 37 68 30 92 b7 62 12 76 73 94 ee
+f1 a6 a4 6f 3c 85 52 41 f4 e9 ea b6 70 90 e7 d4
+51 49 a7 56 6d 8e 7b 4f 2a b7 2a 67 f3 fc 23 73
+ab 02 ba 46 d6 72 cc c4 ae 3b 0a df 2e 71 63 ea
+60 8c df 60 0a 6d 8a dc d8 90 8b 39 ae 7e aa 2a
+af 3a bf b7 2e 0b 2e c4 01 02 03 04 05 06 07 08
+09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17 18
+19 1a 1b 1c 1d 1e 1f 20 a1 a2 a3 a4 a5 a6 a7 a8
+a9 aa ab ac ad ae af b0 b1 b2 b3 b4 b5 b6 b7 b8
+b9 ba bb bc bd be bf c0
 ```
 
 <a id="t6.5"></a>
@@ -974,13 +1050,14 @@ Rules:
 input: master key 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
 input: server id "server-1" (8 ASCII bytes)
 input: BLAKE2b, output 32 bytes, keyed by the master key, message "RKTNSKEY" then the server id
-REGENERATED-BY-LAYER-2
+2a f7 ec 26 ef 27 d6 b2 69 90 b9 57 2a c1 af ca
+51 5a 66 92 b0 e9 5f 3f 6f 21 73 82 1b c9 93 c5
 ```
 
 ```vector t6.server-key-id
 input: the development server key printed under Development keys
 input: BLAKE2b, output 32 bytes, no key, message "RKTNKYID" then the server key; the first 8 bytes
-REGENERATED-BY-LAYER-2
+e7 fc ff d4 63 bf f9 25
 ```
 
 <a id="t7"></a>
@@ -1557,8 +1634,8 @@ input: session nonce bytes 40 to 47
 input: handshake server-to-client key bytes 80 to 9f
 input: sealed data empty
 01 00 b7 59 01 00 01 00 00 00 40 41 42 43 44 45
-46 47 fc df c8 18 c8 dd dc e7 42 3d 54 ac fe 5c
-2b 39
+46 47 49 a5 15 f7 d3 9f 90 e2 ca 49 d8 60 36 5a
+cb 34
 ```
 
 ```vector t8.challenge
@@ -1573,8 +1650,8 @@ input: handshake server-to-client key bytes 80 to 9f
 02 00 b7 59 01 00 01 00 00 00 40 41 42 43 44 45
 46 47 a3 50 36 4e 3a 3a 61 a1 2a 4c 90 5d c6 39
 c8 a5 49 1e 7e 8d 4b 7c 58 51 98 cd 4b 94 4e e9
-d1 90 5f cf 36 73 c8 0d ec 08 fa ae 4f c2 fd bc
-99 a8
+d1 90 fd 51 c8 f3 3f be c6 60 82 69 d3 45 0b d2
+dd 80
 ```
 
 ```vector t8.response
@@ -1587,8 +1664,8 @@ input: client ephemeral public key bytes 20 to 3f
 input: handshake client-to-server key bytes 60 to 7f
 03 00 b7 59 01 00 01 00 00 00 f6 0f fd 9b d3 d8
 bd e8 c3 8b e5 af 01 f3 eb a1 47 55 ea 1a 6a ff
-0c 04 4e 53 9c 2f 73 dd 98 94 98 68 94 c7 39 c8
-2d 12
+0c 04 ee b6 39 cd f2 15 86 79 56 57 94 ed dc 89
+39 95
 ```
 
 ```vector t8.keep-alive
@@ -1600,8 +1677,8 @@ input: ack block 00 00 00 00 00 00 00
 input: client index 3, max clients 1000
 input: session server-to-client key bytes c0 to df
 04 00 b7 59 01 00 01 00 00 00 93 f3 ae 3f 05 4a
-38 d0 41 ec 2f 98 38 7a ff 1c 76 25 f1 4e ff 09
-86 31 24 46 e4 28 93 b9 06
+38 d0 41 ec 2f 98 38 7a ff 70 c3 98 24 bd f6 ca
+f8 c0 12 f4 6c dd 0a fd 79
 ```
 
 ```vector t8.payload
@@ -1613,8 +1690,8 @@ input: ack block 00 00 00 00 00 00 00
 input: payload bytes 68 65 6c 6c 6f
 input: session client-to-server key bytes a0 to bf
 05 00 b7 59 01 00 03 00 00 00 d2 ca 22 7d 0d e1
-9a dc 82 7d ea d4 8a e4 21 af 89 ac b9 61 10 0e
-fd 13 c6 67 b2 8f
+9a dc 82 7d ea d4 40 22 54 a1 ac 45 87 09 19 8d
+02 34 22 c3 88 b6
 ```
 
 ```vector t8.disconnect
@@ -1626,8 +1703,8 @@ input: ack block 00 00 00 00 00 00 00
 input: no type data
 input: session client-to-server key bytes a0 to bf
 06 00 b7 59 01 00 04 00 00 00 17 e7 37 e8 c4 f6
-f2 08 88 71 2e 3c ce 0e b5 f1 09 91 80 61 54 46
-58
+f2 50 88 6d 23 58 03 82 13 07 ee ad 8b 0d b2 e9
+1c
 ```
 
 ```vector t8.cookie
@@ -1649,8 +1726,8 @@ input: ack block 00 00 00 00 00 00 00
 input: no type data
 input: session client-to-server key bytes a0 to bf
 08 00 b7 59 01 00 05 00 00 00 18 11 d7 e6 43 54
-2c 1d 89 18 c4 2e e6 d0 08 37 b3 1c 5f 35 30 1b
-7b
+2c c1 27 15 5d dd 52 33 9a a1 cd 4f 50 7e 6d d6
+95
 ```
 
 <a id="t8.13"></a>
@@ -1833,7 +1910,7 @@ the session server-to-client key is
 
 ```vector t9.challenge-ad
 input: the fixed inputs, packet type 2, with the client ephemeral public key
-d9 14 50 06 88 77 66 55 44 33 22 11 02 53 41 4c
+9c bc 37 17 88 77 66 55 44 33 22 11 02 53 41 4c
 54 30 30 30 31 3a 55 3d 74 79 2d 72 7e fa 9b 9a
 4c de 3d a1 ad 93 f1 a2 d0 c0 9c b6 39 b1 a3 c0
 fd a1 4c be 24
@@ -1843,23 +1920,23 @@ fd a1 4c be 24
 input: the challenge associated data, the handshake server-to-client key, sequence 1, plaintext the server ephemeral public key (32 bytes)
 68 6f b7 09 43 5f f0 0e 1a c2 60 ee ea fb b2 91
 20 20 10 86 c8 27 62 55 d7 d3 87 c3 92 32 94 7b
-5f eb 32 ff c5 7d f0 17 13 d5 bd 55 59 d1 df 5c
+06 e1 33 62 32 d0 11 30 f4 ab b1 f5 75 42 70 86
 ```
 
 ```vector t9.denied-ad
 input: the fixed inputs and packet type 1, with no client ephemeral public key
-d9 14 50 06 88 77 66 55 44 33 22 11 01 53 41 4c
+9c bc 37 17 88 77 66 55 44 33 22 11 01 53 41 4c
 54 30 30 30 31
 ```
 
 ```vector t9.denied-sealed
 input: the denied associated data, the handshake server-to-client key, sequence 2, empty plaintext
-21 f7 a4 5d e3 61 b0 c7 f7 c0 4a b9 4b e2 ac 63
+72 d9 56 de e2 14 95 85 37 96 14 b3 a3 fa df 3f
 ```
 
 ```vector t9.response-ad
 input: the fixed inputs, packet type 3, with the client ephemeral public key
-d9 14 50 06 88 77 66 55 44 33 22 11 03 53 41 4c
+9c bc 37 17 88 77 66 55 44 33 22 11 03 53 41 4c
 54 30 30 30 31 3a 55 3d 74 79 2d 72 7e fa 9b 9a
 4c de 3d a1 ad 93 f1 a2 d0 c0 9c b6 39 b1 a3 c0
 fd a1 4c be 24
@@ -1868,58 +1945,58 @@ fd a1 4c be 24
 ```vector t9.response-sealed
 input: the response associated data, the handshake client-to-server key, sequence 1, plaintext 24 zero bytes
 9c 08 60 98 96 b9 d4 05 d5 14 9e 1e d9 da e4 dc
-2b d2 4a e4 cd a1 93 10 f9 7b e6 8d 1e bb 19 3b
-b9 22 ae d5 d1 5e 0a ea
+2b d2 4a e4 cd a1 93 10 da df 2a a8 8c 0a c1 d5
+d2 a5 a1 cc c7 3d c3 0c
 ```
 
 ```vector t9.keepalive-ad
 input: the fixed inputs and packet type 4, with no client ephemeral public key
-d9 14 50 06 88 77 66 55 44 33 22 11 04 53 41 4c
+9c bc 37 17 88 77 66 55 44 33 22 11 04 53 41 4c
 54 30 30 30 31
 ```
 
 ```vector t9.keepalive-sealed
 input: the keep-alive associated data, the session server-to-client key, sequence 1, plaintext the keep-alive block and fields
 input: plaintext an ack block of seven zero bytes, client index 3, slot count 1000: 00 00 00 00 00 00 00 03 00 00 00 e8 03 00 00
-d2 48 d8 10 b0 69 78 85 27 a0 51 d0 6e bc ea 74
-8d c5 10 c7 16 57 6e 5c e0 7b e6 d1 1c 36 24
+d2 48 d8 10 b0 69 78 85 27 a0 51 d0 6e bc ea 33
+44 14 fa a1 c1 d5 40 c7 b9 d0 4d 64 90 92 f3
 ```
 
 ```vector t9.payload-ad
 input: the fixed inputs and packet type 5, with no client ephemeral public key
-d9 14 50 06 88 77 66 55 44 33 22 11 05 53 41 4c
+9c bc 37 17 88 77 66 55 44 33 22 11 05 53 41 4c
 54 30 30 30 31
 ```
 
 ```vector t9.payload-sealed
 input: the payload associated data, the session client-to-server key, sequence 3, plaintext an empty ack block of seven zero bytes and the five bytes 68 65 6c 6c 6f: 00 00 00 00 00 00 00 68 65 6c 6c 6f
-e3 e6 e1 ab c8 d7 33 fe f9 d5 e1 e2 12 05 80 c5
-ec aa 64 e8 e1 14 a1 c7 6a 96 89 49
+e3 e6 e1 ab c8 d7 33 fe f9 d5 e1 e2 e6 ba 88 ff
+66 bf 28 b6 58 8d 74 7c 0d db 3a 49
 ```
 
 ```vector t9.disconnect-ad
 input: the fixed inputs and packet type 6, with no client ephemeral public key
-d9 14 50 06 88 77 66 55 44 33 22 11 06 53 41 4c
+9c bc 37 17 88 77 66 55 44 33 22 11 06 53 41 4c
 54 30 30 30 31
 ```
 
 ```vector t9.disconnect-sealed
 input: the disconnect associated data, the session client-to-server key, sequence 4, plaintext seven zero bytes
-e4 db 4c 3d 2d 40 30 25 44 09 e4 e5 ff 0c 42 f3
-03 ab ee 1c db 18 15
+e4 db 4c 3d 2d 40 30 09 52 af 2d f4 05 f9 55 50
+65 f1 66 f6 4d 32 11
 ```
 
 ```vector t9.ack-ad
 input: the fixed inputs and packet type 8, with no client ephemeral public key
-d9 14 50 06 88 77 66 55 44 33 22 11 08 53 41 4c
+9c bc 37 17 88 77 66 55 44 33 22 11 08 53 41 4c
 54 30 30 30 31
 ```
 
 ```vector t9.ack-sealed
 input: the ack associated data, the session client-to-server key, sequence 5, plaintext the ack block
 input: plaintext the 11-byte ack block of the one-loss vector of Acknowledgement: e8 03 00 00 01 0a 00 01 00 5a 00
-cb ac a3 98 67 d9 e7 2a 0e 3f b6 84 cd 2b 3e 77
-dc 0c 03 cc 1f e5 da 89 79 2b 4d
+cb ac a3 98 67 d9 e7 2a 0e 3f b6 35 3c e4 cb 65
+29 2f b7 a8 81 a6 e0 5e 5c 8b a9
 ```
 
 The tamper vectors below are the challenge associated data with one field
@@ -1927,7 +2004,7 @@ altered. No sealed vector opens under any of them.
 
 ```vector t9.version-tampered
 input: the challenge associated data with the version low byte changed from 93 to 92
-d8 14 50 06 88 77 66 55 44 33 22 11 02 53 41 4c
+9d bc 37 17 88 77 66 55 44 33 22 11 02 53 41 4c
 54 30 30 30 31 3a 55 3d 74 79 2d 72 7e fa 9b 9a
 4c de 3d a1 ad 93 f1 a2 d0 c0 9c b6 39 b1 a3 c0
 fd a1 4c be 24
@@ -1935,7 +2012,7 @@ fd a1 4c be 24
 
 ```vector t9.protocol-id-tampered
 input: the challenge associated data with the protocol id low byte changed from 88 to 89
-d9 14 50 06 89 77 66 55 44 33 22 11 02 53 41 4c
+9c bc 37 17 89 77 66 55 44 33 22 11 02 53 41 4c
 54 30 30 30 31 3a 55 3d 74 79 2d 72 7e fa 9b 9a
 4c de 3d a1 ad 93 f1 a2 d0 c0 9c b6 39 b1 a3 c0
 fd a1 4c be 24
@@ -1943,7 +2020,7 @@ fd a1 4c be 24
 
 ```vector t9.packet-type-tampered
 input: the challenge associated data with the packet type changed from 2 to 3
-d9 14 50 06 88 77 66 55 44 33 22 11 03 53 41 4c
+9c bc 37 17 88 77 66 55 44 33 22 11 03 53 41 4c
 54 30 30 30 31 3a 55 3d 74 79 2d 72 7e fa 9b 9a
 4c de 3d a1 ad 93 f1 a2 d0 c0 9c b6 39 b1 a3 c0
 fd a1 4c be 24
@@ -1951,7 +2028,7 @@ fd a1 4c be 24
 
 ```vector t9.connection-salt-tampered
 input: the challenge associated data with the connection salt first byte changed from 53 to 52
-d9 14 50 06 88 77 66 55 44 33 22 11 02 52 41 4c
+9c bc 37 17 88 77 66 55 44 33 22 11 02 52 41 4c
 54 30 30 30 31 3a 55 3d 74 79 2d 72 7e fa 9b 9a
 4c de 3d a1 ad 93 f1 a2 d0 c0 9c b6 39 b1 a3 c0
 fd a1 4c be 24
@@ -1959,7 +2036,7 @@ fd a1 4c be 24
 
 ```vector t9.client-ephemeral-tampered
 input: the challenge associated data with the client ephemeral public key first byte changed from 3a to 3b
-d9 14 50 06 88 77 66 55 44 33 22 11 02 53 41 4c
+9c bc 37 17 88 77 66 55 44 33 22 11 02 53 41 4c
 54 30 30 30 31 3b 55 3d 74 79 2d 72 7e fa 9b 9a
 4c de 3d a1 ad 93 f1 a2 d0 c0 9c b6 39 b1 a3 c0
 fd a1 4c be 24
@@ -2287,8 +2364,8 @@ counter: CLIENT_COOKIE_WRONG_STATE
 input: a connection keep-alive packet at a client not in a session state
 counter: CLIENT_KEEP_ALIVE_WRONG_STATE
 04 00 b7 59 01 00 e8 03 00 00 1e 9e 15 64 b9 d8
-a0 8f 69 ab 93 07 a5 3c d6 86 81 89 26 e9 b3 91
-91 de 9e b8 b6 a8 b9 27 8b
+a0 8f 69 ab 93 07 a5 3c d6 bd 36 10 9b b0 8d a2
+eb f0 0c 58 72 a1 61 89 5c
 ```
 
 ```vector t10.server-no-mapping
@@ -2303,56 +2380,56 @@ counter: KEEP_ALIVE_NO_MAPPING
 input: a connection keep-alive packet for a mapping with no assigned slot
 counter: KEEP_ALIVE_NOT_CONNECTED
 04 00 b7 59 01 00 e8 03 00 00 2e 73 ac 3a 5d df
-e7 a5 8a f0 4a f3 97 9d f3 27 e2 2c ca 3f 8d 6b
-c9 3d 93 8a cb a8 60 3c f8
+e7 a5 8a f0 4a f3 97 9d f3 76 4f 63 86 5e 87 c3
+a7 95 de 8a 14 63 9f ef d9
 ```
 
 ```vector t10.zero-sequence
 input: a connection keep-alive packet whose reconstructed sequence is zero
 counter: CLIENT_KEEP_ALIVE_ZERO_SEQUENCE
 04 00 b7 59 01 00 00 00 00 00 1e 9e 15 64 b9 d8
-a0 8f 69 ab 93 07 a5 3c d6 86 81 89 26 e9 b3 91
-91 de 9e b8 b6 a8 b9 27 8b
+a0 8f 69 ab 93 07 a5 3c d6 bd 36 10 9b b0 8d a2
+eb f0 0c 58 72 a1 61 89 5c
 ```
 
 ```vector t10.already-received
 input: a connection keep-alive packet whose sequence is already marked received
 counter: CLIENT_KEEP_ALIVE_ALREADY_RECEIVED
 04 00 b7 59 01 00 e8 03 00 00 1e 9e 15 64 b9 d8
-a0 8f 69 ab 93 07 a5 3c d6 86 81 89 26 e9 b3 91
-91 de 9e b8 b6 a8 b9 27 8b
+a0 8f 69 ab 93 07 a5 3c d6 bd 36 10 9b b0 8d a2
+eb f0 0c 58 72 a1 61 89 5c
 ```
 
 ```vector t10.did-not-open
 input: a connection keep-alive packet sealed under a key the receiver does not hold
 counter: CLIENT_KEEP_ALIVE_DID_NOT_OPEN
 04 00 b7 59 01 00 e8 03 00 00 f8 c3 ad 9b 05 4e
-a2 d3 b5 79 df 29 48 34 2f 0c d1 72 16 42 7d 93
-b8 65 b5 dc b4 ed 45 03 57
+a2 d3 b5 79 df 29 48 34 2f 37 a2 ed 04 b2 a3 c5
+80 e9 76 56 03 39 5a 86 f9
 ```
 
 ```vector t10.bad-ack-block
 input: a connection keep-alive packet whose ack block is malformed
 counter: CLIENT_KEEP_ALIVE_BAD_ACK_BLOCK
 04 00 b7 59 01 00 e8 03 00 00 1b 9e 15 64 b9 d8
-a0 8f 69 ab 93 03 a5 3c d6 c2 15 21 36 a0 a6 23
-18 d5 59 48 6e 15 0f 82 df
+a0 8f 69 ab 93 03 a5 3c d6 f9 ca a7 aa 67 80 34
+72 e7 c7 e7 29 0e b7 e3 b0
 ```
 
 ```vector t10.wrong-opened-size
 input: a connection keep-alive packet with nine type bytes after the ack block
 counter: CLIENT_KEEP_ALIVE_WRONG_OPENED_SIZE
 04 00 b7 59 01 00 e8 03 00 00 1e 9e 15 64 b9 d8
-a0 8f 69 ab 93 03 a5 3c d6 c6 2f 1b fb a8 b4 d0
-a1 0e 73 2d 85 ee d5 b9 2b f2
+a0 8f 69 ab 93 03 a5 3c d6 c6 66 d0 81 1d 7c aa
+b2 68 85 9b 24 aa ce 61 8d c3
 ```
 
 ```vector t10.keep-alive-invalid-index
 input: a validly opened keep-alive whose client index equals its slot count
 counter: CLIENT_KEEP_ALIVE_WRONG_OPENED_SIZE
 04 00 b7 59 01 00 e8 03 00 00 1e 9e 15 64 b9 d8
-a0 8b 69 ab 93 07 a5 3c d6 12 02 ef 36 28 1b a1
-72 41 9b 6e 9b eb f4 6f 2a
+a0 8b 69 ab 93 07 a5 3c d6 44 b7 75 ab ef f4 b1
+cc 53 09 0e 57 e4 9c d1 fb
 ```
 
 <a id="t11"></a>
@@ -2483,103 +2560,65 @@ state after packet 4: sending connection response (3)
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 53 41
 4c 54 30 30 30 31 3a 55 3d 74 79 2d 72 7e fa 9b
 9a 4c de 3d a1 ad 93 f1 a2 d0 c0 9c b6 39 b1 a3
-c0 fd a1 4c be 24 d9 14 50 06 88 77 66 55 44 33
+c0 fd a1 4c be 24 9c bc 37 17 88 77 66 55 44 33
 22 11 00 f9 ac 68 00 00 00 00 2c fa ac 68 00 00
 00 00 0a 00 00 00 01 cb 00 71 0a 40 9c 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 3d
-24 90 88 9d 37 4c 29 6f ab 1d 57 70 cb 71 47 6a
-06 f7 4e f2 f2 54 0c f2 21 5f 76 14 f4 80 1c d6
-22 aa ba 9c 50 e7 63 fe e5 24 35 9b 34 6d ad 15
-5b bc ba 83 69 e2 91 f8 a9 66 c2 33 8f 2a 04 07
-1c 9d f8 19 c6 f1 ae 0c 3b ac d7 b6 f5 b1 d0 a8
-b7 ca 04 89 c0 1d 03 c1 ea 5c 84 73 8e 35 a2 79
-05 95 ed 64 5a a7 af be ea 24 22 77 a7 de 07 c8
-3f 9e ef ea 8c 2c bf c7 bc 2d 29 8f f8 26 a4 62
-c9 5f ff 2f a9 d1 1c cc 23 2b 20 99 0c 54 17 e2
-b2 67 4d fd 87 1c f3 7c 6e 79 7a a7 bc 4d 7c b4
-17 f6 90 c5 d0 b1 68 8f 1f 49 7f 82 86 0f 70 5e
-bd f3 a9 23 76 ea 0f ea 50 7d 18 d7 3e 4d 7a 21
-e1 0f 88 b9 fc f8 f9 81 ea 74 a7 7d 75 31 ed ca
-80 1b cb 8e 76 84 24 9c 47 40 0d cd bf 5c a4 ea
-6a af 3f 4f 97 63 3d b2 b5 d0 35 31 5f de 51 9f
-78 52 ed b9 43 e8 6e a2 ca 71 52 63 2f c0 2b 48
-1d 0c fd b4 03 ad f2 3a fe 80 e7 98 9e 63 53 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 e7 fc ff d4 63 bf f9 25 30 31
+32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f 40 41
+42 43 44 45 46 47 d5 42 4d 63 74 56 17 5e d2 a9
+40 2e 1d e5 ad d9 16 c6 d4 82 9e 33 be 58 1f 0a
+56 a1 fe 04 e7 20 e2 d4 12 5b d6 5c be cb eb 95
+d8 59 1b 92 19 69 5a 11 84 75 dd 2e b8 af 36 10
+9b 3d 1e d5 66 47 b7 ce 6b 9c f3 bb 48 50 d0 ca
+70 52 35 c8 55 a6 7f d7 45 31 3a 55 60 e1 7b 57
+34 e8 0c 20 ac 7d aa 81 08 2a ce 36 fc 18 f2 63
+82 2f dd 09 80 1b 3f 19 aa 62 a3 21 24 6a 6e 17
+7d 9a 3c c9 4e 49 e5 77 cd 72 67 d2 07 fb c9 8a
+04 56 cd be a6 9b e4 47 71 a2 74 7a fd 8b 00 00
+b7 59 01 00 03 f9 ac 68 00 00 00 00 0f b2 b2 8f
+32 db d6 c9 eb 36 4f 57 74 86 f3 e9 53 41 4c 54
+30 30 30 31 3a 55 3d 74 79 2d 72 7e fa 9b 9a 4c
+de 3d a1 ad 93 f1 a2 d0 c0 9c b6 39 b1 a3 c0 fd
+a1 4c be 24 9c bc 37 17 88 77 66 55 44 33 22 11
+00 f9 ac 68 00 00 00 00 2c fa ac 68 00 00 00 00
+0a 00 00 00 01 cb 00 71 0a 40 9c 00 00 00 00 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 ee 93 da 92 a3 42 ff 6c aa 56
-c6 db 74 12 4a e5 0c 74 b6 dc 23 d3 ce 65 4a 35
-59 06 f8 1d ed 1b 04 98 a6 cc 65 76 1e dc bb 35
-b5 5c 55 dc e7 07 9c f6 e2 2f a6 f3 b6 76 3c d8
-39 ab be ec 0b 09 00 00 b7 59 01 00 03 f9 ac 68
-00 00 00 00 0f b2 b2 8f 32 db d6 c9 eb 36 4f 57
-74 86 f3 e9 53 41 4c 54 30 30 30 31 3a 55 3d 74
-79 2d 72 7e fa 9b 9a 4c de 3d a1 ad 93 f1 a2 d0
-c0 9c b6 39 b1 a3 c0 fd a1 4c be 24 d9 14 50 06
-88 77 66 55 44 33 22 11 00 f9 ac 68 00 00 00 00
-2c fa ac 68 00 00 00 00 0a 00 00 00 01 cb 00 71
-0a 40 9c 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 3d 24 90 88 9d 37 4c 29 6f ab 1d
-57 70 cb 71 47 6a 06 f7 4e f2 f2 54 0c f2 21 5f
-76 14 f4 80 1c d6 22 aa ba 9c 50 e7 63 fe e5 24
-35 9b 34 6d ad 15 5b bc ba 83 69 e2 91 f8 a9 66
-c2 33 8f 2a 04 07 1c 9d f8 19 c6 f1 ae 0c 3b ac
-d7 b6 f5 b1 d0 a8 b7 ca 04 89 c0 1d 03 c1 ea 5c
-84 73 8e 35 a2 79 05 95 ed 64 5a a7 af be ea 24
-22 77 a7 de 07 c8 3f 9e ef ea 8c 2c bf c7 bc 2d
-29 8f f8 26 a4 62 c9 5f ff 2f a9 d1 1c cc 23 2b
-20 99 0c 54 17 e2 b2 67 4d fd 87 1c f3 7c 6e 79
-7a a7 bc 4d 7c b4 17 f6 90 c5 d0 b1 68 8f 1f 49
-7f 82 86 0f 70 5e bd f3 a9 23 76 ea 0f ea 50 7d
-18 d7 3e 4d 7a 21 e1 0f 88 b9 fc f8 f9 81 ea 74
-a7 7d 75 31 ed ca 80 1b cb 8e 76 84 24 9c 47 40
-0d cd bf 5c a4 ea 6a af 3f 4f 97 63 3d b2 b5 d0
-35 31 5f de 51 9f 78 52 ed b9 43 e8 6e a2 ca 71
-52 63 2f c0 2b 48 1d 0c fd b4 03 ad f2 3a fe 80
-e7 98 9e 63 53 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 ee 93 da 92
-a3 42 ff 6c aa 56 c6 db 74 12 4a e5 0c 74 b6 dc
-23 d3 ce 65 4a 35 59 06 f8 1d ed 1b 04 98 a6 cc
-65 76 1e dc bb 35 b5 5c 55 dc e7 07 9c f6 e2 2f
-a6 f3 b6 76 3c d8 39 ab be ec 0b 09 00 00 b7 59
+00 00 00 00 e7 fc ff d4 63 bf f9 25 30 31 32 33
+34 35 36 37 38 39 3a 3b 3c 3d 3e 3f 40 41 42 43
+44 45 46 47 d5 42 4d 63 74 56 17 5e d2 a9 40 2e
+1d e5 ad d9 16 c6 d4 82 9e 33 be 58 1f 0a 56 a1
+fe 04 e7 20 e2 d4 12 5b d6 5c be cb eb 95 d8 59
+1b 92 19 69 5a 11 84 75 dd 2e b8 af 36 10 9b 3d
+1e d5 66 47 b7 ce 6b 9c f3 bb 48 50 d0 ca 70 52
+35 c8 55 a6 7f d7 45 31 3a 55 60 e1 7b 57 34 e8
+0c 20 ac 7d aa 81 08 2a ce 36 fc 18 f2 63 82 2f
+dd 09 80 1b 3f 19 aa 62 a3 21 24 6a 6e 17 7d 9a
+3c c9 4e 49 e5 77 cd 72 67 d2 07 fb c9 8a 04 56
+cd be a6 9b e4 47 71 a2 74 7a fd 8b 00 00 b7 59
 01 00 03 f9 ac 68 00 00 00 00 0f b2 b2 8f 32 db
 d6 c9 eb 36 4f 57 74 86 f3 e9 53 41 4c 54 30 30
 30 31 3a 55 3d 74 79 2d 72 7e fa 9b 9a 4c de 3d
 a1 ad 93 f1 a2 d0 c0 9c b6 39 b1 a3 c0 fd a1 4c
-be 24 d9 14 50 06 88 77 66 55 44 33 22 11 00 f9
+be 24 9c bc 37 17 88 77 66 55 44 33 22 11 00 f9
 ac 68 00 00 00 00 2c fa ac 68 00 00 00 00 0a 00
 00 00 01 cb 00 71 0a 40 9c 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 3d 24 90 88 9d
-37 4c 29 6f ab 1d 57 70 cb 71 47 6a 06 f7 4e f2
-f2 54 0c f2 21 5f 76 14 f4 80 1c d6 22 aa ba 9c
-50 e7 63 fe e5 24 35 9b 34 6d ad 15 5b bc ba 83
-69 e2 91 f8 a9 66 c2 33 8f 2a 04 07 1c 9d f8 19
-c6 f1 ae 0c 3b ac d7 b6 f5 b1 d0 a8 b7 ca 04 89
-c0 1d 03 c1 ea 5c 84 73 8e 35 a2 79 05 95 ed 64
-5a a7 af be ea 24 22 77 a7 de 07 c8 3f 9e ef ea
-8c 2c bf c7 bc 2d 29 8f f8 26 a4 62 c9 5f ff 2f
-a9 d1 1c cc 23 2b 20 99 0c 54 17 e2 b2 67 4d fd
-87 1c f3 7c 6e 79 7a a7 bc 4d 7c b4 17 f6 90 c5
-d0 b1 68 8f 1f 49 7f 82 86 0f 70 5e bd f3 a9 23
-76 ea 0f ea 50 7d 18 d7 3e 4d 7a 21 e1 0f 88 b9
-fc f8 f9 81 ea 74 a7 7d 75 31 ed ca 80 1b cb 8e
-76 84 24 9c 47 40 0d cd bf 5c a4 ea 6a af 3f 4f
-97 63 3d b2 b5 d0 35 31 5f de 51 9f 78 52 ed b9
-43 e8 6e a2 ca 71 52 63 2f c0 2b 48 1d 0c fd b4
-03 ad f2 3a fe 80 e7 98 9e 63 53 00 00 00 00 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 ee 93 da 92 a3 42 ff 6c aa 56 c6 db 74 12
-4a e5 0c 74 b6 dc 23 d3 ce 65 4a 35 59 06 f8 1d
-ed 1b 04 98 a6 cc 65 76 1e dc bb 35 b5 5c 55 dc
-e7 07 9c f6 e2 2f a6 f3 b6 76 3c d8 39 ab be ec
-0b 09 03 00 b7 59 01 00 01 00 00 00 9c 08 60 98
-96 b9 d4 05 d5 14 9e 1e d9 da e4 dc 2b d2 4a e4
-cd a1 93 10 f9 7b e6 8d 1e bb 19 3b b9 22 ae d5
-d1 5e 0a ea
+00 00 e7 fc ff d4 63 bf f9 25 30 31 32 33 34 35
+36 37 38 39 3a 3b 3c 3d 3e 3f 40 41 42 43 44 45
+46 47 d5 42 4d 63 74 56 17 5e d2 a9 40 2e 1d e5
+ad d9 16 c6 d4 82 9e 33 be 58 1f 0a 56 a1 fe 04
+e7 20 e2 d4 12 5b d6 5c be cb eb 95 d8 59 1b 92
+19 69 5a 11 84 75 dd 2e b8 af 36 10 9b 3d 1e d5
+66 47 b7 ce 6b 9c f3 bb 48 50 d0 ca 70 52 35 c8
+55 a6 7f d7 45 31 3a 55 60 e1 7b 57 34 e8 0c 20
+ac 7d aa 81 08 2a ce 36 fc 18 f2 63 82 2f dd 09
+80 1b 3f 19 aa 62 a3 21 24 6a 6e 17 7d 9a 3c c9
+4e 49 e5 77 cd 72 67 d2 07 fb c9 8a 04 56 cd be
+a6 9b e4 47 71 a2 74 7a fd 8b 03 00 b7 59 01 00
+01 00 00 00 9c 08 60 98 96 b9 d4 05 d5 14 9e 1e
+d9 da e4 dc 2b d2 4a e4 cd a1 93 10 da df 2a a8
+8c 0a c1 d5 d2 a5 a1 cc c7 3d c3 0c
 ```
 The cookie moves the client from requesting cookie (1) to sending connection request (2); the lost challenge leaves it in sending connection request (2) until the retransmitted request draws the same challenge again; the accepted challenge moves it to sending connection response (3); the server's keep-alive moves it to connected (4).
 
@@ -2771,8 +2810,8 @@ input: protocol id 1122334455667788, filter value b7590100, sequence 1
 02 00 b7 59 01 00 01 00 00 00 4e 4f 4e 43 45 30
 30 31 68 6f b7 09 43 5f f0 0e 1a c2 60 ee ea fb
 b2 91 20 20 10 86 c8 27 62 55 d7 d3 87 c3 92 32
-94 7b 5f eb 32 ff c5 7d f0 17 13 d5 bd 55 59 d1
-df 5c
+94 7b 06 e1 33 62 32 d0 11 30 f4 ab b1 f5 75 42
+70 86
 ```
 
 ```vector t12.keep-alive
@@ -2781,8 +2820,8 @@ input: the ephemeral keypairs whose public keys are 3a553d74792d727efa9b9a4cde3d
 input: client index 0, max_clients 4, protocol id 1122334455667788, filter value b7590100, sequence 1
 input: an empty receive replay state, so the ack block is the minimum
 04 00 b7 59 01 00 01 00 00 00 d2 48 d8 10 b0 69
-78 86 27 a0 51 3c 6d bc ea 07 90 4b e3 a9 9a bb
-8a ab 0b 73 68 33 e5 65 53
+78 86 27 a0 51 3c 6d bc ea c6 46 9a cc 84 45 3a
+5d 16 e5 c7 cf c5 58 c2 22
 ```
 
 ```vector t12.token-created-in-future
@@ -2793,35 +2832,22 @@ input: the return cookie is valid for the source and connection salt
 b2 8f 32 db d6 c9 eb 36 4f 57 74 86 f3 e9 53 41
 4c 54 30 30 30 31 3a 55 3d 74 79 2d 72 7e fa 9b
 9a 4c de 3d a1 ad 93 f1 a2 d0 c0 9c b6 39 b1 a3
-c0 fd a1 4c be 24 d9 14 50 06 88 77 66 55 44 33
+c0 fd a1 4c be 24 9c bc 37 17 88 77 66 55 44 33
 22 11 1f f9 ac 68 00 00 00 00 2c fa ac 68 00 00
 00 00 0a 00 00 00 01 cb 00 71 0a 40 9c 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 3d
-24 90 88 9d 37 4c 29 6f ab 1d 57 70 cb 71 47 6a
-06 f7 4e f2 f2 54 0c f2 21 5f 76 14 f4 80 1c 34
-e4 2d 4a f5 ef 94 a0 7a 3a 84 20 1b 88 9d 4c d1
-a7 43 cb 27 b1 1b 6a 10 43 8a 8f eb 8e 58 47 99
-ff 81 6b dc da 88 47 5e 29 81 51 1d 73 2d 3c 3f
-0c bd b6 0f 45 ee cb e3 8e a0 a7 2c ec 1b 6b 42
-e3 4a fd 6e fb 43 6d 00 34 5c 40 4c 4d e3 92 57
-86 d2 59 cc 06 b1 23 9e 25 9c a8 eb 13 7f 93 49
-19 1a 21 1c a7 f0 17 04 ae 96 dd d5 2c 86 e1 69
-34 78 9b 7c 3a 07 74 d0 88 e0 35 28 a4 af a2 da
-c5 aa 04 d2 41 80 59 30 ca 24 ff 62 b9 41 7c 1e
-b7 f3 62 48 71 75 57 ad 34 0a 1a 21 11 eb 1f 6b
-5b 71 ab ab 8f 60 44 45 0e 18 00 58 98 b6 88 6f
-8b aa 2d e5 bf 46 1e e4 f9 b3 26 38 73 2e 4f 4d
-9e a8 37 61 de a2 a1 73 c2 e7 4f 13 83 bb 45 09
-26 b3 cd 38 89 ef 3b 4d d3 d8 4f b8 5a ad 0a 12
-e5 a7 7b e7 01 40 2d 52 07 05 78 41 e3 58 89 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 7d e7 3f 9d ac ba d2 6e bf b0
-d8 cd b8 ee 66 97 b6 00 24 c5 ce 31 52 a8 78 3b
-75 15 ef 01 72 b8 a3 12 bf f1 a9 3e 30 dc 88 2c
-b8 c9 f5 61 23 e0 1e 8c 54 a1 ea 3c 6c c7 32 a0
-ab e7 ca c7 63 04
+00 00 00 00 00 00 e7 fc ff d4 63 bf f9 25 30 31
+32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f 40 41
+42 43 44 45 46 47 d5 42 4d 63 74 56 17 5e d2 a9
+40 2e 1d e5 ad d9 16 c6 d4 82 9e 33 be 58 1f 0a
+56 a1 fe 04 e7 20 e2 d4 12 5b d6 5c be cb eb 95
+d8 59 1b 92 19 69 5a 11 84 75 dd 2e b8 af 36 10
+9b 3d 1e d5 66 47 b7 ce 6b 9c f3 bb 48 50 d0 ca
+70 52 35 c8 55 a6 7f d7 45 31 3a 55 60 e1 7b 57
+34 e8 0c 20 ac 7d aa 81 08 2a ce 36 fc 18 f2 63
+82 2f dd 09 80 1b 3f 19 aa 62 a3 21 24 6a 6e 17
+7d 9a 3c c9 4e 49 e5 77 cd 72 67 d2 07 fb 25 a2
+ec c0 dd 77 45 41 87 b9 f8 01 ae 12 5f 1e
 ```
 
 ```vector t12.token-expired
@@ -2832,35 +2858,22 @@ input: the return cookie is valid for the source and connection salt
 b2 8f 32 db d6 c9 eb 36 4f 57 74 86 f3 e9 53 41
 4c 54 30 30 30 31 3a 55 3d 74 79 2d 72 7e fa 9b
 9a 4c de 3d a1 ad 93 f1 a2 d0 c0 9c b6 39 b1 a3
-c0 fd a1 4c be 24 d9 14 50 06 88 77 66 55 44 33
+c0 fd a1 4c be 24 9c bc 37 17 88 77 66 55 44 33
 22 11 9c f8 ac 68 00 00 00 00 ce f8 ac 68 00 00
 00 00 0a 00 00 00 01 cb 00 71 0a 40 9c 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 3d
-24 90 88 9d 37 4c 29 6f ab 1d 57 70 cb 71 47 6a
-06 f7 4e f2 f2 54 0c f2 21 5f 76 14 f4 80 1c 34
-e4 2d 4a f5 ef 94 a0 7a 3a 84 20 1b 88 9d 4c d1
-a7 43 cb 27 b1 1b 6a 10 43 8a 8f eb 8e 58 47 ed
-c2 05 76 0d 9a 85 91 2c 58 07 b6 d3 40 ac a0 3f
-0c bd b6 0f 45 ee cb e3 8e a0 a7 2c ec 1b 6b a0
-e1 4a fd 6e fb 43 6d 00 34 5c 40 4c 4d e3 92 57
-86 d2 59 cc 06 b1 23 9e 25 9c a8 eb 13 7f 93 49
-19 1a 21 1c a7 f0 17 04 ae 96 dd d5 2c 86 e1 69
-34 78 9b 7c 3a 07 74 d0 88 e0 35 28 a4 af a2 da
-c5 aa 04 d2 41 80 59 30 ca 24 ff 62 b9 41 7c 1e
-b7 f3 62 48 71 75 57 ad 34 0a 1a 21 11 eb 1f 6b
-5b 71 ab ab 8f 60 44 45 0e 18 00 58 98 b6 88 6f
-8b aa 2d e5 bf 46 1e e4 f9 b3 26 38 73 2e 4f 4d
-9e a8 37 61 de a2 a1 73 c2 e7 4f 13 83 bb 45 09
-26 b3 cd 38 89 ef 3b 4d d3 d8 4f b8 5a ad 0a 12
-e5 a7 7b e7 01 40 2d 52 07 05 78 41 e3 58 89 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 2c 2f d1 ff f1 3b 38 8c a0 f8
-03 db 2d fc 37 ff 1e fb f1 eb c9 2a 50 00 12 3b
-f1 63 cc 17 1d c7 f0 83 53 f5 93 d8 6f 6e 3a b0
-56 93 8e ae 7e cf 10 6d f2 6a f0 b6 94 1f d8 a5
-76 53 81 4c eb 06
+00 00 00 00 00 00 e7 fc ff d4 63 bf f9 25 30 31
+32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f 40 41
+42 43 44 45 46 47 d5 42 4d 63 74 56 17 5e d2 a9
+40 2e 1d e5 ad d9 16 c6 d4 82 9e 33 be 58 1f 0a
+56 a1 fe 04 e7 20 e2 d4 12 5b d6 5c be cb eb 95
+d8 59 1b 92 19 69 5a 11 84 75 dd 2e b8 af 36 10
+9b 3d 1e d5 66 47 b7 ce 6b 9c f3 bb 48 50 d0 ca
+70 52 35 c8 55 a6 7f d7 45 31 3a 55 60 e1 7b 57
+34 e8 0c 20 ac 7d aa 81 08 2a ce 36 fc 18 f2 63
+82 2f dd 09 80 1b 3f 19 aa 62 a3 21 24 6a 6e 17
+7d 9a 3c c9 4e 49 e5 77 cd 72 67 d2 07 fb d5 92
+a3 0d 78 52 2b aa 99 79 2d 16 ec c9 11 a2
 ```
 
 
@@ -4030,8 +4043,8 @@ a2 00 37 00 14 6d 25 e0 00 6f 00 da 2f c9 1f 00
 36 4c 15 f1 00 80 00 b8 11 00 f3 00 00 00 3b c4
 a0 c5 00 00 00 7e d1 94 cb 00 00 00 c9 35 a9 56
 00 00 00 95 84 42 e9 00 48 00 87 ed 87 5f 00 00
-00 61 30 e8 50 00 00 00 c9 57 7e 86 00 08 00 72
-48 0e 32 00 08 00 e3 c7 97 df 00 00 00 41 af 4d
+00 61 30 e8 50 00 00 00 c9 57 7e 86 00 08 00 23
+a1 7c 24 00 08 00 e3 c7 97 df 00 00 00 41 af 4d
 ad 00 00 00 12 05 76 0d 02 00 00 5c 34 ae 7c 00
 00 00 dd 1a c8 5c 00 00 00 ea 22 62 4a 02 00 00
 6e 2d 52 bb 00 00 00 68 59 e8 28 00 00 00 a1 b5

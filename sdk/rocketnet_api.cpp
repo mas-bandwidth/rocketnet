@@ -450,8 +450,7 @@ static bool rn_server_split( const struct rocketnet_server_config_t * config, bo
     transport->protocol_id = config->protocol_id;
     transport->max_clients = config->max_clients;
     memcpy( transport->packet_filter, config->packet_filter, sizeof( transport->packet_filter ) );
-    memcpy( transport->backend_public_key, config->backend_public_key, sizeof( transport->backend_public_key ) );
-    memcpy( transport->server_secret_key, config->server_secret_key, sizeof( transport->server_secret_key ) );
+    memcpy( transport->server_key, config->server_key, sizeof( transport->server_key ) );
     transport->num_xdp_threads = config->num_xdp_threads;
     transport->num_os_cpus = config->num_os_cpus;
     transport->num_gso_workers = config->num_gso_workers;
@@ -807,7 +806,7 @@ static constexpr size_t rn_server_config_field_ends[] = {
     RN_PUBLIC_FIELD_END( rocketnet_server_config_t, protocol_id ),
     RN_PUBLIC_FIELD_END( rocketnet_server_config_t, max_clients ),
     RN_PUBLIC_FIELD_END( rocketnet_server_config_t, packet_filter ),
-    RN_PUBLIC_FIELD_END( rocketnet_server_config_t, backend_public_key ),
+    RN_PUBLIC_FIELD_END( rocketnet_server_config_t, server_key ),
     RN_PUBLIC_FIELD_END( rocketnet_server_config_t, num_xdp_threads ),
     RN_PUBLIC_FIELD_END( rocketnet_server_config_t, num_os_cpus ),
     RN_PUBLIC_FIELD_END( rocketnet_server_config_t, max_timeout_seconds ),
@@ -832,7 +831,6 @@ static constexpr size_t rn_server_config_field_ends[] = {
     RN_PUBLIC_FIELD_END( rocketnet_server_config_t, disconnect_packets_per_update ),
     ROCKETNET_SERVER_CONFIG_BYTES_2,
     RN_PUBLIC_FIELD_END( rocketnet_server_config_t, loopback_hub ),
-    RN_PUBLIC_FIELD_END( rocketnet_server_config_t, server_secret_key ),
     ROCKETNET_SERVER_CONFIG_BYTES_4,
     RN_PUBLIC_FIELD_END( rocketnet_server_config_t, token_epoch_unix_seconds ),
     RN_PUBLIC_FIELD_END( rocketnet_server_config_t, bind_ipv4_address ),
@@ -854,10 +852,11 @@ static_assert( rn_server_config_field_ends[sizeof( rn_server_config_field_ends )
 
 static constexpr size_t rn_connect_token_config_field_ends[] = {
     RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, config_bytes ),
-    RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, backend_secret_key ),
+    RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, server_key ),
+    RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, reserved_0 ),
     RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, server_address_ipv4 ),
     RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, server_address_ipv6 ),
-    RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, server_public_key ),
+    RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, reserved_1 ),
     RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, client_id ),
     RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, protocol_id ),
     RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, user_data ),
@@ -1049,16 +1048,26 @@ enum rocketnet_status_t rocketnet_create_connect_token( const struct rocketnet_c
         rocketnet_error( "connect token refused: unix_timestamp plus expire_seconds is past the range of a Unix time" );
         status = ROCKETNET_STATUS_INVALID_ARGUMENT;
     }
-#if !ROCKETNET_DEV
-    // a production build refuses the published development keys, as server
-    // start does (rocketnet_server_transport_create): the Ed25519 secret's
-    // second half is its public key
-
-    else if ( memcmp( resolved.backend_secret_key + ROCKETNET_BACKEND_SECRET_KEY_BYTES - ROCKETNET_BACKEND_PUBLIC_KEY_BYTES, rocketnet_dev_backend_public_key, ROCKETNET_BACKEND_PUBLIC_KEY_BYTES ) == 0 ||
-              memcmp( resolved.server_public_key, rocketnet_dev_server_public_key, ROCKETNET_SERVER_PUBLIC_KEY_BYTES ) == 0 )
+    else if ( sodium_is_zero( resolved.server_key, sizeof( resolved.server_key ) ) )
     {
-        rocketnet_error( "connect token refused: development keys in a production build (ROCKETNET_DEV=0)" );
-        status = ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION;
+        // t6.6 rule 5: an all-zero server key is no key
+        rocketnet_error( "connect token refused: server_key is all zeros" );
+        status = ROCKETNET_STATUS_INVALID_ARGUMENT;
+    }
+#if !ROCKETNET_DEV
+    else
+    {
+        // a production build refuses the published development server key, as
+        // server start does (rocketnet_server_transport_create), by its key id:
+        // the key itself is not in a production build
+
+        uint8_t key_id[ROCKETNET_SERVER_KEY_ID_BYTES];
+        rocketnet_server_key_id( key_id, resolved.server_key );
+        if ( rocketnet_server_key_id_is_dev( key_id ) )
+        {
+            rocketnet_error( "connect token refused: the development server key in a production build (ROCKETNET_DEV=0)" );
+            status = ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION;
+        }
     }
 #endif // #if !ROCKETNET_DEV
 
@@ -1077,7 +1086,7 @@ enum rocketnet_status_t rocketnet_create_connect_token( const struct rocketnet_c
         }
 
         uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-        status = rocketnet_write_production_connect_token( resolved.backend_secret_key, resolved.server_public_key,
+        status = rocketnet_write_production_connect_token( resolved.server_key,
                                                            resolved.protocol_id, server_addresses, num_server_addresses,
                                                            resolved.client_id, resolved.unix_timestamp, resolved.unix_timestamp + (uint64_t) resolved.expire_seconds,
                                                            resolved.timeout_seconds, resolved.user_data, token, sizeof( token ) );
@@ -2571,7 +2580,7 @@ static void rn_server_config_from_transport_current( struct rocketnet_server_con
     config->protocol_id = transport->protocol_id;
     config->max_clients = transport->max_clients;
     memcpy( config->packet_filter, transport->packet_filter, sizeof( config->packet_filter ) );
-    memcpy( config->backend_public_key, transport->backend_public_key, sizeof( config->backend_public_key ) );
+    memcpy( config->server_key, transport->server_key, sizeof( config->server_key ) );
     config->num_xdp_threads = transport->num_xdp_threads;
     config->num_os_cpus = transport->num_os_cpus;
     config->num_gso_workers = transport->num_gso_workers;
@@ -2922,15 +2931,6 @@ static enum rocketnet_status_t rn_server_addresses( const char * ipv4_address, c
     return ROCKETNET_STATUS_OK;
 }
 
-#if ROCKETNET_DEV
-static bool rn_server_keygen_failure = false;
-
-void rocketnet_dev_set_server_keygen_failure( bool fail )
-{
-    rn_server_keygen_failure = fail;
-}
-#endif // #if ROCKETNET_DEV
-
 // proofs/tla/ServerSession.tla Create: STOPPED, no transport bound, the one memory
 // block made.
 
@@ -3066,50 +3066,6 @@ static struct rocketnet_server_t * rn_server_create_current( void * context, con
 
             return NULL;
         }
-    }
-
-    // the server's X25519 keypair: the config's server_secret_key with its
-    // public key derived, or, when that is all zeros (the default), a fresh
-    // pair for this object. The game reads the public key
-    // (rocketnet_server_public_key) and registers it with its backend; start
-    // refuses the published development key in a production build; destroy
-    // wipes the secret. A failed generation or derivation (an unavailable
-    // crypto source, or the DEV seam) refuses the create below: a server
-    // with an all-zero secret key must never be handed out.
-
-#if ROCKETNET_DEV
-    const bool keygen_failed_by_seam = rn_server_keygen_failure;
-#else
-    const bool keygen_failed_by_seam = false;
-#endif // #if ROCKETNET_DEV
-
-    bool keygen_failed = keygen_failed_by_seam;
-    if ( sodium_is_zero( transport.server_secret_key, sizeof( transport.server_secret_key ) ) )
-    {
-        const enum rocketnet_status_t generated = rocketnet_generate_server_keypair( transport.server_public_key, transport.server_secret_key );
-        keygen_failed = keygen_failed || generated != ROCKETNET_STATUS_OK;
-    }
-    else
-    {
-        const int derived = crypto_scalarmult_base( transport.server_public_key, transport.server_secret_key );
-        keygen_failed = keygen_failed || derived != 0;
-    }
-
-    if ( keygen_failed )
-    {
-        sodium_memzero( &transport, sizeof( transport ) );
-
-        if ( !memory )
-        {
-            rocketnet_free( context, base );
-        }
-
-        if ( status )
-        {
-            *status = ROCKETNET_STATUS_CRYPTO_INIT_FAILED;
-        }
-
-        return NULL;
     }
 
     struct rocketnet_server_t * server = (struct rocketnet_server_t *) base;
@@ -3440,8 +3396,8 @@ int rocketnet_server_secret_spans_for_test( const void * object, size_t * offset
         return 0;
     }
 
-    offsets[0] = offsetof( struct rocketnet_server_t, transport ) + offsetof( struct rocketnet_server_transport_config_t, server_secret_key );
-    bytes[0] = sizeof( ( (struct rocketnet_server_transport_config_t *) 0 )->server_secret_key );
+    offsets[0] = offsetof( struct rocketnet_server_t, transport ) + offsetof( struct rocketnet_server_transport_config_t, server_key );
+    bytes[0] = sizeof( ( (struct rocketnet_server_transport_config_t *) 0 )->server_key );
 
     return 1;
 }
@@ -3542,14 +3498,14 @@ void rocketnet_server_destroy( struct rocketnet_server_t * server )
 
     rn_server_finish_stop( server );
 
-    // the server's secret key is the header's one secret: it is wiped, and
+    // the server key is the header's one secret: it is wiped, and
     // the rest of the header and the block, config and message bytes, are
     // freed or given back as they are. The session keys went with the
     // transport. Wiping the block would touch every page of a plan that can
     // reach gigabytes, most of it never used; the OS zero-fills a page
     // before another process gets it (proofs/tla/RNDestroyWipe.tla Destroy).
 
-    sodium_memzero( server->transport.server_secret_key, sizeof( server->transport.server_secret_key ) );
+    sodium_memzero( server->transport.server_key, sizeof( server->transport.server_key ) );
 
     if ( server->owns_block )
     {
@@ -3645,16 +3601,6 @@ void rocketnet_server_send_packets( struct rocketnet_server_t * server )
     }
 
     rocketnet_message_server_send_packets( server->running );
-}
-
-void rocketnet_server_public_key( const struct rocketnet_server_t * server, uint8_t * public_key )
-{
-    if ( !rocketnet_api_null_guard( server ) || !rocketnet_api_null_guard( public_key ) )
-    {
-        return;
-    }
-
-    memcpy( public_key, server->transport.server_public_key, ROCKETNET_SERVER_PUBLIC_KEY_BYTES );
 }
 
 static bool rn_server_family_address( const struct rocketnet_server_t * server, int family, char * address, size_t address_bytes )

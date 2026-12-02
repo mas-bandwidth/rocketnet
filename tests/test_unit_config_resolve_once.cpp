@@ -42,6 +42,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "loopback_hub.h"
+#include "token_string.h"
 
 #define check rocketnet_unit_check
 #if ROCKETNET_DEV
@@ -60,8 +61,7 @@ static void resolve_once_filter_text( const uint8_t * filter, char * text, size_
 
 struct resolve_once_identity_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 };
 
 static void resolve_once_identity( resolve_once_identity_t * identity )
@@ -71,7 +71,7 @@ static void resolve_once_identity( resolve_once_identity_t * identity )
     {
         seed[i] = (uint8_t) ( 0x3C ^ i );
     }
-    check( rocketnet_generate_backend_keypair_from_seed( seed, identity->backend_public, identity->backend_secret ) == ROCKETNET_STATUS_OK );
+    rn_test_server_key_from_seed( seed, identity->server_key );
 }
 
 static void resolve_once_server_config( rocketnet_server_config_t * config, const resolve_once_identity_t * identity, int max_clients )
@@ -79,7 +79,7 @@ static void resolve_once_server_config( rocketnet_server_config_t * config, cons
     check( rocketnet_server_default_config( config ) == ROCKETNET_STATUS_OK );
     config->protocol_id = RESOLVE_ONCE_PROTOCOL;
     config->max_clients = max_clients;
-    memcpy( config->backend_public_key, identity->backend_public, sizeof( config->backend_public_key ) );
+    memcpy( config->server_key, identity->server_key, sizeof( config->server_key ) );
     config->transport = "loopback";
     config->loopback_hub = rocketnet_test_loopback_hub();
 }
@@ -88,16 +88,13 @@ static void resolve_once_server_config( rocketnet_server_config_t * config, cons
 
 static void resolve_once_token( const rocketnet_server_t * server, const resolve_once_identity_t * identity, uint64_t client_id, char * token_string )
 {
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_server_public_key( server, server_public );
 
     char address[64];
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( server ) );
 
     const char * addresses[] = { address };
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_production_connect_token( identity->backend_secret, server_public,
-                                                     RESOLVE_ONCE_PROTOCOL, addresses, 1, client_id, 1000, 1ULL << 40, 300, NULL,
+    check( rocketnet_write_production_connect_token( identity->server_key, RESOLVE_ONCE_PROTOCOL, addresses, 1, client_id, 1000, 1ULL << 40, 300, NULL,
                                                      token, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );
     check( rocketnet_base64_encode_data( token, sizeof( token ), token_string, ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES ) == ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 );
 }
@@ -214,10 +211,7 @@ static void test_config_message_server_internal_create_sizes_from_env()
     memset( transport_config.packet_filter, 0x5A, sizeof( transport_config.packet_filter ) );
     resolve_once_identity_t identity;
     resolve_once_identity( &identity );
-    memcpy( transport_config.backend_public_key, identity.backend_public, sizeof( transport_config.backend_public_key ) );
-    uint8_t server_secret[RN_TEST_SERVER_SECRET_KEY_BYTES];
-    check( rocketnet_generate_server_keypair( transport_config.server_public_key, server_secret ) == ROCKETNET_STATUS_OK );
-    memcpy( transport_config.server_secret_key, server_secret, sizeof( transport_config.server_secret_key ) );
+    memcpy( transport_config.server_key, identity.server_key, sizeof( transport_config.server_key ) );
 
     resolve_once_setenv( "ROCKETNET_SERVER_MAX_CLIENTS", "4" );
     rocketnet_message_server_t * server = rocketnet_message_server_create( NULL, "127.0.0.1:0", &transport_config, NULL, NULL, 0, 0 );

@@ -54,7 +54,7 @@ static void wso_init_client( struct rocketnet_client_protocol_t * client,
     memset( client->token.server_to_client_key, 0x22, ROCKETNET_KEY_BYTES );
     memset( client->keys.handshake_server_to_client, 0x33, ROCKETNET_KEY_BYTES );
     memset( client->connection_salt, 0x44, ROCKETNET_CONNECTION_SALT_BYTES );
-    client->signed_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    client->token_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
     client->send_rate = 10.0;
     client->counters = counters;
     client->state = state;

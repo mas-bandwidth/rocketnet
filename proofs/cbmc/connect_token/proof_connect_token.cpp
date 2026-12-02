@@ -2,33 +2,37 @@
     RocketNet. Copyright 2026 Más Bandwidth LLC.
     Licensed under the GNU Affero General Public License v3.0 or later, or the Más Bandwidth Source License 1.0 (MBSL-1.0). See LICENSE and MBSL.md.
 
-    ESBMC nightly proofs of the connect-token readers.
+    ESBMC nightly proofs of the connect-token readers (token version 3).
 
     The reader is sdk/rocketnet_connect_token.cpp, included below; no sdk code
     is copied except the crypto tally's accessor, restated from
-    sdk/rocketnet_protocol.cpp because that unit is not included. The token is exactly ROCKETNET_CONNECT_TOKEN_BYTES symbolic
-    bytes, the signed connect data is exactly
-    ROCKETNET_SIGNED_CONNECT_DATA_BYTES symbolic bytes, and the private block
+    sdk/rocketnet_protocol.cpp because that unit is not included. The token is
+    exactly ROCKETNET_CONNECT_TOKEN_BYTES symbolic bytes, the connect data is
+    exactly ROCKETNET_CONNECT_DATA_BYTES symbolic bytes, and the private block
     is exactly ROCKETNET_PRIVATE_BLOCK_BYTES symbolic bytes, so a read one
     past any documented block is an out-of-bounds failure and not slack.
 
     libsodium is not proved. Each call a reader makes is a model in this
     harness that checks its own buffer arguments through the shared ESBMC
-    shim at the lengths libsodium documents, writes nondet bytes,
-    and returns a nondet success or failure. crypto_box_seal_open checks that
-    it reads ROCKETNET_SEALED_BLOCK_BYTES at
-    ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK inside the signed data and writes
+    shim at the lengths libsodium documents, writes nondet bytes, and returns
+    a nondet success or failure. The XChaCha20-Poly1305 open checks that it
+    reads ROCKETNET_SEALED_BLOCK_BYTES at
+    ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK inside the connect data, the
+    token nonce at ROCKETNET_CONNECT_DATA_OFFSET_NONCE, and bytes 0 to
+    ROCKETNET_TOKEN_AD_BYTES - 1 of the same connect data as associated data
+    (so every public field is bound to the seal), and that it writes
     ROCKETNET_PRIVATE_BLOCK_BYTES.
 
     Flags: --std c++17 --z3 --overflow-check, with ESBMC's default bounds,
            pointer and divide-by-zero checks. The proof target bounds each
            solver run to 30 minutes and 8 GiB of address space.
     Unwinding: per harness. The byte-copy library model needs one iteration
-    beyond the longest field copy (ROCKETNET_SIGNED_CONNECT_DATA_BYTES (384),
-    ROCKETNET_SEALED_BLOCK_BYTES (240) or ROCKETNET_USER_DATA_BYTES (64)
-    bytes); the identifier hash and private-block output models need
+    beyond the longest field copy (ROCKETNET_CONNECT_DATA_BYTES (248),
+    ROCKETNET_SEALED_BLOCK_BYTES (152) or ROCKETNET_USER_DATA_BYTES (64)
+    bytes); the pad check loops ROCKETNET_CONNECT_DATA_PAD_BYTES (7) times;
+    the identifier hash and private-block output models need
     ROCKETNET_TOKEN_IDENTIFIER_BYTES + 1 (17) and
-    ROCKETNET_PRIVATE_BLOCK_BYTES + 1 (193) respectively for the shared
+    ROCKETNET_PRIVATE_BLOCK_BYTES + 1 (137) respectively for the shared
     shim's nondeterministic byte-write loops.
 */
 
@@ -79,26 +83,37 @@ struct rocketnet_crypto_tally_t * rocketnet_crypto_tally_this_thread( void )
     return &rocketnet_crypto_tally;
 }
 
-/* the signed data the open model is called with, so it can check the exact
-   sealed-block offset the reader passes */
+/* the connect data the open model is called with, so it can check the exact
+   offsets the reader passes */
 
-static const uint8_t * g_signed_connect_data;
+static const uint8_t * g_connect_data;
 
 /* libsodium models. */
 
-int crypto_box_seal_open( unsigned char * m,
-                          const unsigned char * c,
-                          unsigned long long clen,
-                          const unsigned char * pk,
-                          const unsigned char * sk )
+int crypto_aead_xchacha20poly1305_ietf_decrypt( unsigned char * m,
+                                                unsigned long long * mlen_p,
+                                                unsigned char * nsec,
+                                                const unsigned char * c,
+                                                unsigned long long clen,
+                                                const unsigned char * ad,
+                                                unsigned long long adlen,
+                                                const unsigned char * npub,
+                                                const unsigned char * k )
 {
-    __CPROVER_assert( c == g_signed_connect_data + ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK,
-                      "seal_open reads the sealed block at its signed-data offset" );
-    __CPROVER_assert( clen == ROCKETNET_SEALED_BLOCK_BYTES, "seal_open reads the sealed block length" );
-    __CPROVER_assert( PROOF_R_OK( c, clen ), "seal_open reads its sealed block" );
-    __CPROVER_assert( PROOF_R_OK( pk, ROCKETNET_KEY_BYTES ), "seal_open reads the server public key" );
-    __CPROVER_assert( PROOF_R_OK( sk, ROCKETNET_KEY_BYTES ), "seal_open reads the server secret key" );
-    __CPROVER_assert( PROOF_W_OK( m, ROCKETNET_PRIVATE_BLOCK_BYTES ), "seal_open writes the private block" );
+    __CPROVER_assert( nsec == NULL, "open takes no secret nonce" );
+    __CPROVER_assert( c == g_connect_data + ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK,
+                      "open reads the sealed block at its connect-data offset" );
+    __CPROVER_assert( clen == ROCKETNET_SEALED_BLOCK_BYTES, "open reads the sealed block length" );
+    __CPROVER_assert( PROOF_R_OK( c, clen ), "open reads its sealed block" );
+    __CPROVER_assert( ad == g_connect_data && adlen == ROCKETNET_TOKEN_AD_BYTES,
+                      "open binds connect data bytes 0 to 71 as associated data" );
+    __CPROVER_assert( PROOF_R_OK( ad, adlen ), "open reads its associated data" );
+    __CPROVER_assert( npub == g_connect_data + ROCKETNET_CONNECT_DATA_OFFSET_NONCE,
+                      "open reads the token nonce at its connect-data offset" );
+    __CPROVER_assert( PROOF_R_OK( npub, ROCKETNET_TOKEN_NONCE_BYTES ), "open reads the token nonce" );
+    __CPROVER_assert( PROOF_R_OK( k, ROCKETNET_TOKEN_SERVER_KEY_BYTES ), "open reads the server key" );
+    __CPROVER_assert( PROOF_W_OK( m, clen - ROCKETNET_TOKEN_TAG_BYTES ), "open writes the private block" );
+    __CPROVER_assert( PROOF_W_OK( mlen_p, sizeof( *mlen_p ) ), "open writes the opened length" );
 
     int ok = nondet_int();
     __CPROVER_assume( ok == 0 || ok == -1 );
@@ -107,24 +122,10 @@ int crypto_box_seal_open( unsigned char * m,
         return -1;
     }
 
-    PROOF_HAVOC( m, ROCKETNET_PRIVATE_BLOCK_BYTES );
+    PROOF_HAVOC( m, clen - ROCKETNET_TOKEN_TAG_BYTES );
+    *mlen_p = clen - ROCKETNET_TOKEN_TAG_BYTES;
 
     return 0;
-}
-
-int crypto_sign_verify_detached( const unsigned char * sig,
-                                 const unsigned char * m,
-                                 unsigned long long mlen,
-                                 const unsigned char * pk )
-{
-    __CPROVER_assert( PROOF_R_OK( sig, ROCKETNET_SIGNATURE_BYTES ), "verify reads the signature" );
-    __CPROVER_assert( mlen == ROCKETNET_SIGNED_CONNECT_DATA_BYTES, "verify reads the whole signed block" );
-    __CPROVER_assert( PROOF_R_OK( m, mlen ), "verify reads the signed block" );
-    __CPROVER_assert( PROOF_R_OK( pk, ROCKETNET_KEY_BYTES ), "verify reads the backend public key" );
-
-    int ok = nondet_int();
-    __CPROVER_assume( ok == 0 || ok == -1 );
-    return ok;
 }
 
 int crypto_generichash( unsigned char * out,
@@ -147,39 +148,41 @@ int crypto_generichash( unsigned char * out,
     return 0;
 }
 
-/* the private block's zero pad check: reads the whole pad, answers either way */
-
-int sodium_is_zero( const unsigned char * n, const size_t nlen )
-{
-    __CPROVER_assert( PROOF_R_OK( n, nlen ), "is_zero reads its whole range" );
-
-    int zero = nondet_int();
-    __CPROVER_assume( zero == 0 || zero == 1 );
-    return zero;
-}
-
 /* The writer functions in the included unit reference the remaining libsodium
    calls even though no harness calls a writer. The models keep the unit
    linkable and bound their own buffers like the others. */
 
-int crypto_box_seal( unsigned char * c, const unsigned char * m,
-                     unsigned long long mlen, const unsigned char * pk )
+int crypto_aead_xchacha20poly1305_ietf_encrypt( unsigned char * c,
+                                                unsigned long long * clen_p,
+                                                const unsigned char * m,
+                                                unsigned long long mlen,
+                                                const unsigned char * ad,
+                                                unsigned long long adlen,
+                                                const unsigned char * nsec,
+                                                const unsigned char * npub,
+                                                const unsigned char * k )
 {
+    (void) nsec;
     __CPROVER_assert( PROOF_R_OK( m, mlen ), "seal reads its plaintext" );
-    __CPROVER_assert( PROOF_R_OK( pk, ROCKETNET_KEY_BYTES ), "seal reads the public key" );
-    __CPROVER_assert( PROOF_W_OK( c, mlen + ROCKETNET_SEALED_BLOCK_BYTES - ROCKETNET_PRIVATE_BLOCK_BYTES ),
-                      "seal writes the sealed plaintext" );
-    PROOF_HAVOC( c, mlen + ROCKETNET_SEALED_BLOCK_BYTES - ROCKETNET_PRIVATE_BLOCK_BYTES );
+    __CPROVER_assert( PROOF_R_OK( ad, adlen ), "seal reads its associated data" );
+    __CPROVER_assert( PROOF_R_OK( npub, ROCKETNET_TOKEN_NONCE_BYTES ), "seal reads its nonce" );
+    __CPROVER_assert( PROOF_R_OK( k, ROCKETNET_TOKEN_SERVER_KEY_BYTES ), "seal reads its key" );
+    __CPROVER_assert( PROOF_W_OK( c, mlen + ROCKETNET_TOKEN_TAG_BYTES ), "seal writes the ciphertext and tag" );
+    PROOF_HAVOC( c, mlen + ROCKETNET_TOKEN_TAG_BYTES );
+
+    if ( clen_p != NULL )
+    {
+        __CPROVER_assert( PROOF_W_OK( clen_p, sizeof( *clen_p ) ), "seal writes the sealed length" );
+        *clen_p = mlen + ROCKETNET_TOKEN_TAG_BYTES;
+    }
 
     return 0;
 }
 
-int crypto_scalarmult_base( unsigned char * q, const unsigned char * n )
+void randombytes_buf( void * const buf, const size_t size )
 {
-    __CPROVER_assert( PROOF_R_OK( n, ROCKETNET_KEY_BYTES ), "scalarmult reads its secret" );
-    __CPROVER_assert( PROOF_W_OK( q, ROCKETNET_KEY_BYTES ), "scalarmult writes the public key" );
-    PROOF_HAVOC( q, ROCKETNET_KEY_BYTES );
-    return 0;
+    __CPROVER_assert( PROOF_W_OK( buf, size ), "randombytes writes its buffer" );
+    PROOF_HAVOC( buf, size );
 }
 
 int crypto_generichash_init( crypto_generichash_state * state,
@@ -187,6 +190,8 @@ int crypto_generichash_init( crypto_generichash_state * state,
                              const size_t keylen,
                              const size_t outlen )
 {
+    (void) outlen;
+
     if ( keylen > 0 )
     {
         __CPROVER_assert( PROOF_R_OK( key, keylen ), "generichash_init reads its key" );
@@ -220,39 +225,6 @@ int crypto_generichash_final( crypto_generichash_state * state,
     return 0;
 }
 
-int crypto_box_easy( unsigned char * c, const unsigned char * m,
-                     unsigned long long mlen, const unsigned char * n,
-                     const unsigned char * pk, const unsigned char * sk )
-{
-    __CPROVER_assert( PROOF_R_OK( m, mlen ), "box_easy reads its plaintext" );
-    __CPROVER_assert( PROOF_R_OK( n, 24 ), "box_easy reads its nonce" );
-    __CPROVER_assert( PROOF_R_OK( pk, ROCKETNET_KEY_BYTES ), "box_easy reads the public key" );
-    __CPROVER_assert( PROOF_R_OK( sk, ROCKETNET_KEY_BYTES ), "box_easy reads the secret key" );
-    __CPROVER_assert( PROOF_W_OK( c, mlen + 16 ), "box_easy writes the ciphertext and tag" );
-    PROOF_HAVOC( c, mlen + 16 );
-
-    return 0;
-}
-
-int crypto_sign_detached( unsigned char * sig, unsigned long long * siglen_p,
-                          const unsigned char * m, unsigned long long mlen,
-                          const unsigned char * sk )
-{
-    __CPROVER_assert( PROOF_R_OK( m, mlen ), "sign reads its message" );
-    __CPROVER_assert( PROOF_R_OK( sk, ROCKETNET_SIGNATURE_BYTES ), "sign reads its secret key" );
-    __CPROVER_assert( PROOF_W_OK( sig, ROCKETNET_SIGNATURE_BYTES ), "sign writes the signature" );
-
-    if ( siglen_p != NULL )
-    {
-        __CPROVER_assert( PROOF_W_OK( siglen_p, 8 ), "sign writes the signature length" );
-        *siglen_p = ROCKETNET_SIGNATURE_BYTES;
-    }
-
-    PROOF_HAVOC( sig, ROCKETNET_SIGNATURE_BYTES );
-
-    return 0;
-}
-
 void sodium_memzero( void * const pnt, const size_t len )
 {
     __CPROVER_assert( PROOF_W_OK( pnt, len ), "memzero writes its buffer" );
@@ -260,7 +232,8 @@ void sodium_memzero( void * const pnt, const size_t len )
 }
 
 /* the client-side split: exactly ROCKETNET_CONNECT_TOKEN_BYTES symbolic bytes
-   fill the four fields at their documented offsets. */
+   fill the three fields at their documented offsets, and the last one ends
+   at the token's end. */
 
 void harness_read_connect_token( void )
 {
@@ -269,73 +242,99 @@ void harness_read_connect_token( void )
 
     rocketnet_read_connect_token( &output, token );
 
-    __CPROVER_assert( output.signed_connect_data[0] == token[0] && output.signed_connect_data[ROCKETNET_SIGNED_CONNECT_DATA_BYTES - 1] == token[ROCKETNET_SIGNED_CONNECT_DATA_BYTES - 1],
-                      "the signed connect data is the first ROCKETNET_SIGNED_CONNECT_DATA_BYTES (384) token bytes" );
-    __CPROVER_assert( output.signature[0] == token[ROCKETNET_SIGNED_CONNECT_DATA_BYTES] && output.signature[ROCKETNET_SIGNATURE_BYTES - 1] == token[ROCKETNET_SIGNED_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES - 1],
-                      "the signature follows the signed connect data" );
-    __CPROVER_assert( output.client_to_server_key[0] == token[ROCKETNET_SIGNED_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES] && output.client_to_server_key[ROCKETNET_KEY_BYTES - 1] == token[ROCKETNET_SIGNED_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES + ROCKETNET_KEY_BYTES - 1],
-                      "the client-to-server key follows the signature" );
-    __CPROVER_assert( output.server_to_client_key[0] == token[ROCKETNET_SIGNED_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES + ROCKETNET_KEY_BYTES] && output.server_to_client_key[ROCKETNET_KEY_BYTES - 1] == token[ROCKETNET_SIGNED_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES + 2 * ROCKETNET_KEY_BYTES - 1],
+    __CPROVER_assert( output.connect_data[0] == token[0] && output.connect_data[ROCKETNET_CONNECT_DATA_BYTES - 1] == token[ROCKETNET_CONNECT_DATA_BYTES - 1],
+                      "the connect data is the first ROCKETNET_CONNECT_DATA_BYTES (248) token bytes" );
+    __CPROVER_assert( output.client_to_server_key[0] == token[ROCKETNET_CONNECT_DATA_BYTES] && output.client_to_server_key[ROCKETNET_KEY_BYTES - 1] == token[ROCKETNET_CONNECT_DATA_BYTES + ROCKETNET_KEY_BYTES - 1],
+                      "the client-to-server key follows the connect data" );
+    __CPROVER_assert( output.server_to_client_key[0] == token[ROCKETNET_CONNECT_DATA_BYTES + ROCKETNET_KEY_BYTES] && output.server_to_client_key[ROCKETNET_KEY_BYTES - 1] == token[ROCKETNET_CONNECT_DATA_BYTES + 2 * ROCKETNET_KEY_BYTES - 1],
                       "the server-to-client key follows the client-to-server key" );
+    __CPROVER_assert( ROCKETNET_CONNECT_DATA_BYTES + 2 * ROCKETNET_KEY_BYTES == ROCKETNET_CONNECT_TOKEN_BYTES,
+                      "the server-to-client key ends at the token's end" );
 
     PROOF_REACHED( "harness_read_connect_token" );
 }
 
-/* the signed connect data: every field read at its documented offset, all of
-   them inside ROCKETNET_SIGNED_CONNECT_DATA_BYTES. */
+/* the connect data: every field read at its documented offset, all of them
+   inside ROCKETNET_CONNECT_DATA_BYTES; the pad is skipped, not read into a
+   field. */
 
-void harness_read_signed_connect_data( void )
+void harness_read_connect_data( void )
 {
-    uint8_t signed_data[ROCKETNET_SIGNED_CONNECT_DATA_BYTES];
-    struct rocketnet_signed_connect_data_t output;
+    uint8_t connect_data[ROCKETNET_CONNECT_DATA_BYTES];
+    struct rocketnet_connect_data_t output;
 
-    rocketnet_read_signed_connect_data( &output, signed_data );
+    rocketnet_read_connect_data( &output, connect_data );
 
-    const uint8_t * p = signed_data + ROCKETNET_SIGNED_OFFSET_VERSION;
+    const uint8_t * p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_VERSION;
     const uint32_t version = rocketnet_read_uint32( &p );
     __CPROVER_assert( output.version == version, "version is read at its offset" );
 
-    p = signed_data + ROCKETNET_SIGNED_OFFSET_PROTOCOL_ID;
+    p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_PROTOCOL_ID;
 
     const uint64_t protocol_id = rocketnet_read_uint64( &p );
     __CPROVER_assert( output.protocol_id == protocol_id, "protocol id is read at its offset" );
 
-    p = signed_data + ROCKETNET_SIGNED_OFFSET_CREATE;
+    p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_CREATE;
 
     const uint64_t create = rocketnet_read_uint64( &p );
     __CPROVER_assert( output.create_timestamp == create, "create timestamp is read at its offset" );
 
-    p = signed_data + ROCKETNET_SIGNED_OFFSET_EXPIRE;
+    p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_EXPIRE;
 
     const uint64_t expire = rocketnet_read_uint64( &p );
     __CPROVER_assert( output.expire_timestamp == expire, "expire timestamp is read at its offset" );
 
-    p = signed_data + ROCKETNET_SIGNED_OFFSET_TIMEOUT;
+    p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_TIMEOUT;
 
     const int32_t timeout = (int32_t) rocketnet_read_uint32( &p );
     __CPROVER_assert( output.timeout_seconds == timeout, "timeout is read at its offset" );
 
-    p = signed_data + ROCKETNET_SIGNED_OFFSET_ADDRESS_FLAGS;
+    p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_ADDRESS_FLAGS;
 
     const uint8_t flags = rocketnet_read_uint8( &p );
     __CPROVER_assert( output.address_flags == flags, "address flags are read at their offset" );
 
-    __CPROVER_assert( output.ipv4_address[0] == signed_data[ROCKETNET_SIGNED_OFFSET_IPV4] && output.ipv4_address[5] == signed_data[ROCKETNET_SIGNED_OFFSET_IPV4 + 5],
+    __CPROVER_assert( output.ipv4_address[0] == connect_data[ROCKETNET_CONNECT_DATA_OFFSET_IPV4] && output.ipv4_address[5] == connect_data[ROCKETNET_CONNECT_DATA_OFFSET_IPV4 + 5],
                       "the ipv4 address is read at its offset" );
-    __CPROVER_assert( output.ipv6_address[0] == signed_data[ROCKETNET_SIGNED_OFFSET_IPV6] && output.ipv6_address[17] == signed_data[ROCKETNET_SIGNED_OFFSET_IPV6 + 17],
+    __CPROVER_assert( output.ipv6_address[0] == connect_data[ROCKETNET_CONNECT_DATA_OFFSET_IPV6] && output.ipv6_address[17] == connect_data[ROCKETNET_CONNECT_DATA_OFFSET_IPV6 + 17],
                       "the ipv6 address is read at its offset" );
-    __CPROVER_assert( output.server_public_key[0] == signed_data[ROCKETNET_SIGNED_OFFSET_SERVER_KEY] && output.server_public_key[ROCKETNET_KEY_BYTES - 1] == signed_data[ROCKETNET_SIGNED_OFFSET_SERVER_KEY + ROCKETNET_KEY_BYTES - 1],
-                      "the server public key is read at its offset" );
-    __CPROVER_assert( output.sealed_private_block[0] == signed_data[ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK] && output.sealed_private_block[ROCKETNET_SEALED_BLOCK_BYTES - 1] == signed_data[ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES - 1],
+    __CPROVER_assert( ROCKETNET_CONNECT_DATA_OFFSET_IPV6 + 18 == ROCKETNET_CONNECT_DATA_OFFSET_PAD &&
+                      ROCKETNET_CONNECT_DATA_OFFSET_PAD + ROCKETNET_CONNECT_DATA_PAD_BYTES == ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID,
+                      "the pad lies between the ipv6 address and the server key id" );
+    __CPROVER_assert( output.server_key_id[0] == connect_data[ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID] && output.server_key_id[ROCKETNET_SERVER_KEY_ID_BYTES - 1] == connect_data[ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID + ROCKETNET_SERVER_KEY_ID_BYTES - 1],
+                      "the server key id is read at its offset" );
+    __CPROVER_assert( output.token_nonce[0] == connect_data[ROCKETNET_CONNECT_DATA_OFFSET_NONCE] && output.token_nonce[ROCKETNET_TOKEN_NONCE_BYTES - 1] == connect_data[ROCKETNET_CONNECT_DATA_OFFSET_NONCE + ROCKETNET_TOKEN_NONCE_BYTES - 1],
+                      "the token nonce is read at its offset" );
+    __CPROVER_assert( output.sealed_private_block[0] == connect_data[ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK] && output.sealed_private_block[ROCKETNET_SEALED_BLOCK_BYTES - 1] == connect_data[ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES - 1],
                       "the sealed private block is read at its offset" );
-    __CPROVER_assert( ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES <= ROCKETNET_SIGNED_CONNECT_DATA_BYTES,
-                      "the sealed block ends inside the signed block" );
+    __CPROVER_assert( ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES == ROCKETNET_CONNECT_DATA_BYTES,
+                      "the sealed block ends at the connect data's end" );
 
-    PROOF_REACHED( "harness_read_signed_connect_data" );
+    PROOF_REACHED( "harness_read_connect_data" );
 }
 
-/* the private block: every field read at its documented offset, all of them
-   inside ROCKETNET_PRIVATE_BLOCK_BYTES. */
+/* the pad check (t6.4 check 2): reads only the pad, inside the connect data,
+   and answers exactly whether all of it is zero. */
+
+void harness_connect_data_pad_is_zero( void )
+{
+    uint8_t connect_data[ROCKETNET_CONNECT_DATA_BYTES];
+
+    const bool zero = rocketnet_connect_data_pad_is_zero( connect_data );
+
+    bool expected = true;
+    for ( int i = 0; i < ROCKETNET_CONNECT_DATA_PAD_BYTES; i++ )
+    {
+        expected = expected && connect_data[ROCKETNET_CONNECT_DATA_OFFSET_PAD + i] == 0;
+    }
+
+    __CPROVER_assert( zero == expected, "the pad check is true exactly when every pad byte is zero" );
+
+    PROOF_REACHED( "harness_connect_data_pad_is_zero" );
+}
+
+/* the private block: every field read at its documented offset, and the
+   last field ends exactly at ROCKETNET_PRIVATE_BLOCK_BYTES. */
 
 void harness_read_connect_token_private( void )
 {
@@ -346,10 +345,8 @@ void harness_read_connect_token_private( void )
 
     const uint8_t * p = buffer;
     __CPROVER_assert( output.client_id == rocketnet_read_uint64( &p ), "client id is read first" );
-    __CPROVER_assert( output.protocol_id == rocketnet_read_uint64( &p ), "protocol id follows the client id" );
-    __CPROVER_assert( output.expire_timestamp == rocketnet_read_uint64( &p ), "expire follows the protocol id" );
     __CPROVER_assert( output.client_to_server_key[0] == p[0] && output.client_to_server_key[ROCKETNET_KEY_BYTES - 1] == p[ROCKETNET_KEY_BYTES - 1],
-                      "the client-to-server key follows the expire" );
+                      "the client-to-server key follows the client id" );
     p += ROCKETNET_KEY_BYTES;
     __CPROVER_assert( output.server_to_client_key[0] == p[0] && output.server_to_client_key[ROCKETNET_KEY_BYTES - 1] == p[ROCKETNET_KEY_BYTES - 1],
                       "the server-to-client key follows the client-to-server key" );
@@ -357,82 +354,41 @@ void harness_read_connect_token_private( void )
     __CPROVER_assert( output.user_data[0] == p[0] && output.user_data[ROCKETNET_USER_DATA_BYTES - 1] == p[ROCKETNET_USER_DATA_BYTES - 1],
                       "the user data follows the server-to-client key" );
     p += ROCKETNET_USER_DATA_BYTES;
-    __CPROVER_assert( (size_t) ( p - buffer ) <= ROCKETNET_PRIVATE_BLOCK_BYTES,
-                      "the last private field ends inside the block" );
+    __CPROVER_assert( (size_t) ( p - buffer ) == ROCKETNET_PRIVATE_BLOCK_BYTES,
+                      "the last private field ends at the block's end" );
 
     PROOF_REACHED( "harness_read_connect_token_private" );
 }
 
-/* the signature verifier: symbolic signed data, signature and backend public
-   key; the model reads all three and returns a symbolic success or failure. */
+/* the open: exactly ROCKETNET_CONNECT_DATA_BYTES (248) bytes of connect data
+   and a symbolic server key. The model checks the sealed block, nonce and
+   associated data offsets and lengths, the reader returns 0 or 1, and on 1
+   the private fields come from the opened block. */
 
-void harness_verify_signed_connect_data( void )
+void harness_open_connect_token( void )
 {
-    uint8_t signed_data[ROCKETNET_SIGNED_CONNECT_DATA_BYTES];
-    uint8_t signature[ROCKETNET_SIGNATURE_BYTES];
-    uint8_t backend_public_key[ROCKETNET_KEY_BYTES];
-
-    const int result = rocketnet_verify_signed_connect_data( signed_data, signature, backend_public_key );
-
-    __CPROVER_assert( result == 0 || result == 1, "verify returns 0 or 1" );
-
-    PROOF_REACHED( "harness_verify_signed_connect_data" );
-}
-
-/* the sealed-block opener: exactly ROCKETNET_SIGNED_CONNECT_DATA_BYTES (384)
-   bytes of signed data, so the sealed block at offset
-   ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK (89) is inside it. The model checks
-   the offset and length. */
-
-void harness_open_connect_token_private( void )
-{
-    uint8_t signed_data[ROCKETNET_SIGNED_CONNECT_DATA_BYTES];
-    uint8_t server_public_key[ROCKETNET_KEY_BYTES];
-    uint8_t server_secret_key[ROCKETNET_KEY_BYTES];
+    uint8_t connect_data[ROCKETNET_CONNECT_DATA_BYTES];
+    uint8_t server_key[ROCKETNET_TOKEN_SERVER_KEY_BYTES];
     struct rocketnet_connect_token_private_t output;
 
-    g_signed_connect_data = signed_data;
+    g_connect_data = connect_data;
 
-    const int result = rocketnet_open_connect_token_private( &output, signed_data,
-                                                             server_public_key, server_secret_key );
+    const int result = rocketnet_open_connect_token( &output, connect_data, server_key );
 
     __CPROVER_assert( result == 0 || result == 1, "open returns 0 or 1" );
 
-    PROOF_REACHED( "harness_open_connect_token_private" );
-}
-
-/* the inner consistency check: every private field symbolic, the whole signed
-   block symbolic; the two compared fields are read at their offsets. */
-
-void harness_private_consistent( void )
-{
-    struct rocketnet_connect_token_private_t private_fields;
-    uint8_t signed_data[ROCKETNET_SIGNED_CONNECT_DATA_BYTES];
-
-    const int result = rocketnet_connect_token_private_consistent( &private_fields, signed_data );
-
-    const uint8_t * p = signed_data + ROCKETNET_SIGNED_OFFSET_PROTOCOL_ID;
-    const uint64_t signed_protocol_id = rocketnet_read_uint64( &p );
-    p = signed_data + ROCKETNET_SIGNED_OFFSET_EXPIRE;
-
-    const uint64_t signed_expire = rocketnet_read_uint64( &p );
-
-    __CPROVER_assert( result == 0 || result == 1, "consistency returns 0 or 1" );
-    __CPROVER_assert( result == ( private_fields.protocol_id == signed_protocol_id && private_fields.expire_timestamp == signed_expire ),
-                      "consistency compares the protocol id and expire at their offsets" );
-
-    PROOF_REACHED( "harness_private_consistent" );
+    PROOF_REACHED( "harness_open_connect_token" );
 }
 
 /* the identifier: the hash, ROCKETNET_TOKEN_IDENTIFIER_BYTES (16) bytes, of
-   exactly ROCKETNET_SIGNED_CONNECT_DATA_BYTES (384) symbolic signed bytes. */
+   exactly ROCKETNET_CONNECT_DATA_BYTES (248) symbolic connect data bytes. */
 
 void harness_connect_token_identifier( void )
 {
-    uint8_t signed_data[ROCKETNET_SIGNED_CONNECT_DATA_BYTES];
+    uint8_t connect_data[ROCKETNET_CONNECT_DATA_BYTES];
     uint8_t identifier[ROCKETNET_TOKEN_IDENTIFIER_BYTES];
 
-    rocketnet_connect_token_identifier( identifier, signed_data );
+    rocketnet_connect_token_identifier( identifier, connect_data );
 
     PROOF_REACHED( "harness_connect_token_identifier" );
 }
@@ -440,11 +396,10 @@ void harness_connect_token_identifier( void )
 int main( void )
 {
     harness_read_connect_token();
-    harness_read_signed_connect_data();
+    harness_read_connect_data();
+    harness_connect_data_pad_is_zero();
     harness_read_connect_token_private();
-    harness_verify_signed_connect_data();
-    harness_open_connect_token_private();
-    harness_private_consistent();
+    harness_open_connect_token();
     harness_connect_token_identifier();
 
     return 0;

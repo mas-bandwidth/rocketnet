@@ -50,10 +50,7 @@ static int both_families_unsetenv( const char * name ) { return rocketnet_test_e
 
 struct both_families_identity_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[sizeof( rocketnet_dev_server_secret_key )];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 };
 
 static double both_families_now = 1000.0;
@@ -69,8 +66,7 @@ static void both_families_identity( both_families_identity_t * identity )
         seed[i] = (uint8_t) ( 0x3C ^ i );
     }
 
-    check( rocketnet_generate_backend_keypair_from_seed( seed, identity->backend_public, identity->backend_secret ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( identity->server_public, identity->server_secret ) == ROCKETNET_STATUS_OK );
+    memcpy( identity->server_key, seed, sizeof( identity->server_key ) );
 }
 
 static void both_families_fill( rocketnet_server_config_t * config, const both_families_identity_t * identity, int max_clients )
@@ -79,7 +75,7 @@ static void both_families_fill( rocketnet_server_config_t * config, const both_f
 
     config->protocol_id = BOTH_FAMILIES_PROTOCOL;
     config->max_clients = max_clients;
-    memcpy( config->backend_public_key, identity->backend_public, sizeof( config->backend_public_key ) );
+    memcpy( config->server_key, identity->server_key, sizeof( config->server_key ) );
     config->transport = "loopback";
     config->loopback_hub = rocketnet_test_loopback_hub();
 }
@@ -98,7 +94,7 @@ static void both_families_token( const both_families_identity_t * identity, uint
 {
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
     const char * addresses[] = { address };
-    check( rocketnet_write_production_connect_token( identity->backend_secret, identity->server_public,
+    check( rocketnet_write_production_connect_token( identity->server_key,
                                                      BOTH_FAMILIES_PROTOCOL, addresses, 1, client_id, 1000, 1ULL << 40, 300, NULL,
                                                      token, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );
     check( rocketnet_base64_encode_data( token, sizeof( token ), token_string, ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES ) == ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 );
@@ -122,7 +118,6 @@ static enum rocketnet_status_t both_families_start( both_families_identity_t * i
         return create_status;
     }
 
-    rocketnet_server_public_key( server, identity->server_public );
 
     check( create_status == ROCKETNET_STATUS_OK );
 
@@ -522,9 +517,8 @@ static void both_families_protocol_setup( struct both_families_protocol_t * test
 
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     memcpy( server->packet_filter, tag, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( server->backend_public_key, rocketnet_test_backend_public_key, 32 );
-    memcpy( server->server_public_key, rocketnet_test_server_public_key, 32 );
-    memcpy( server->server_secret_key, rocketnet_test_server_secret_key, 32 );
+    memcpy( server->server_key, rocketnet_test_server_key, 32 );
+    memcpy( server->server_key_id, rocketnet_test_server_key_id, 8 );
     check( rocketnet_address_parse( &server->advertised_ipv4, "127.0.0.1:9" ) );
     check( rocketnet_address_parse( &server->advertised_ipv6, "[::1]:9" ) );
 
@@ -554,27 +548,24 @@ static void both_families_protocol_teardown( struct both_families_protocol_t * t
 
 static void both_families_mint( uint8_t * request, const uint8_t * ipv4, const uint8_t * ipv6 )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
+    memset( &token_fields, 0, sizeof( token_fields ) );
     memset( &private_fields, 0, sizeof( private_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields.create_timestamp = ROCKETNET_TEST_CREATE_TS;
-    signed_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
-    signed_fields.timeout_seconds = ROCKETNET_TEST_TIMEOUT;
-    signed_fields.address_flags = (uint8_t) ( ROCKETNET_ADDRESS_FLAG_IPV4 | ROCKETNET_ADDRESS_FLAG_IPV6 );
-    memcpy( signed_fields.ipv4_address, ipv4, 6 );
-    memcpy( signed_fields.ipv6_address, ipv6, 18 );
-    memcpy( signed_fields.server_public_key, rocketnet_test_server_public_key, 32 );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields.create_timestamp = ROCKETNET_TEST_CREATE_TS;
+    token_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
+    token_fields.timeout_seconds = ROCKETNET_TEST_TIMEOUT;
+    token_fields.address_flags = (uint8_t) ( ROCKETNET_ADDRESS_FLAG_IPV4 | ROCKETNET_ADDRESS_FLAG_IPV6 );
+    memcpy( token_fields.ipv4_address, ipv4, 6 );
+    memcpy( token_fields.ipv6_address, ipv6, 18 );
     private_fields.client_id = ROCKETNET_TEST_CLIENT_ID;
-    private_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 
     uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+    check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 
     struct rocketnet_connect_token_t token;
     rocketnet_read_connect_token( &token, token_data );
@@ -582,7 +573,7 @@ static void both_families_mint( uint8_t * request, const uint8_t * ipv4, const u
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, NULL, rocketnet_test_salt,
                                                rocketnet_test_client_eph_public,
-                                               token.signed_connect_data, token.signature );
+                                               token.connect_data );
 }
 
 // TokenAddressAdvertised: the arrival family's token address is the one

@@ -199,7 +199,7 @@ The minted 576-byte connect token (encoded as 768 base64 characters, the
   the 240-byte `sealed_private_block` (`client_id`, inner `protocol_id` and
   `expire_timestamp`, `client_to_server_key`, `server_to_client_key`, and
   64-byte `user_data`) is sealed via `crypto_box_seal`, with the 384-byte
-  `signed_connect_data` signed by `ROCKETNET_BACKEND_PRIVATE_KEY`.
+  `connect_data` signed by `ROCKETNET_BACKEND_PRIVATE_KEY`.
 
 Pass the opaque base64 token to `rocketnet_client_connect`. A return of
 `ROCKETNET_STATUS_OK` starts the handshake; it does not mean connected. The

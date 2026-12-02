@@ -92,7 +92,7 @@ static void rocketnet_server_connection_id_assigned( struct rocketnet_server_pro
     }
 }
 
-// the failed-signature-verify budget: see rocketnet_server.h. the window
+// the failed-verification budget: see rocketnet_server.h. the window
 // rolls over when the clock passes it, clearing the global count and every
 // per-source count together, so a source that exhausted the budget is refused
 // for the rest of the window and no longer. a clock that steps back before
@@ -101,11 +101,11 @@ static void rocketnet_server_connection_id_assigned( struct rocketnet_server_pro
 // clock movement in either direction (proofs/tla/RNSecurityTables.tla
 // FloodWindowBounded).
 
-static void rocketnet_signature_verify_budget_decay( struct rocketnet_signature_verify_budget_t * budget,
+static void rocketnet_token_verify_budget_decay( struct rocketnet_token_verify_budget_t * budget,
                                                      uint64_t current_timestamp )
 {
     if ( current_timestamp < budget->window_start ||
-         current_timestamp >= budget->window_start + (uint64_t) ROCKETNET_SIGNATURE_VERIFY_FAILURE_WINDOW_SECONDS )
+         current_timestamp >= budget->window_start + (uint64_t) ROCKETNET_TOKEN_VERIFY_FAILURE_WINDOW_SECONDS )
     {
         budget->window_start = current_timestamp;
         budget->failure_count = 0;
@@ -113,18 +113,18 @@ static void rocketnet_signature_verify_budget_decay( struct rocketnet_signature_
     }
 }
 
-int rocketnet_signature_verify_budget_allow( struct rocketnet_signature_verify_budget_t * budget,
+int rocketnet_token_verify_budget_allow( struct rocketnet_token_verify_budget_t * budget,
                                              const struct rocketnet_address_t * source,
                                              uint64_t current_timestamp )
 {
-    rocketnet_signature_verify_budget_decay( budget, current_timestamp );
+    rocketnet_token_verify_budget_decay( budget, current_timestamp );
 
     struct rocketnet_address_t host = *source;
     host.port = 0;
 
     // the global budget is not spent: everyone verifies.
 
-    if ( budget->failure_count < ROCKETNET_SIGNATURE_VERIFY_FAILURE_BUDGET )
+    if ( budget->failure_count < ROCKETNET_TOKEN_VERIFY_FAILURE_BUDGET )
     {
         return 1;
     }
@@ -137,7 +137,7 @@ int rocketnet_signature_verify_budget_allow( struct rocketnet_signature_verify_b
     // sources cost are bounded by the per-update handshake work budget, which
     // runs before this gate, and each needs a valid cookie for its own address.
 
-    for ( int i = 0; i < ROCKETNET_SIGNATURE_VERIFY_TABLE_SLOTS; i++ )
+    for ( int i = 0; i < ROCKETNET_TOKEN_VERIFY_TABLE_SLOTS; i++ )
     {
         if ( budget->sources[i].fail_count > 0 &&
              rocketnet_address_equal( &budget->sources[i].address, &host ) )
@@ -149,18 +149,18 @@ int rocketnet_signature_verify_budget_allow( struct rocketnet_signature_verify_b
     return 1;
 }
 
-void rocketnet_signature_verify_budget_record_failure( struct rocketnet_signature_verify_budget_t * budget,
+void rocketnet_token_verify_budget_record_failure( struct rocketnet_token_verify_budget_t * budget,
                                                        const struct rocketnet_address_t * source,
                                                        uint64_t current_timestamp )
 {
-    rocketnet_signature_verify_budget_decay( budget, current_timestamp );
+    rocketnet_token_verify_budget_decay( budget, current_timestamp );
 
     struct rocketnet_address_t host = *source;
     host.port = 0;
 
     budget->failure_count++;
 
-    for ( int i = 0; i < ROCKETNET_SIGNATURE_VERIFY_TABLE_SLOTS; i++ )
+    for ( int i = 0; i < ROCKETNET_TOKEN_VERIFY_TABLE_SLOTS; i++ )
     {
         if ( budget->sources[i].fail_count > 0 &&
              rocketnet_address_equal( &budget->sources[i].address, &host ) )
@@ -176,7 +176,7 @@ void rocketnet_signature_verify_budget_record_failure( struct rocketnet_signatur
     // tracked, so that source is verified again on its next request; those
     // verifies are bounded by the per-update handshake work budget.
 
-    for ( int i = 0; i < ROCKETNET_SIGNATURE_VERIFY_TABLE_SLOTS; i++ )
+    for ( int i = 0; i < ROCKETNET_TOKEN_VERIFY_TABLE_SLOTS; i++ )
     {
         if ( budget->sources[i].fail_count == 0 )
         {
@@ -296,13 +296,13 @@ static int rocketnet_server_address_is_advertised( const struct rocketnet_server
 // first. The token's other-family address is not consulted. A token with
 // no IPv4 flag whose IPv6 address is v4-mapped is that IPv4 address.
 
-static void rocketnet_server_read_token_address( struct rocketnet_address_t * addr, int ipv6, const uint8_t * signed_connect_data )
+static void rocketnet_server_read_token_address( struct rocketnet_address_t * addr, int ipv6, const uint8_t * connect_data )
 {
     memset( addr, 0, sizeof( *addr ) );
 
     if ( ipv6 )
     {
-        const uint8_t * p = signed_connect_data + ROCKETNET_SIGNED_OFFSET_IPV6;
+        const uint8_t * p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_IPV6;
         addr->type = ROCKETNET_ADDRESS_IPV6;
         for ( int i = 0; i < 8; i++ )
         {
@@ -312,7 +312,7 @@ static void rocketnet_server_read_token_address( struct rocketnet_address_t * ad
         return;
     }
 
-    const uint8_t * p = signed_connect_data + ROCKETNET_SIGNED_OFFSET_IPV4;
+    const uint8_t * p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_IPV4;
     addr->type = ROCKETNET_ADDRESS_IPV4;
     for ( int i = 0; i < 4; i++ )
     {
@@ -324,7 +324,7 @@ static void rocketnet_server_read_token_address( struct rocketnet_address_t * ad
 static int rocketnet_server_token_address_is_advertised( const struct rocketnet_server_protocol_t * server,
                                                          const struct rocketnet_address_t * from,
                                                          uint8_t address_flags,
-                                                         const uint8_t * signed_connect_data )
+                                                         const uint8_t * connect_data )
 {
     struct rocketnet_address_t arrival = *from;
     if ( arrival.type == ROCKETNET_ADDRESS_IPV6 && rocketnet_address_is_ipv4_in_ipv6( &arrival ) )
@@ -338,13 +338,13 @@ static int rocketnet_server_token_address_is_advertised( const struct rocketnet_
     {
         if ( address_flags & ROCKETNET_ADDRESS_FLAG_IPV4 )
         {
-            rocketnet_server_read_token_address( &addr, 0, signed_connect_data );
+            rocketnet_server_read_token_address( &addr, 0, connect_data );
             return rocketnet_server_address_is_advertised( server, &addr );
         }
 
         if ( address_flags & ROCKETNET_ADDRESS_FLAG_IPV6 )
         {
-            rocketnet_server_read_token_address( &addr, 1, signed_connect_data );
+            rocketnet_server_read_token_address( &addr, 1, connect_data );
 
             if ( addr.type == ROCKETNET_ADDRESS_IPV6 && rocketnet_address_is_ipv4_in_ipv6( &addr ) )
             {
@@ -359,7 +359,7 @@ static int rocketnet_server_token_address_is_advertised( const struct rocketnet_
     {
         return 0;
     }
-    rocketnet_server_read_token_address( &addr, 1, signed_connect_data );
+    rocketnet_server_read_token_address( &addr, 1, connect_data );
     if ( rocketnet_address_is_ipv4_in_ipv6( &addr ) )
     {
         return 0;
@@ -371,7 +371,6 @@ static int rocketnet_server_process_opened_request( struct rocketnet_server_prot
                                                     const struct rocketnet_address_t * from,
                                                     const uint8_t * connection_salt,
                                                     const uint8_t * client_ephemeral_public_key,
-                                                    const uint8_t * signed_connect_data,
                                                     const struct rocketnet_connect_token_private_t * private_data,
                                                     const uint8_t * token_identifier,
                                                     uint64_t token_expire_timestamp,
@@ -445,7 +444,7 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
     // attempt from this address (the client reconnecting with a fresh token
     // while a stale half-open mapping, perhaps planted by a replay, holds
     // its address): it goes down the whole check sequence and replaces the half-open
-    // mapping only if it passes every check, its signature verified and its
+    // mapping only if it passes every check, its seal opened and its
     // token bound to no address (proofs/tla/MCReceiveOrder.tla NewRequest).
     // The half-open mapping's own token may be bound (a response denied for
     // want of a slot); it is replaced all the same.
@@ -498,26 +497,23 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
 
     // fixed-offset comparisons against constants, in the standard's order.
     // the request after the prefilter header: return cookie (24), salt (8),
-    // client ephemeral public key (32), signed connect data (384),
-    // signature (64).
+    // client ephemeral public key (32), connect data (248).
 
     const uint8_t * return_cookie = packet_data + ROCKETNET_PREFILTER_BYTES;
     const uint8_t * client_ephemeral_public_key = connection_salt + ROCKETNET_CONNECTION_SALT_BYTES;
-    const uint8_t * signed_connect_data = client_ephemeral_public_key + ROCKETNET_KEY_BYTES;
-    const uint8_t * signature = signed_connect_data + ROCKETNET_SIGNED_CONNECT_DATA_BYTES;
+    const uint8_t * connect_data = client_ephemeral_public_key + ROCKETNET_KEY_BYTES;
 
+    // t6.4 check 1 (proofs/tla/RNConnectToken.tla Admits, the ver conjunct)
+
+    if ( !rocketnet_connect_data_version_is_current( connect_data ) )
     {
-        const uint8_t * p = signed_connect_data + ROCKETNET_SIGNED_OFFSET_VERSION;
-        if ( rocketnet_read_uint32( &p ) != ROCKETNET_WIRE_VERSION )
-        {
-            rocketnet_debug( "server ignored connection request. wrong version" );
-            counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_VERSION]++;
-            return ROCKETNET_SERVER_PROCESS_IGNORED;
-        }
+        rocketnet_debug( "server ignored connection request. wrong version" );
+        counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_VERSION]++;
+        return ROCKETNET_SERVER_PROCESS_IGNORED;
     }
 
     {
-        const uint8_t * p = signed_connect_data + ROCKETNET_SIGNED_OFFSET_PROTOCOL_ID;
+        const uint8_t * p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_PROTOCOL_ID;
         if ( rocketnet_read_uint64( &p ) != server->protocol_id )
         {
             rocketnet_debug( "server ignored connection request. wrong protocol id" );
@@ -528,13 +524,13 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
 
     uint64_t token_create_timestamp;
     {
-        const uint8_t * p = signed_connect_data + ROCKETNET_SIGNED_OFFSET_CREATE;
+        const uint8_t * p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_CREATE;
         token_create_timestamp = rocketnet_read_uint64( &p );
     }
 
     uint64_t token_expire_timestamp;
     {
-        const uint8_t * p = signed_connect_data + ROCKETNET_SIGNED_OFFSET_EXPIRE;
+        const uint8_t * p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_EXPIRE;
         token_expire_timestamp = rocketnet_read_uint64( &p );
         if ( token_expire_timestamp <= current_timestamp )
         {
@@ -558,7 +554,7 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
 
     int32_t timeout_seconds;
     {
-        const uint8_t * p = signed_connect_data + ROCKETNET_SIGNED_OFFSET_TIMEOUT;
+        const uint8_t * p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_TIMEOUT;
         timeout_seconds = (int32_t) rocketnet_read_uint32( &p );
         if ( timeout_seconds <= 0 )
         {
@@ -573,7 +569,7 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
         }
     }
 
-    uint8_t address_flags = signed_connect_data[ROCKETNET_SIGNED_OFFSET_ADDRESS_FLAGS];
+    uint8_t address_flags = connect_data[ROCKETNET_CONNECT_DATA_OFFSET_ADDRESS_FLAGS];
     if ( address_flags == 0 || ( address_flags & ~( ROCKETNET_ADDRESS_FLAG_IPV4 | ROCKETNET_ADDRESS_FLAG_IPV6 ) ) != 0 )
     {
         rocketnet_debug( "server ignored connection request. bad address flags" );
@@ -581,51 +577,42 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
         return ROCKETNET_SERVER_PROCESS_IGNORED;
     }
 
-    // the zero pad of the signed data (TRANSPORT.md t1 rule 3, t6.2) is all
-    // zero, or the request is refused here, before any work is spent on it.
-    // It is counted with the version refusal: the signed data is not a
-    // well-formed structure of this wire version.
+    // the zero pad of the connect data (TRANSPORT.md t1 rule 3, t6.2, t6.4
+    // check 2) is all zero, or the request is refused here, before any work
+    // is spent on it. It is counted with the version refusal: the connect
+    // data is not a well-formed structure of this wire version.
 
-    // A plain memcmp, not sodium_is_zero: both operands are public (the
+    // A plain compare, not sodium_is_zero: both operands are public (the
     // sender's own bytes and zero), so the time it takes tells the sender
     // nothing it did not send. Constant time protects secrets; there is none
     // here, and this rung runs for every request a flood sends.
 
+    if ( !rocketnet_connect_data_pad_is_zero( connect_data ) )
     {
-        enum
-        {
-            PAD_OFFSET = ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES,
-            PAD_BYTES = ROCKETNET_SIGNED_CONNECT_DATA_BYTES - PAD_OFFSET
-        };
-        static const uint8_t zero_pad[PAD_BYTES] = { 0 };
-
-        if ( memcmp( signed_connect_data + PAD_OFFSET, zero_pad, PAD_BYTES ) != 0 )
-        {
-            rocketnet_debug( "server ignored connection request. signed zero pad is not zero" );
-            counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_VERSION]++;
-            return ROCKETNET_SERVER_PROCESS_IGNORED;
-        }
+        rocketnet_debug( "server ignored connection request. connect data zero pad is not zero" );
+        counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_VERSION]++;
+        return ROCKETNET_SERVER_PROCESS_IGNORED;
     }
 
     // TokenAddressAdvertised: the arrival family's token address is one
     // this server advertises. The other family in the token is not read.
 
-    if ( !rocketnet_server_token_address_is_advertised( server, from, address_flags, signed_connect_data ) )
+    if ( !rocketnet_server_token_address_is_advertised( server, from, address_flags, connect_data ) )
     {
         rocketnet_debug( "server ignored connection request. token names no address this server is advertised at" );
         counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_ADDRESS_NOT_ADVERTISED]++;
         return ROCKETNET_SERVER_PROCESS_IGNORED;
     }
 
-    // A plain memcmp, not sodium_memcmp: the server's public key is public
-    // (it is in every token the backend issues) and the other operand is the
-    // sender's own bytes, so an early exit leaks nothing. Constant time stays
-    // on every comparison against keyed or stored state (the cookie mac, the
-    // token identifier, the half-open mapping's salt).
+    // t6.4 check 3 (proofs/tla/RNConnectToken.tla Admits, the kid conjunct): the token's
+    // server key id is this server's (rocketnet_connect_data_names_server_key,
+    // a plain compare of public bytes). Constant time stays on every
+    // comparison against keyed or stored state (the cookie mac, the token
+    // identifier, the half-open mapping's salt). Not authorization: the open is.
 
-    if ( memcmp( signed_connect_data + ROCKETNET_SIGNED_OFFSET_SERVER_KEY, server->server_public_key, ROCKETNET_KEY_BYTES ) != 0 )
+    if ( !rocketnet_connect_data_names_server_key( connect_data, server->server_key_id ) )
     {
-        rocketnet_debug( "server ignored connection request. token is sealed to a different server key" );
+        rocketnet_debug( "server ignored connection request. token is sealed under a different server key" );
         counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_SERVER_KEY]++;
         return ROCKETNET_SERVER_PROCESS_IGNORED;
     }
@@ -736,7 +723,7 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
     // address that has not answered
 
     uint8_t token_identifier[ROCKETNET_TOKEN_IDENTIFIER_BYTES];
-    rocketnet_connect_token_identifier( token_identifier, signed_connect_data );
+    rocketnet_connect_token_identifier( token_identifier, connect_data );
 
     if ( !rocketnet_used_token_history_check( server->used_token_history, token_identifier, from, current_timestamp ) )
     {
@@ -763,30 +750,29 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
         }
     }
 
-    // the authenticity check: the signature, and only the signature. the
-    // per-source failed-verify budget gates it: a signature that fails is
-    // charged to its source, which is then refused here, and so is a request
-    // whose signature verifies and is then refused for what its sender chose:
-    // a sealed block that does not open, sealed fields that disagree, a
-    // small-order key (proofs/tla/RNSecurityTables.tla ChargedRefusal). a
+    // the authorization is the open of the sealed block (t6.4 check 4). the
+    // per-source failed-verification budget gates it: a seal that does not
+    // open is charged to its source, which is then refused here, and so is a
+    // request whose seal opens and is then refused for what its sender chose,
+    // a small-order key (proofs/tla/RNSecurityTables.tla ChargedRefusal). a
     // refusal the sender does not choose (a client id already connected, a
     // full server) charges nothing; the repeat rung below holds its token to
-    // one verify an update, and the handshake work budget bounds the rest.
+    // one open an update, and the handshake work budget bounds the rest.
 
-    if ( !rocketnet_signature_verify_budget_allow( &server->signature_verify_budget, from, current_timestamp ) )
+    if ( !rocketnet_token_verify_budget_allow( &server->token_verify_budget, from, current_timestamp ) )
     {
-        rocketnet_debug( "server ignored connection request. too many signature failures from this source" );
-        counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT]++;
+        rocketnet_debug( "server ignored connection request. too many token verification failures from this source" );
+        counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT]++;
         return ROCKETNET_SERVER_PROCESS_IGNORED;
     }
 
     // the token-to-address claim, the map capacity and the claim capacity are
-    // the remaining cheap rungs, all above the signature and all read-only.
+    // the remaining cheap rungs, all above the open and all read-only.
     // the claim rung runs before the capacity rung, as proofs/tla/ReceiveOrder.tla's
     // Pos orders them: used, verifybudget, claim, capacity, claimfull, repeat,
-    // then the handshake work budget just before the verify
+    // then the handshake work budget just before the open
     // (standard/TRANSPORT.md t12 rules 8 and 9).
-    // the first address to present a request whose signature verifies owns
+    // the first address to present a request whose seal opens owns
     // the token until the handshake deadline or until its response binds the
     // token; a request from a second address is refused here, so one token
     // buys one half-open mapping and no asymmetric work (proofs/tla/ReceiveOrder.tla,
@@ -810,7 +796,7 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
     }
 
     // the claim-capacity rung refuses here, read-only: the claim is written
-    // only once the signature verifies, so a request that proves nothing
+    // only once the seal opens, so a request that proves nothing
     // writes nothing (proofs/tla/ReceiveOrder.tla, ClaimCheck and ClaimWrite). a
     // full claim table is its own reason; the mapping table had room, so it
     // is not a mapping failure (standard/TRANSPORT.md t12 rule 9, step 5;
@@ -824,15 +810,15 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
     }
 
     // the repeat rung, read-only: a token this update already refused past
-    // the verify because its client id held a slot or the server had no free
+    // the open because its client id held a slot or the server had no free
     // slot is refused again here, unanswered and counted by that reason,
     // before it can spend the work budget. Both refusals charge nothing to
     // the source (t17 item 12) and release the claim, so without this one
-    // valid token could take every verify of every update and starve honest
+    // valid token could take every open of every update and starve honest
     // requests (standard/TRANSPORT.md t12 rule 9 item 6;
     // proofs/tla/ReceiveOrder.tla, the repeat rung, RepeatSpendsNoVerify).
     // The table empties at the next update, so an honest client's retry is
-    // verified again then.
+    // opened again then.
 
     // the scan compares the first 8 bytes as one word, which takes the same
     // time whatever they hold, and only a word match pays the full
@@ -862,13 +848,13 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
         }
     }
 
-    // the handshake work budget: count and cap the signature verifies of one
+    // the handshake work budget: count and cap the token opens of one
     // update, per server, at the configured handshakes_per_update. Only a
     // request that has passed every cheap rung above reaches it, so a
     // refusal above spends none of it; a request beyond the budget is
-    // dropped here, before any asymmetric work runs, and counted, so a flood
-    // of staged attempts cannot spend the whole update on signature
-    // verification. A dropped client's next request is processed in a later
+    // dropped here, before any cryptographic work runs, and counted, so a
+    // flood of staged attempts cannot spend the whole update on opens and
+    // key exchanges. A dropped client's next request is processed in a later
     // update (proofs/tla/RNSecurityTables.tla HonestRequest;
     // proofs/tla/ReceiveOrder.tla WorkBudgetOnlyForVerify). The cookie reply
     // limit never spends it (proofs/tla/RNCookieReplyLimits.tla ValidRequest).
@@ -882,11 +868,19 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
 
     server->counters->handshakes_processed_this_update++;
 
-    if ( !rocketnet_verify_signed_connect_data( signed_connect_data, signature, server->backend_public_key ) )
+    // t6.4 check 4, the authorization (proofs/tla/RNConnectToken.tla
+    // Admit, the Opens conjunct): the sealed block opens under this server's
+    // key with the token nonce and bytes 0 to 71 as associated data. A token
+    // for another server's key, a forgery, and a token whose public fields
+    // changed after minting all fail here. A seal that does not open records
+    // no claim and is charged to its source.
+
+    struct rocketnet_connect_token_private_t private_data;
+    if ( !rocketnet_open_connect_token( &private_data, connect_data, server->server_key ) )
     {
-        rocketnet_signature_verify_budget_record_failure( &server->signature_verify_budget, from, current_timestamp );
-        rocketnet_debug( "server ignored connection request. signature did not verify" );
-        counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY]++;
+        rocketnet_token_verify_budget_record_failure( &server->token_verify_budget, from, current_timestamp );
+        rocketnet_debug( "server ignored connection request. could not open sealed private block" );
+        counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK]++;
         return ROCKETNET_SERVER_PROCESS_IGNORED;
     }
 
@@ -897,21 +891,9 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
                                                      current_time + (double) server->handshake_deadline_seconds, current_time ) )
     {
         rocketnet_assert( 0 );
+        sodium_memzero( &private_data, sizeof( private_data ) );
         rocketnet_debug( "server ignored connection request. could not claim connect token" );
         counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_CLAIM_TABLE_FULL]++;
-        return ROCKETNET_SERVER_PROCESS_IGNORED;
-    }
-
-    struct rocketnet_connect_token_private_t private_data;
-    // a sealed block that does not open is a refusal past the verify: the
-    // claim just recorded is released (proofs/tla/RNSecurityTables.tla RequestRefused)
-
-    if ( !rocketnet_open_connect_token_private( &private_data, signed_connect_data, server->server_public_key, server->server_secret_key ) )
-    {
-        rocketnet_used_token_history_claim_release( server->used_token_history, token_identifier, from );
-        rocketnet_signature_verify_budget_record_failure( &server->signature_verify_budget, from, current_timestamp );
-        rocketnet_debug( "server ignored connection request. could not open sealed private block" );
-        counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK]++;
         return ROCKETNET_SERVER_PROCESS_IGNORED;
     }
 
@@ -920,7 +902,7 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
     // place, on every path out of it
 
     int result = rocketnet_server_process_opened_request( server, from, connection_salt, client_ephemeral_public_key,
-                                                          signed_connect_data, &private_data, token_identifier,
+                                                          &private_data, token_identifier,
                                                           token_expire_timestamp, current_timestamp, timeout_seconds,
                                                           current_time, fail_denied_writer, replace_index, response_packet, response_bytes );
 
@@ -929,7 +911,7 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
     // Only a live mapping retains the request claim. Every refusal, including
     // a sealed denial, releases it immediately instead of waiting for expiry
     // (proofs/tla/RNSecurityTables.tla RequestRefused: the claim recorded past the
-    // verify is released in the same step and no mapping is made).
+    // open is released in the same step and no mapping is made).
 
     if ( result != ROCKETNET_SERVER_PROCESS_SEND_CHALLENGE )
     {
@@ -946,7 +928,6 @@ static int rocketnet_server_process_opened_request( struct rocketnet_server_prot
                                                     const struct rocketnet_address_t * from,
                                                     const uint8_t * connection_salt,
                                                     const uint8_t * client_ephemeral_public_key,
-                                                    const uint8_t * signed_connect_data,
                                                     const struct rocketnet_connect_token_private_t * private_data,
                                                     const uint8_t * token_identifier,
                                                     uint64_t token_expire_timestamp,
@@ -959,14 +940,6 @@ static int rocketnet_server_process_opened_request( struct rocketnet_server_prot
                                                     int * response_bytes )
 {
     uint64_t * counters = server->counters->values;
-
-    if ( !rocketnet_connect_token_private_consistent( private_data, signed_connect_data ) )
-    {
-        rocketnet_signature_verify_budget_record_failure( &server->signature_verify_budget, from, current_timestamp );
-        rocketnet_debug( "server ignored connection request. sealed fields disagree with signed fields" );
-        counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_SEALED_MISMATCH]++;
-        return ROCKETNET_SERVER_PROCESS_IGNORED;
-    }
 
     if ( rocketnet_client_slots_find( server->client_slots, private_data->client_id ) != -1 )
     {
@@ -992,7 +965,7 @@ static int rocketnet_server_process_opened_request( struct rocketnet_server_prot
 
         // Cheap refusals come before cryptography (TRANSPORT.md t12 rule 9 and
         // t17 rule 13: the capacity and budget refusals run before any
-        // signature, seal or keypair work; t12 rule 11: a request that finds
+        // open or keypair work; t12 rule 11: a request that finds
         // no free slot is denied, sealed under the handshake server-to-client
         // key; ReceiveOrder CheapRefusalsFirst). The handshake keys need
         // no ephemeral pair, so derive them alone and check the slots before
@@ -1061,7 +1034,7 @@ static int rocketnet_server_process_opened_request( struct rocketnet_server_prot
         {
             sodium_memzero( server_ephemeral_secret_key, sizeof( server_ephemeral_secret_key ) );
             sodium_memzero( &keys, sizeof( keys ) );
-            rocketnet_signature_verify_budget_record_failure( &server->signature_verify_budget, from, current_timestamp );
+            rocketnet_token_verify_budget_record_failure( &server->token_verify_budget, from, current_timestamp );
             rocketnet_debug( "server ignored connection request. client ephemeral key is a small order point" );
             counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_SMALL_ORDER_KEY]++;
             return ROCKETNET_SERVER_PROCESS_IGNORED;

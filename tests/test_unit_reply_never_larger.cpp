@@ -45,7 +45,7 @@
 #include "counters_expect.h"
 
 // Keep the table's normative sizes independent of the shared wire constants.
-static_assert( ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES == 518, "STANDARD.md request size" );
+static_assert( ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES == 318, "STANDARD.md request size" );
 static_assert( ROCKETNET_CONNECTION_COOKIE_WIRE_BYTES == 38, "STANDARD.md cookie size" );
 static_assert( ROCKETNET_CONNECTION_CHALLENGE_WIRE_BYTES == 66, "STANDARD.md challenge size" );
 static_assert( ROCKETNET_CONNECTION_RESPONSE_WIRE_BYTES == 50, "STANDARD.md response size" );
@@ -66,24 +66,21 @@ struct reply_server_t
     struct rocketnet_address_t third_address;
 };
 
-static void reply_fill_vector_fields( struct rocketnet_signed_connect_data_t * signed_fields,
+static void reply_fill_vector_fields( struct rocketnet_connect_data_t * token_fields,
                                       struct rocketnet_connect_token_private_t * private_fields )
 {
-    memset( signed_fields, 0, sizeof( *signed_fields ) );
-    signed_fields->version = ROCKETNET_WIRE_VERSION;
-    signed_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields->create_timestamp = ROCKETNET_TEST_CREATE_TS;
-    signed_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
-    signed_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
-    signed_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    memset( token_fields, 0, sizeof( *token_fields ) );
+    token_fields->version = ROCKETNET_WIRE_VERSION;
+    token_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields->create_timestamp = ROCKETNET_TEST_CREATE_TS;
+    token_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
+    token_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
+    token_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
     const uint8_t server_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };   // 203.0.113.10:40000
-    memcpy( signed_fields->ipv4_address, server_address, 6 );
-    memcpy( signed_fields->server_public_key, rocketnet_test_server_public_key, 32 );
+    memcpy( token_fields->ipv4_address, server_address, 6 );
 
     memset( private_fields, 0, sizeof( *private_fields ) );
     private_fields->client_id = ROCKETNET_TEST_CLIENT_ID;
-    private_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields->client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields->server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 }
@@ -91,14 +88,14 @@ static void reply_fill_vector_fields( struct rocketnet_signed_connect_data_t * s
 static void reply_mint_token( uint8_t * token_data, uint64_t client_id,
                               uint64_t create, uint64_t expire, int32_t timeout )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    reply_fill_vector_fields( &signed_fields, &private_fields );
-    signed_fields.create_timestamp = create;
-    signed_fields.expire_timestamp = expire;
-    signed_fields.timeout_seconds = timeout;
+    reply_fill_vector_fields( &token_fields, &private_fields );
+    token_fields.create_timestamp = create;
+    token_fields.expire_timestamp = expire;
+    token_fields.timeout_seconds = timeout;
     private_fields.client_id = client_id;
-    rocketnet_unit_check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+    rocketnet_unit_check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 }
 
 static void reply_server_setup( struct reply_server_t * test )
@@ -110,9 +107,8 @@ static void reply_server_setup( struct reply_server_t * test )
 
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     memcpy( server->packet_filter, tag, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( server->backend_public_key, rocketnet_test_backend_public_key, 32 );
-    memcpy( server->server_public_key, rocketnet_test_server_public_key, 32 );
-    memcpy( server->server_secret_key, rocketnet_test_server_secret_key, 32 );
+    memcpy( server->server_key, rocketnet_test_server_key, 32 );
+    memcpy( server->server_key_id, rocketnet_test_server_key_id, 8 );
     rocketnet_unit_check( rocketnet_address_parse( &server->advertised_ipv4, "203.0.113.10:40000" ) );
 
     memcpy( server->cookie_key, rocketnet_test_cookie_key, 32 );
@@ -171,7 +167,7 @@ static void reply_build_request( uint8_t * request, uint64_t client_id, const ui
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, NULL, salt,
                                                rocketnet_test_client_eph_public,
-                                               token.signed_connect_data, token.signature );
+                                               token.connect_data );
 }
 
 static void reply_build_standard_request( uint8_t * request, uint64_t client_id, const uint8_t * salt )
@@ -284,7 +280,7 @@ static void test_reply_never_larger_than_request_every_unauthenticated_type()
     uint8_t response[ROCKETNET_RECEIVE_CEILING];
     int response_bytes = 0;
 
-    // request -> cookie. 518 provoking, 38 answering
+    // request -> cookie. 318 provoking, 38 answering
 
     uint8_t request[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
     reply_build_standard_request( request, 0xA100ULL, rocketnet_test_salt );
@@ -307,7 +303,7 @@ static void test_reply_never_larger_than_request_every_unauthenticated_type()
     memcpy( stored_challenge, response, ROCKETNET_CONNECTION_CHALLENGE_WIRE_BYTES );
 
     // the stored challenge is resent byte-identical for as long as the mapping
-    // lives, still 66 bytes against the 518-byte request.
+    // lives, still 66 bytes against the 318-byte request.
 
     rocketnet_unit_check( reply_process_at( &test, &test.client_address, request, sizeof( request ),
                                             response, &response_bytes ) == ROCKETNET_SERVER_PROCESS_SEND_CHALLENGE );
@@ -317,7 +313,7 @@ static void test_reply_never_larger_than_request_every_unauthenticated_type()
 
     // a refused token: the expired token is refused before the cookie is
     // issued, and STANDARD.md's rule that a server never answers a request it
-    // has rejected leaves the response empty. 518 provoking, 0 answering.
+    // has rejected leaves the response empty. 318 provoking, 0 answering.
     {
         uint8_t refused_request[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
         reply_build_request( refused_request, 0xA200ULL, rocketnet_test_salt,
@@ -329,7 +325,7 @@ static void test_reply_never_larger_than_request_every_unauthenticated_type()
         rocketnet_unit_check( response_bytes <= ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES );
     }
 
-    // request -> denied because the server is full. 518 provoking, 34
+    // request -> denied because the server is full. 318 provoking, 34
     // answering, and no mapping is created.
     {
         uint8_t denied_request[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
@@ -689,7 +685,7 @@ static void test_reply_never_larger_than_request_hostile_inputs()
 // ---------------------------------------------------------------------------
 // An address that has proven nothing -- no mapping, no valid cookie -- can
 // provoke one reply and only one: the 38-byte cookie, for a request of exactly
-// 518 bytes. A connection request of any other length, shorter or longer, up
+// 318 bytes. A connection request of any other length, shorter or longer, up
 // to the receive ceiling, is answered with nothing. The challenge and the
 // denied are sent only past a valid cookie for the address: with every slot
 // taken, a request without one still gets the cookie, not the denied.
@@ -722,7 +718,7 @@ static void test_reply_unproven_source_gets_at_most_a_cookie()
     uint8_t request[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
     reply_build_standard_request( request, 0xF100ULL, rocketnet_test_salt );
 
-    // no cookie, then a forged one: the cookie each time, at most 38/518
+    // no cookie, then a forged one: the cookie each time, at most 38/318
     // of the request
 
     rocketnet_unit_check( reply_process_at( &test, &test.client_address, request, sizeof( request ),

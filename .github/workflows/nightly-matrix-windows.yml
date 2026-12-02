@@ -11,7 +11,7 @@
 #                          cases at ROCKETNET_MAX_CHANNELS=512),
 #                          test_platform_primitives, test_internal_c and
 #                          connect_token_vectors (its output compared byte for
-#                          byte with standard/vectors/connect_token_v2.json).
+#                          byte with standard/vectors/connect_token_v3.json).
 #     debug                MSVC Debug: the transport asserts Release compiles out.
 #     debug-asan-msvc      MSVC Debug, -DROCKETNET_SANITIZE_ADDRESS=ON.
 #     debug-asan-clangcl   clang-cl (-T ClangCL) Debug under its own ASan
@@ -527,15 +527,15 @@ jobs:
           "$LEG_BIN/test_internal_c.exe" 2>&1 | tr -d '\r' | tee logs/internal-c.log
           grep -qx 'internal C linkage passed' logs/internal-c.log
 
-      # the one writer of standard/vectors/connect_token_v2.json, built and run
+      # the one writer of standard/vectors/connect_token_v3.json, built and run
       # under MSVC: what it mints must be the committed file byte for byte
       - name: Connect token vectors regenerate byte-identical
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.extras }}
         run: |
           set -euo pipefail
-          "$LEG_BIN/connect_token_vectors.exe" logs/connect_token_v2.json
-          if ! cmp standard/vectors/connect_token_v2.json logs/connect_token_v2.json; then
-            echo "VECTORS-DIFFER connect_token_vectors on $RUNNER_OS minted another standard/vectors/connect_token_v2.json"
+          "$LEG_BIN/connect_token_vectors.exe" logs/connect_token_v3.json
+          if ! cmp standard/vectors/connect_token_v3.json logs/connect_token_v3.json; then
+            echo "VECTORS-DIFFER connect_token_vectors on $RUNNER_OS minted another standard/vectors/connect_token_v3.json"
             exit 1
           fi
 

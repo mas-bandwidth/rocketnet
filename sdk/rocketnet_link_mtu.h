@@ -32,10 +32,13 @@
 // the largest entry: the 1500-byte link the packet size derives from
 #define ROCKETNET_LINK_MTU_MAX                  ROCKETNET_LINK_MTU_BYTES
 
-// the smallest entry: an IPv4 link whose UDP payload carries the connection
-// request, the largest handshake packet, so the smallest entry of any list
-// can still connect over IPv4 (546 = 518 + 20 + 8)
-#define ROCKETNET_LINK_MTU_MIN                  ( ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES + ROCKETNET_IPV4_HEADER_BYTES + ROCKETNET_UDP_HEADER_BYTES )
+// the smallest entry, the floor of this revision (TRANSPORT.md t2.3): an
+// IPv4 link of 546 bytes carries every handshake packet, the connection
+// request (the largest) with room to spare, so the smallest entry of any
+// list can still connect over IPv4. The floor stayed 546 when the request
+// shrank with connect token version 3, so no list valid before is refused.
+#define ROCKETNET_LINK_MTU_MIN                  546
+
 
 // every IPv6 link carries at least 1280 bytes (RFC 8200 section 5): an IPv6
 // connection skips the entries below it, and uses 1280 when none is left
@@ -425,7 +428,7 @@ ROCKETNET_WIRE_STATIC_ASSERT( ( ROCKETNET_SEND_BUDGET - ROCKETNET_LINK_MTU_PAYLO
 ROCKETNET_WIRE_STATIC_ASSERT( ROCKETNET_PREFILTER_BYTES + 4 + 16 + ROCKETNET_ACK_BLOCK_MIN_BYTES == ROCKETNET_LINK_MTU_PAYLOAD_OVERHEAD_BYTES,
                               "the payload overhead is the packet overhead and the smallest ack block" );
 
-ROCKETNET_WIRE_STATIC_ASSERT( ROCKETNET_LINK_MTU_MIN - ROCKETNET_IPV4_HEADER_BYTES - ROCKETNET_UDP_HEADER_BYTES == ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES,
+ROCKETNET_WIRE_STATIC_ASSERT( ROCKETNET_LINK_MTU_MIN - ROCKETNET_IPV4_HEADER_BYTES - ROCKETNET_UDP_HEADER_BYTES >= ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES,
                               "the smallest link MTU carries the connection request over IPv4" );
 ROCKETNET_WIRE_STATIC_ASSERT( ROCKETNET_LINK_MTU_IPV6_MIN - ROCKETNET_IPV6_HEADER_BYTES - ROCKETNET_UDP_HEADER_BYTES >= ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES,
                               "the IPv6 minimum link carries the connection request" );

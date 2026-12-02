@@ -74,8 +74,9 @@
     in total shared by --threads senders, a mix of --kinds: garbage (random bytes), prefixed (the
     published test filter's prefilter header, then random bytes, so it passes
     the prefilter and reaches the typed check sequences), truncated (a valid header
-    cut short), badsig (a connection request whose signature is random),
-    expired (a correctly signed token that expired an hour ago), reqreplay
+    cut short), badsig (a connection request whose token's sealed block is
+    random: a forgery the server cannot open),
+    expired (a correctly sealed token that expired an hour ago), reqreplay
     (one valid, unexpired request replayed from every hostile socket) and
     replay (session packets of a real player, captured on --capture-dev with
     AF_PACKET, sent again from the hostile sockets; Linux, CAP_NET_RAW). It
@@ -1285,12 +1286,12 @@ static void harden_print_counters( const char * prefix, const char * role, const
 
 static bool harden_parse_key( const std::string & hex, uint8_t * key )
 {
-    if ( hex.size() != 2 * ROCKETNET_SERVER_PUBLIC_KEY_BYTES )
+    if ( hex.size() != 2 * ROCKETNET_SERVER_KEY_BYTES )
     {
         return false;
     }
     // two hex digits a byte, read by hand: no CRT scan, which MSVC deprecates
-    for ( int i = 0; i < ROCKETNET_SERVER_PUBLIC_KEY_BYTES; i++ )
+    for ( int i = 0; i < ROCKETNET_SERVER_KEY_BYTES; i++ )
     {
         int value = 0;
         for ( int j = 0; j < 2; j++ )
@@ -2202,7 +2203,7 @@ static void harden_profile_run( harden_profile_t * p )
 static int harden_server_main( const harden_options_t & o )
 {
     const char * role = "server";
-    static const uint8_t dev_backend_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES] = ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
+    static const uint8_t dev_server_key[ROCKETNET_SERVER_KEY_BYTES] = ROCKETNET_DEV_SERVER_KEY;
 
     struct rocketnet_server_config_t config;
     rocketnet_server_default_config( &config );
@@ -2218,7 +2219,7 @@ static int harden_server_main( const harden_options_t & o )
     config.num_iocp_completion_workers = o.num_iocp_completion_workers;
     config.num_iocp_send_threads = o.num_iocp_send_threads;
     config.num_msgx_transmit_workers = o.num_msgx_transmit_workers;
-    memcpy( config.backend_public_key, dev_backend_key, sizeof( config.backend_public_key ) );
+    memcpy( config.server_key, dev_server_key, sizeof( config.server_key ) );
     if ( !o.transport.empty() )
     {
         config.transport = o.transport.c_str();
@@ -2238,12 +2239,11 @@ static int harden_server_main( const harden_options_t & o )
         printf( "harden_verdict: role=server verdict=FAIL reason=transport granted=%s pinned=%s\n", granted, o.transport.c_str() );
         return 1;
     }
-    uint8_t key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_server_public_key( server, key );
-    char key_hex[2 * ROCKETNET_SERVER_PUBLIC_KEY_BYTES + 1];
-    for ( int i = 0; i < ROCKETNET_SERVER_PUBLIC_KEY_BYTES; i++ )
+    char key_hex[2 * ROCKETNET_SERVER_KEY_BYTES + 1];
+    for ( int i = 0; i < ROCKETNET_SERVER_KEY_BYTES; i++ )
     {
-        snprintf( key_hex + 2 * i, 3, "%02x", key[i] );
+        // the published development server key: printing it gives nothing away
+        snprintf( key_hex + 2 * i, 3, "%02x", dev_server_key[i] );
     }
     char utc[32];
     harden_utc( utc, sizeof( utc ) );
@@ -3208,9 +3208,24 @@ struct harden_client_totals_t
     }
 };
 
+// a token sealed under the server key --key names (the server's harden_ready line)
+static bool harden_mint( const harden_options_t & o, const uint8_t * key, uint64_t client_id, int expire_seconds, int timeout_seconds, uint64_t timestamp, char * token )
+{
+    struct rocketnet_connect_token_config_t config;
+    rocketnet_connect_token_default_config( &config );
+    memcpy( config.server_key, key, sizeof( config.server_key ) );
+    config.server_address_ipv4 = o.address.c_str();
+    config.client_id = client_id;
+    config.protocol_id = o.protocol_id;
+    config.expire_seconds = expire_seconds;
+    config.timeout_seconds = timeout_seconds;
+    config.unix_timestamp = timestamp;
+    return rocketnet_create_connect_token( &config, token ) == ROCKETNET_STATUS_OK;
+}
+
 static bool harden_make_token( const harden_options_t & o, const uint8_t * key, uint64_t client_id, int timeout_seconds, char * token )
 {
-    return rocketnet_create_dev_connect_token( o.address.c_str(), NULL, key, 3600, timeout_seconds, client_id, o.protocol_id, (uint64_t) time( NULL ), NULL, token ) == ROCKETNET_STATUS_OK;
+    return harden_mint( o, key, client_id, 3600, timeout_seconds, (uint64_t) time( NULL ), token );
 }
 
 // reads the connection's transport counters into the totals, once its
@@ -3689,10 +3704,10 @@ static void harden_clients_thread( const harden_options_t * o, const uint8_t * k
 static int harden_clients_main( const harden_options_t & o )
 {
     const char * role = "clients";
-    uint8_t key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
+    uint8_t key[ROCKETNET_SERVER_KEY_BYTES];
     if ( !harden_parse_key( o.key_hex, key ) )
     {
-        fprintf( stderr, "harden_load clients: --key takes the server's 64 hex digit public key (its harden_ready line)\n" );
+        fprintf( stderr, "harden_load clients: --key takes the server's 64 hex digit server key (its harden_ready line)\n" );
         return 2;
     }
     char utc[32];
@@ -3871,10 +3886,10 @@ static bool harden_parse_address( const std::string & text, struct sockaddr_in *
 // a connection request whose token says what the kind needs: the request's
 // layout is the client's own (rocketnet_write_connection_request_packet)
 
-static bool harden_build_request( const harden_options_t & o, const uint8_t * key, uint64_t timestamp, int expire_seconds, bool corrupt_signature, std::vector<uint8_t> * out )
+static bool harden_build_request( const harden_options_t & o, const uint8_t * key, uint64_t timestamp, int expire_seconds, bool corrupt_sealed_block, std::vector<uint8_t> * out )
 {
     char token_text[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    if ( rocketnet_create_dev_connect_token( o.address.c_str(), NULL, key, expire_seconds, 5, UINT64_C( 0x7fff000000000000 ) + ( timestamp & 0xffff ), o.protocol_id, timestamp, NULL, token_text ) != ROCKETNET_STATUS_OK )
+    if ( !harden_mint( o, key, UINT64_C( 0x7fff000000000000 ) + ( timestamp & 0xffff ), expire_seconds, 5, timestamp, token_text ) )
     {
         return false;
     }
@@ -3885,11 +3900,12 @@ static bool harden_build_request( const harden_options_t & o, const uint8_t * ke
     }
     struct rocketnet_connect_token_t parts;
     rocketnet_read_connect_token( &parts, token );
-    if ( corrupt_signature )
+    if ( corrupt_sealed_block )
     {
-        for ( int i = 0; i < ROCKETNET_SIGNATURE_BYTES; i++ )
+        // the key id stays the server's, so the request reaches the open
+        for ( int i = 0; i < ROCKETNET_SEALED_BLOCK_BYTES; i++ )
         {
-            parts.signature[i] = (uint8_t) rand();
+            parts.connect_data[ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK + i] = (uint8_t) rand();
         }
     }
     uint8_t salt[ROCKETNET_CONNECTION_SALT_BYTES];
@@ -3904,7 +3920,7 @@ static bool harden_build_request( const harden_options_t & o, const uint8_t * ke
     }
     const uint8_t filter[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     out->assign( (size_t) ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES, 0 );
-    rocketnet_write_connection_request_packet( out->data(), filter, NULL, salt, ephemeral, parts.signed_connect_data, parts.signature );
+    rocketnet_write_connection_request_packet( out->data(), filter, NULL, salt, ephemeral, parts.connect_data );
     return true;
 }
 
@@ -4139,10 +4155,10 @@ static void harden_hostile_send_loop( harden_hostile_worker_t * w )
 static int harden_hostile_main( const harden_options_t & o )
 {
     const char * role = "hostile";
-    uint8_t key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
+    uint8_t key[ROCKETNET_SERVER_KEY_BYTES];
     if ( !harden_parse_key( o.key_hex, key ) )
     {
-        fprintf( stderr, "harden_load hostile: --key takes the server's public key\n" );
+        fprintf( stderr, "harden_load hostile: --key takes the server's 64 hex digit server key (its harden_ready line)\n" );
         return 2;
     }
     bool enabled[HARDEN_HOSTILE_KINDS] = {};
