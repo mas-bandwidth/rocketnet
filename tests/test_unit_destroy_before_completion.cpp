@@ -123,8 +123,7 @@ static void db_log_capture( void * context, enum rocketnet_log_level_t level, co
 
 struct db_identity_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 };
 
 static double db_clock( void * ) { return 1000.0; }
@@ -136,7 +135,7 @@ static void db_identity( db_identity_t * identity )
     {
         seed[i] = (uint8_t) ( 0x3C ^ i );
     }
-    check( rocketnet_generate_backend_keypair_from_seed( seed, identity->backend_public, identity->backend_secret ) == ROCKETNET_STATUS_OK );
+    rn_test_server_key_from_seed( seed, identity->server_key );
 }
 
 struct db_world_t
@@ -159,7 +158,7 @@ static void db_world_create( db_world_t * world, void * context )
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = DESTROY_BEFORE_COMPLETION_PROTOCOL;
     server_config.max_clients = DESTROY_BEFORE_COMPLETION_MAX_CLIENTS;
-    memcpy( server_config.backend_public_key, world->identity.backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, world->identity.server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = rocketnet_test_loopback_hub();
     world->server = rocketnet_server_create( context, "127.0.0.1:0", NULL, &server_config, NULL );
@@ -193,8 +192,7 @@ static void db_connect( db_world_t * world, uint64_t client_id )
 
     const char * addresses[] = { address };
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    check( rn_test_server_token_string( world->identity.backend_secret, world->server,
-                                        DESTROY_BEFORE_COMPLETION_PROTOCOL, addresses, 1, client_id, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+    check( rn_test_production_token_string( world->identity.server_key, DESTROY_BEFORE_COMPLETION_PROTOCOL, addresses, 1, client_id, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
     check( rocketnet_client_connect( world->client, token ) == ROCKETNET_STATUS_OK );
     for ( int i = 0; i < 400 && rocketnet_client_state( world->client ) != ROCKETNET_CLIENT_STATE_CONNECTED; i++ )
     {

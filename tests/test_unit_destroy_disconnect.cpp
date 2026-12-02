@@ -26,6 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "loopback_hub.h"
+#include "token_string.h"
 
 #define check rocketnet_unit_check
 
@@ -101,10 +102,7 @@ struct destroy_disconnect_env_guard_t
 
 struct destroy_disconnect_keys_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[RN_TEST_SERVER_SECRET_KEY_BYTES];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 };
 
 static void destroy_disconnect_make_keys( destroy_disconnect_keys_t * keys )
@@ -114,8 +112,7 @@ static void destroy_disconnect_make_keys( destroy_disconnect_keys_t * keys )
     {
         seed[i] = (uint8_t) ( 0x3C ^ i );
     }
-    check( rocketnet_generate_backend_keypair_from_seed( seed, keys->backend_public, keys->backend_secret ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( keys->server_public, keys->server_secret ) == ROCKETNET_STATUS_OK );
+    rn_test_server_key_from_seed( seed, keys->server_key );
 }
 
 static rocketnet_server_t * destroy_disconnect_server_create( const destroy_disconnect_keys_t * keys, double now )
@@ -124,9 +121,7 @@ static rocketnet_server_t * destroy_disconnect_server_create( const destroy_disc
     rocketnet_server_transport_default_config_current( &config );
     config.protocol_id = DESTROY_DISCONNECT_PROTOCOL_ID;
     config.max_clients = DESTROY_DISCONNECT_MAX_CLIENTS;
-    memcpy( config.backend_public_key, keys->backend_public, sizeof( config.backend_public_key ) );
-    memcpy( config.server_public_key, keys->server_public, sizeof( config.server_public_key ) );
-    memcpy( config.server_secret_key, keys->server_secret, sizeof( config.server_secret_key ) );
+    memcpy( config.server_key, keys->server_key, sizeof( config.server_key ) );
     snprintf( config.transport, sizeof( config.transport ), "%s", "loopback" );
     config.loopback_hub = rocketnet_test_loopback_hub();
 
@@ -158,8 +153,7 @@ static void destroy_disconnect_mint_token( const destroy_disconnect_keys_t * key
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) port );
 
     const char * addresses[] = { address };
-    check( rocketnet_write_production_connect_token( keys->backend_secret, keys->server_public,
-                                                     DESTROY_DISCONNECT_PROTOCOL_ID, addresses, 1, client_id,
+    check( rocketnet_write_production_connect_token( keys->server_key, DESTROY_DISCONNECT_PROTOCOL_ID, addresses, 1, client_id,
                                                      1000, 1030, 10, NULL, token, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );
 }
 

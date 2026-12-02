@@ -67,14 +67,12 @@ REGISTER_UNIT_TEST( test_server_create_refuses_ipv4_mapped_ipv6_address );
 
 static enum rocketnet_status_t mapped_token( const char * ipv4, const char * ipv6, char * token )
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[ROCKETNET_BACKEND_SECRET_KEY_BYTES];
-    check( rocketnet_generate_backend_keypair( backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    check( rocketnet_generate_key( server_key ) == ROCKETNET_STATUS_OK );
 
     rocketnet_connect_token_config_t config;
     rocketnet_connect_token_default_config( &config );
-    memcpy( config.backend_secret_key, backend_secret, sizeof( config.backend_secret_key ) );
-    memset( config.server_public_key, 0x42, sizeof( config.server_public_key ) );
+    memcpy( config.server_key, server_key, sizeof( config.server_key ) );
     config.server_address_ipv4 = ipv4;
     config.server_address_ipv6 = ipv6;
     config.client_id = 1;
@@ -85,7 +83,7 @@ static enum rocketnet_status_t mapped_token( const char * ipv4, const char * ipv
 
     const enum rocketnet_status_t status = rocketnet_create_connect_token( &config, token );
     memset( &config, 0, sizeof( config ) );
-    memset( backend_secret, 0, sizeof( backend_secret ) );
+    memset( server_key, 0, sizeof( server_key ) );
     return status;
 }
 

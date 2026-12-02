@@ -7,8 +7,8 @@
 // {1500} on the public and the transport configs; each refusal at client and
 // server create, public and transport (EMPTY for no entry or more than
 // ROCKETNET_MAX_LINK_MTUS, TOO_LARGE for an entry above 1500, NOT_DESCENDING
-// including equal entries, TOO_SMALL below 546, the smallest IPv4 link that
-// carries the 518-byte connection request, and TOO_SMALL_FOR_MESSAGES when
+// including equal entries, TOO_SMALL below 546, ROCKETNET_LINK_MTU_MIN, an IPv4
+// link that carries the connection request with room to spare, and TOO_SMALL_FOR_MESSAGES when
 // the message config cannot fit its largest message at the smallest entry);
 // valid lists create; the environment form, decimal entries joined by
 // commas, parses and junk is refused; an older caller's config reads the
@@ -31,6 +31,7 @@
 #include "rocketnet_connect_token.h"
 #include "../sdk/rocketnet_base64.h"
 #include "loopback_hub.h"
+#include "token_string.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -43,7 +44,7 @@
 
 static const uint8_t link_mtus_packet_filter[ROCKETNET_PACKET_FILTER_BYTES] = { 0x4C, 0x4D, 0x54, 0x55 };
 
-// the defaults with the test's own packet filter and backend key (never the
+// the defaults with the test's own packet filter and server key (never the
 // published ones, which a production library refuses)
 
 static void link_mtus_client_config( struct rocketnet_client_config_t * config )
@@ -63,10 +64,9 @@ static void link_mtus_server_config( struct rocketnet_server_config_t * config )
     {
         seed[i] = (uint8_t) ( 0x4C ^ i );
     }
-    uint8_t backend_public_key[32];
-    uint8_t backend_secret_key[64];
-    check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public_key, backend_secret_key ) == ROCKETNET_STATUS_OK );
-    memcpy( config->backend_public_key, backend_public_key, 32 );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    rn_test_server_key_from_seed( seed, server_key );
+    memcpy( config->server_key, server_key, sizeof( config->server_key ) );
     memcpy( config->packet_filter, link_mtus_packet_filter, sizeof( config->packet_filter ) );
 }
 
@@ -482,15 +482,14 @@ static void link_mtus_pair_protocols( const int * entries, int count, int window
     {
         seed[i] = (uint8_t) ( 0x55 ^ i );
     }
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    rn_test_server_key_from_seed( seed, server_key );
 
     struct rocketnet_server_config_t server_config;
     check( rocketnet_server_default_config( &server_config ) == ROCKETNET_STATUS_OK );
     server_config.protocol_id = LINK_MTUS_PROTOCOL;
     server_config.max_clients = 1;
-    memcpy( server_config.backend_public_key, backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = rocketnet_test_loopback_hub();
     link_mtus_set( server_config.link_mtus, &server_config.num_link_mtus, entries, count );
@@ -503,13 +502,11 @@ static void link_mtus_pair_protocols( const int * entries, int count, int window
     check( status == ROCKETNET_STATUS_OK );
     check( rocketnet_server_start( server ) == ROCKETNET_STATUS_OK );
 
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_server_public_key( server, server_public );
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
     char address[64];
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( server ) );
     const char * addresses[] = { address };
-    check( rocketnet_write_production_connect_token( backend_secret, server_public, LINK_MTUS_PROTOCOL, addresses, 1, 0x4C4D, 1000, 1ULL << 40, 300, NULL,
+    check( rocketnet_write_production_connect_token( server_key, LINK_MTUS_PROTOCOL, addresses, 1, 0x4C4D, 1000, 1ULL << 40, 300, NULL,
                                                      token, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );
     char token_string[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
     check( rocketnet_base64_encode_data( token, sizeof( token ), token_string, ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES ) == ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 );

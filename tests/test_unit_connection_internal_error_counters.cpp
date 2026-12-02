@@ -95,8 +95,6 @@ static void internal_error_build_request( uint8_t * request, uint64_t client_id 
     struct rocketnet_connect_token_private_t private_fields;
     memset( &private_fields, 0, sizeof( private_fields ) );
     private_fields.client_id = client_id;
-    private_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, ROCKETNET_KEY_BYTES );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, ROCKETNET_KEY_BYTES );
 
@@ -106,7 +104,7 @@ static void internal_error_build_request( uint8_t * request, uint64_t client_id 
     rocketnet_read_connect_token( &token, token_data );
     rocketnet_write_connection_request_packet( request, rocketnet_test_filter_value, NULL,
                                                rocketnet_test_salt, rocketnet_test_client_eph_public,
-                                               token.connect_data, token.signature );
+                                               token.connect_data );
 }
 
 static int internal_error_process( struct internal_error_server_t * test,
