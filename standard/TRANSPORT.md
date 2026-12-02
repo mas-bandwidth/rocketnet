@@ -1,6 +1,6 @@
 # RN-1: RocketNet connection layer
 
-Version: 1.1<br>
+Version: 1.2<br>
 Status: normative<br>
 Companion documents: RN-2 (`MESSAGES.md`), the message layer; RN-R
 (`RATIONALE.md`), informative rationale.
@@ -34,8 +34,8 @@ on ([t20 Conformance](#t20) lists what an implementation claims).
 RN-1 does not specify:
 
 1. how a backend authenticates a player or chooses a server;
-2. how a server's public key reaches the backend, except that the channel is
-   authenticated ([t2 Architecture and key inventory](#t2));
+2. how a server key travels between a server's host and the backend, except
+   for the requirements on that channel ([t6.6 Server keys](#t6.6));
 3. the transports that carry the bytes. Every transport carries the same
    bytes, and nothing in RN-1 varies by transport except where a server's
    transport drops a datagram for its size before the shared checks
@@ -48,8 +48,8 @@ RN-1 does not specify:
 
 | Term | Meaning |
 |---|---|
-| backend | the service that mints connect tokens. It holds the signing key. |
-| server | the endpoint that accepts connections. It holds a key exchange keypair and the backend's public key. |
+| backend | the service that mints connect tokens. It holds every server key of its deployment, or the master key they derive from. |
+| server | the endpoint that accepts connections. It holds its own server key and no other long-term key. |
 | client | the endpoint that initiates a connection with a connect token. |
 | endpoint | a client or a server. |
 | transport | a selectable packet carrier of an implementation (for example `xdp`, `gso`, `msgx`, `portable`), chosen by name in the endpoint's configuration. |
@@ -62,7 +62,7 @@ RN-1 does not specify:
 | session packet | a packet of type 4, 5, 6 or 8. |
 | payload | the application bytes of a type 5 packet. |
 | sealed | encrypted and authenticated with the AEAD of [t9 Packet protection](#t9). |
-| sealed to the server | encrypted with `crypto_box_seal` under the server's X25519 public key. |
+| sealed to the server | encrypted and authenticated with `crypto_aead_xchacha20poly1305_ietf` under the server key of that one server ([t6 Connect token](#t6)). |
 | drop | discard a packet with no reply and no change of state, and count it ([t18 Error handling and counters](#t18)). |
 | time | a value in seconds that the application passes to the endpoint on each update. |
 
@@ -96,10 +96,11 @@ restates them.
    reading is the only clock reading a protocol decision derives from.
 7. Cryptographic primitives are those of libsodium, named by function, with
    the sizes of [t3 Constants and registries](#t3):
-   `crypto_sign` (Ed25519), `crypto_box_seal` (X25519 sealed box),
+   `crypto_aead_xchacha20poly1305_ietf` (XChaCha20-Poly1305, IETF),
    `crypto_scalarmult` (X25519), `crypto_generichash` (BLAKE2b),
    `crypto_shorthash` (SipHash-2-4) and
-   `crypto_aead_chacha20poly1305_ietf` (ChaCha20-Poly1305, IETF).
+   `crypto_aead_chacha20poly1305_ietf` (ChaCha20-Poly1305, IETF). The
+   connect token uses no signature and no public-key encryption.
 8. `a ‖ b` is the concatenation of byte strings `a` and `b`.
 
 <a id="t1.5"></a>
@@ -127,11 +128,17 @@ reserved packet type.
 RN-1 has three parties:
 
 1. The backend authenticates players, decides which server a player joins,
-   and mints connect tokens. It holds the only signing key.
-2. A server accepts connections. It holds its own key exchange keypair and the
-   backend's public key, and no secret shared with the backend.
+   and mints connect tokens. It holds the server key of every server it mints
+   for: each one derived from its master key, or registered with it by the
+   server's host.
+2. A server accepts connections. It holds its own server key, shared with the
+   backend and with no other server, and no other long-term key.
 3. A client connects with a connect token it receives from the backend over a
    confidential, authenticated channel outside RN-1 (for example HTTPS).
+
+RN-1 uses no signature and no public-key encryption for authorization. A
+connect token is sealed with an authenticated cipher under the key of the one
+server it names; that seal is both its secrecy and its proof of origin.
 
 A connection proceeds in this order:
 
@@ -152,30 +159,39 @@ party the table names as its holder, except as the table states.
 
 | Key | Holder | Primitive | Size row | Lifetime | Leaves the holder |
 |---|---|---|---|---|---|
-| backend signing secret key | backend | Ed25519 | Ed25519 secret key | long term | never |
-| backend public key | backend, every server, every client | Ed25519 | Ed25519 public key | long term | as configuration |
-| server secret key | one server | X25519 | X25519 secret key | long term | never |
-| server public key | that server, the backend, every client holding a token for that server | X25519 | X25519 public key | long term | to the backend, over the provisioning channel; in clear inside the signed connect data of every token for that server ([t6.2 Signed connect data](#t6.2)) |
+| master key | backend | BLAKE2b key | master key | long term | never |
+| server key | one server and the backend | XChaCha20-Poly1305 key | server key | long term | from the backend to the server as configuration, or from the server's host to the backend over the registration channel; never to a client and never to another server |
 | cookie key | one server | BLAKE2b key | BLAKE2b key | one rotation period | never; never stored |
 | lookup keys, one for each keyed lookup table the server holds | one server | SipHash-2-4 key | SipHash key | one server run | never |
 | token keys (client to server, server to client) | the backend, then one client and one server | ChaCha20-Poly1305 key input | token key | one connect token | inside the connect token: in clear to the client, sealed to the server |
+| token nonce | the backend, then one client and one server | XChaCha20-Poly1305 nonce | token nonce | one connect token | in clear inside the connect token |
 | ephemeral keypair | one client attempt, one server mapping | X25519 | X25519 secret key | one attempt | the public half, in handshake packets |
 | derived keys (four per connection) | one client, one server | ChaCha20-Poly1305 key | AEAD key | one connection | never |
 | prefilter magic | backend, servers, clients of one deployment | SipHash-2-4 key of [t5.1 Keyed epochs (optional extension)](#t5.1) | SipHash key | one magic generation | as configuration |
 
 Rules:
 
-1. A server MUST verify the backend's signature on a connect token before it
-   trusts any byte of the token's sealed block. A sealed box authenticates
-   nothing about who sealed it.
-2. The channel that registers a server's public key with the backend MUST be
-   integrity-protected and authenticated to the backend. Its form is outside
-   RN-1.
+1. A server MUST trust no byte of a connect token's sealed block, and no
+   public field of the token past the cheap checks of
+   [t6.4 Verification and refusal order](#t6.4), until the sealed block has
+   opened under its own server key with the token's public fields as
+   associated data. That open is the token's authorization: only a holder of
+   the server key could have sealed it, and it fails if any public field was
+   changed.
+2. A server key MUST be 32 bytes from a cryptographically secure random
+   source, or derived from the master key as
+   [t6.6 Server keys](#t6.6) states. Two servers MUST NOT share a server key.
+   The channel that carries a server key between a host and the backend MUST
+   be confidential, integrity-protected, and authenticated in both
+   directions; its form is outside RN-1, and
+   [t6.6 Server keys](#t6.6) states the requirements on it.
 3. A server MUST generate its cookie key and its lookup keys from a
    cryptographically secure random source at start, and MUST NOT write either
    to storage.
-4. The prefilter magic is the one secret shared between parties. No key,
-   token or derivation in RN-1 depends on it, and every guarantee of RN-1
+4. Two secrets are shared between parties: each server key, between one
+   server and the backend, and the prefilter magic, across a deployment. No
+   key, token or derivation in RN-1 depends on the prefilter magic, and every
+   guarantee of RN-1
    other than flood rejection holds when it is disclosed
    ([t5 Prefilter header](#t5)).
 5. An endpoint MUST erase an ephemeral secret key, and every derived key, when
@@ -195,8 +211,8 @@ of both configurations:
 1. Every field MUST have an environment variable that overrides it, named
    `ROCKETNET_SERVER_` or `ROCKETNET_CLIENT_` followed by the field name in
    upper case (the server field `max_clients` is `ROCKETNET_SERVER_MAX_CLIENTS`).
-   Fields that hold a callback or a pointer, the server's `server_secret_key`,
-   and the configuration's `config_bytes` size marker are exempt. Each exempt
+   Fields that hold a callback or a pointer, and the configuration's
+   `config_bytes` size marker, are exempt. Each exempt
    field MUST be stated as exempt where it is declared.
 2. Precedence is default, then configuration struct, then environment: a
    value from the environment replaces a value from the struct, which
@@ -233,8 +249,7 @@ field's default.
 | server max_clients | `1000` | integer | `ROCKETNET_SERVER_MAX_CLIENTS` | 1 to the server max_clients limit |
 | server max_clients limit | `1000` | integer | none: fixed when the implementation is built | at most 32768; the Value is the limit of a default build |
 | server packet_filter | `none` | bytes[4] | `ROCKETNET_SERVER_PACKET_FILTER` | 4 bytes; unset, the embedded test title's unkeyed filter value of [t5 Prefilter header](#t5), which a build without the development flag refuses at create |
-| server backend_public_key | `none` | bytes[32] | `ROCKETNET_SERVER_BACKEND_PUBLIC_KEY` | an Ed25519 public key |
-| server server_secret_key | `none` | bytes[32] | none: exempt secret configuration | all zero selects a generated keypair; otherwise an application-supplied X25519 secret key |
+| server server_key | `none` | bytes[32] | `ROCKETNET_SERVER_SERVER_KEY` | the server key of [t6.6 Server keys](#t6.6); not all zero; secret, redacted in every log (rule 4) |
 | server transport | `"auto"` | string | `ROCKETNET_SERVER_TRANSPORT` | [t2.4 Transport selection](#t2.4) |
 | server ipv4_address and ipv6_address, create arguments | none | string | `ROCKETNET_SERVER_IPV4_ADDRESS` and `ROCKETNET_SERVER_IPV6_ADDRESS` | an address and port of that family, or NULL; not both NULL |
 | server max_timeout_seconds | `60` | integer | `ROCKETNET_SERVER_MAX_TIMEOUT_SECONDS` | 1 to 3600 |
@@ -251,24 +266,25 @@ limit is smaller. The reference implementation's default build fixes `1000`,
 and it accepts a built limit from 512 to 32768.
 
 Create checks every field against its range but two. A server checks that it
-holds a backend public key and that its protocol_id is nonzero when it starts,
-not at create, and refuses that start naming the field; until then a server
-created with either unset is valid. An endpoint opens its transport later
-too, when a client connects or a server starts
+holds a server key that is not all zero and that its protocol_id is nonzero
+when it starts, not at create, and refuses that start naming the field; until
+then a server created with either unset is valid. An endpoint opens its
+transport later too, when a client connects or a server starts
 ([t2.4 Transport selection](#t2.4)).
 
-The server's X25519 keypair is fixed at create. When `server_secret_key` is
-all zero, the server MUST generate a fresh keypair. Otherwise it MUST copy
-the supplied secret and derive the corresponding public key. There is no
-environment variable for this field. The server MUST erase its owned copy
-when it is destroyed; the application remains responsible for its own copy.
+The server key is fixed at create. A server never generates one: the
+deployment supplies it, from the struct or the environment, so that the
+backend that mints for the server already holds it
+([t6.6 Server keys](#t6.6)). The server MUST copy it at create and MUST erase
+its owned copy when it is destroyed; the application remains responsible for
+its own copy.
 
 The link MTU list of each endpoint is the IP MTUs of the links its path may
 cross, largest first; its Value is the default, the one entry 1500, which
 sends no probe and changes nothing on the wire. An endpoint MUST refuse to
 create with a list that has no entry or more than eight, an entry not below
-the one before it, an entry above 1500, or an entry below 546, the smallest
-link whose IPv4 UDP payload carries the connection request. The reference
+the one before it, an entry above 1500, or an entry below 546, the floor of
+this revision (a 546-byte IPv4 link carries every handshake packet). The reference
 implementation refuses each with its own status (`LINK_MTUS_EMPTY`,
 `LINK_MTUS_NOT_DESCENDING`, `LINK_MTUS_TOO_LARGE`, `LINK_MTUS_TOO_SMALL`),
 and with `LINK_MTUS_TOO_SMALL_FOR_MESSAGES` a list whose smallest packet
@@ -364,7 +380,7 @@ Registry rules:
 
 | Name | Value | Unit | Kind | Defined in |
 |---|---|---|---|---|
-| version | `0x065014D9` | | version | [t6 Connect token](#t6) |
+| version | `0x1737BC9C` | | version | [t6 Connect token](#t6) |
 | connection request packet | `0` | | packet type | [t8 Packet formats](#t8) |
 | connection denied packet | `1` | | packet type | [t8 Packet formats](#t8) |
 | connection challenge packet | `2` | | packet type | [t8 Packet formats](#t8) |
@@ -381,12 +397,14 @@ Registry rules:
 | handshake server to client label | `"RKTNHNDS"` | | key derivation label | [t7 Key schedule](#t7) |
 | session client to server label | `"RKTNSESC"` | | key derivation label | [t7 Key schedule](#t7) |
 | session server to client label | `"RKTNSESS"` | | key derivation label | [t7 Key schedule](#t7) |
-| Ed25519 public key | `32` | bytes | size | [t2 Architecture and key inventory](#t2) |
-| Ed25519 secret key | `64` | bytes | size | [t2 Architecture and key inventory](#t2) |
-| Ed25519 signature | `64` | bytes | size | [t6 Connect token](#t6) |
+| server key derivation label | `"RKTNSKEY"` | | key derivation label | [t6 Connect token](#t6) |
+| server key id label | `"RKTNKYID"` | | key derivation label | [t6 Connect token](#t6) |
+| master key | `32` | bytes | size | [t2 Architecture and key inventory](#t2) |
+| server key | `32` | bytes | size | [t2 Architecture and key inventory](#t2) |
+| server key id | `8` | bytes | size | [t6 Connect token](#t6) |
+| token nonce | `24` | bytes | size | [t6 Connect token](#t6) |
 | X25519 public key | `32` | bytes | size | [t2 Architecture and key inventory](#t2) |
 | X25519 secret key | `32` | bytes | size | [t2 Architecture and key inventory](#t2) |
-| sealed box overhead | `48` | bytes | size | [t6 Connect token](#t6) |
 | AEAD key | `32` | bytes | size | [t9 Packet protection](#t9) |
 | AEAD nonce | `12` | bytes | size | [t9 Packet protection](#t9) |
 | AEAD tag | `16` | bytes | size | [t9 Packet protection](#t9) |
@@ -400,10 +418,11 @@ Registry rules:
 | associated data with ephemeral key | `53` | bytes | size | [t9 Packet protection](#t9) |
 | connection salt | `8` | bytes | size | [t7 Key schedule](#t7) |
 | session nonce | `8` | bytes | size | [t7 Key schedule](#t7) |
-| connect token | `576` | bytes | size | [t6 Connect token](#t6) |
-| signed connect data | `384` | bytes | size | [t6 Connect token](#t6) |
-| sealed block | `240` | bytes | size | [t6 Connect token](#t6) |
-| private block | `192` | bytes | size | [t6 Connect token](#t6) |
+| connect token | `312` | bytes | size | [t6 Connect token](#t6) |
+| connect data | `248` | bytes | size | [t6 Connect token](#t6) |
+| token associated data | `72` | bytes | size | [t6 Connect token](#t6) |
+| sealed block | `152` | bytes | size | [t6 Connect token](#t6) |
+| private block | `136` | bytes | size | [t6 Connect token](#t6) |
 | user data | `64` | bytes | size | [t6 Connect token](#t6) |
 | token key | `32` | bytes | size | [t6 Connect token](#t6) |
 | token identifier | `16` | bytes | size | [t6 Connect token](#t6) |
@@ -425,11 +444,11 @@ Registry rules:
 | slot count maximum | `32768` | slots | protocol value | [t10 Receive processing](#t10) |
 
 The token identifier of a connect token is the BLAKE2b hash, of token
-identifier size and with no key, of the token's signed connect data. For the
+identifier size and with no key, of the token's connect data. For the
 frozen connect token of [t6 Connect token](#t6) it is:
 
 ```vector t3.token-identifier
-input: signed connect data, bytes 0 to 383 of the frozen connect token
+input: connect data, bytes 0 to 247 of the frozen connect token
 input: crypto_generichash, output 16 bytes, no key
 f1 09 52 a0 db 61 d3 61 30 36 75 89 cb bc 40 61
 ```
@@ -784,10 +803,12 @@ packet length: 6
 
 A connect token is a fixed-size credential that a backend gives to a client. It names one server and carries the keys the client and that server use to establish a session. A server MUST accept a connection request only after it verifies the request's token as this section specifies.
 
+The token is symmetric. The backend seals the token's private block with XChaCha20-Poly1305 (IETF) under the server key of the one server the token names, with the token's public fields as associated data. The one open gives the server three things at once: the private block is confidential, the token came from a holder of that server key, and no public field was changed. No signature and no public-key encryption is involved, so the token's security rests only on the 256-bit server key and the AEAD, not on any elliptic curve.
+
 1. A token MUST be exactly the `connect token` size of [t3 Constants and registries](#t3) long. Every byte of the token is part of the layout below; there is no variable-length field.
-2. The version field MUST hold the `version` value of [t3 Constants and registries](#t3). The protocol performs no version negotiation and defines no mode by version. A server MUST ignore a connection request whose token carries any other version.
-3. The backend MUST write the session keys twice: in the clear for the client, and inside the sealed block for the server. A client MUST NOT verify the signature; it trusts the clear copy because the secure channel delivered the token. A tampered clear copy causes the handshake to fail and nothing worse.
-4. The token identifier MUST be the BLAKE2b hash, of the `token identifier` size of [t3 Constants and registries](#t3) and with no key, of the signed connect data. The identifier is content-determined, never the signature bytes.
+2. The version field MUST hold the `version` value of [t3 Constants and registries](#t3). The protocol performs no version negotiation and defines no mode by version. A server MUST ignore a connection request whose token carries any other version, and MUST NOT accept a token of an earlier version alongside this one: an earlier token is refused, never interpreted, so there is nothing to downgrade to.
+3. The backend MUST write the session keys twice: in the clear for the client, and inside the sealed block for the server. A client holds no server key and MUST NOT try to open the sealed block; it trusts the clear copy because the secure channel delivered the token. A tampered clear copy causes the handshake to fail and nothing worse.
+4. The token identifier MUST be the BLAKE2b hash, of the `token identifier` size of [t3 Constants and registries](#t3) and with no key, of the connect data. The identifier is content-determined; since the connect data holds the token's random nonce, two tokens never share it.
 
 <a id="t6.1"></a>
 ### t6.1. Private connect token data
@@ -800,38 +821,31 @@ The private connect token data is the block that only the target server reads. B
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 |                          client id                          |
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-|                         protocol id                          |
-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-|                      expire timestamp                        |
-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 |                   client to server key                       |
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 |                   server to client key                       |
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 |                        user data                             |
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-|                         zero pad                             |
-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 ```
 
 | Name | Offset | Size | Type | Meaning | Valid values |
 |---|---|---|---|---|---|
 | client id | 0 | 8 | u64 | the identity the backend keys on | any |
-| protocol id | 8 | 8 | u64 | the title this token belongs to | any; MUST equal the signed protocol id |
-| expire timestamp | 16 | 8 | u64 | the time the token expires | any; MUST equal the signed expire timestamp |
-| client to server key | 24 | 32 | bytes[32] | the session key from client to server | any |
-| server to client key | 56 | 32 | bytes[32] | the session key from server to client | any |
-| user data | 88 | 64 | bytes[64] | application-defined data bound to the session | any |
-| zero pad | 152 | 40 | zero[40] | zero | zero |
+| client to server key | 8 | 32 | bytes[32] | the session key from client to server | any |
+| server to client key | 40 | 32 | bytes[32] | the session key from server to client | any |
+| user data | 72 | 64 | bytes[64] | application-defined data bound to the session | any |
 
-User data is for small items: an index or key into the backend's own records, such as a session key or a user hash, not the data itself. The game server uses that key to fetch whatever else it needs from the backend after connect, so the `user data` size of [t3 Constants and registries](#t3) is enough, and it keeps the connection request inside the smallest IPv4 MTU ([t8.11 Packet sizes](#t8.11)).
+The private block is the `private block` size of [t3 Constants and registries](#t3). It carries no copy of a public field: the associated data binds every public field to the seal, so a copy would add nothing.
 
-A backend MUST seal this block with crypto_box_seal to the server's X25519 public key: draw an ephemeral X25519 key pair, write the ephemeral public key, then the ciphertext of crypto_box_easy under the nonce that is the BLAKE2b-192 hash of the ephemeral public key concatenated with the server public key. The sealed block is the `sealed block` size of [t3 Constants and registries](#t3): the private block plus the `sealed box overhead` size of [t3 Constants and registries](#t3). A server MUST open the sealed block with its own X25519 secret key.
+User data is for small items: an index or key into the backend's own records, such as a session key or a user hash, not the data itself. The game server uses that key to fetch whatever else it needs from the backend after connect, so the `user data` size of [t3 Constants and registries](#t3) is enough.
+
+A backend MUST seal this block with `crypto_aead_xchacha20poly1305_ietf_encrypt`: the key is the server key of the server the token names, the nonce is the token nonce of [t6.2 Connect data](#t6.2), and the associated data is the token associated data, bytes 0 to 71 of the connect data. The sealed block is the ciphertext followed by the 16-byte tag: the `sealed block` size of [t3 Constants and registries](#t3), the private block plus the `AEAD tag` size. A server MUST open it with `crypto_aead_xchacha20poly1305_ietf_decrypt` under its own server key, the token nonce and the same associated data.
 
 <a id="t6.2"></a>
-### t6.2. Signed connect data
+### t6.2. Connect data
 
-Everything the server checks is gathered into one fixed buffer of the `signed connect data` size of [t3 Constants and registries](#t3) and signed by the backend. The token carries this buffer and its signature verbatim, so the server verifies with no shared secret. The signature MUST be an Ed25519 detached signature over the whole buffer, including its zero padding.
+Everything the server checks is gathered into one fixed buffer of the `connect data` size of [t3 Constants and registries](#t3). The token carries this buffer, and every connection request carries it verbatim. Bytes 0 to 71 are the token associated data: every public field, the zero pad and the server key id. The AEAD tag of the sealed block covers them, so a change to any of these bytes makes the open fail.
 
 | Name | Offset | Size | Type | Meaning | Valid values |
 |---|---|---|---|---|---|
@@ -843,15 +857,18 @@ Everything the server checks is gathered into one fixed buffer of the `signed co
 | address flags | 32 | 1 | u8 | bit 0 set means an IPv4 address is present, bit 1 an IPv6 address; bits 2 to 7 MUST be zero; at least one address MUST be present | `0x01`, `0x02`, `0x03` |
 | ipv4 address | 33 | 6 | bytes[6] | four octets then the port little-endian; zero when bit 0 is clear | any; a client refuses a token whose flagged address has port 0 ([t11 Handshake: client](#t11) rule 2) |
 | ipv6 address | 39 | 18 | bytes[18] | eight uint16 groups little-endian then the port little-endian; zero when bit 1 is clear | any; a client refuses a token whose flagged address has port 0 ([t11 Handshake: client](#t11) rule 2) |
-| server public key | 57 | 32 | bytes[32] | the X25519 key the private block is sealed to | any |
-| sealed private block | 89 | 240 | bytes[240] | the sealed block of [t6.1 Private connect token data](#t6.1) | any |
-| zero pad | 329 | 55 | zero[55] | zero | zero |
+| zero pad | 57 | 7 | zero[7] | zero | zero |
+| server key id | 64 | 8 | bytes[8] | the id of the server key the block is sealed under ([t6.6 Server keys](#t6.6)) | any |
+| token nonce | 72 | 24 | bytes[24] | the XChaCha20-Poly1305 nonce of the seal | any; drawn fresh for every token |
+| sealed private block | 96 | 152 | bytes[152] | the sealed block of [t6.1 Private connect token data](#t6.1) | any |
 
 | Name | Value | Unit | Meaning |
 |---|---|---|---|
 | address flag IPv4 | `0x01` | bit | bit 0: an IPv4 address is present |
 | address flag IPv6 | `0x02` | bit | bit 1: an IPv6 address is present |
 | address flags both | `0x03` | bit | both address families are present |
+
+The server key id is public. It lets a server refuse a token minted for another server with one compare, before any cryptographic work, and lets a client recognize a token minted for the published development server key ([t19.2 Development keys](#t19.2)). It reveals nothing about the key: it is a 64-bit hash of it.
 
 <a id="t6.3"></a>
 ### t6.3. Connect token format
@@ -862,225 +879,109 @@ The full token is handed to the client over the secure channel. The client split
 0                   1                   2                   3
 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-|                signed connect data (384 bytes)               |
-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-|                   signature (64 bytes)                       |
+|                   connect data (248 bytes)                   |
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 |             client to server key (32 bytes)                  |
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 |             server to client key (32 bytes)                  |
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-|                       zero pad (64 bytes)                    |
-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 ```
 
 | Name | Offset | Size | Type | Meaning | Valid values |
 |---|---|---|---|---|---|
-| signed connect data | 0 | 384 | bytes[384] | the buffer of [t6.2 Signed connect data](#t6.2) | any |
-| signature | 384 | 64 | bytes[64] | the detached signature over the signed connect data | any |
-| client to server key | 448 | 32 | bytes[32] | the clear session key, for the client | any |
-| server to client key | 480 | 32 | bytes[32] | the clear session key, for the client | any |
-| zero pad | 512 | 64 | zero[64] | zero | zero |
+| connect data | 0 | 248 | bytes[248] | the buffer of [t6.2 Connect data](#t6.2) | any |
+| client to server key | 248 | 32 | bytes[32] | the clear session key, for the client | any |
+| server to client key | 280 | 32 | bytes[32] | the clear session key, for the client | any |
 
 <a id="t6.4"></a>
 ### t6.4. Verification and refusal order
 
 A server MUST check a token in this order and MUST stop at the first failure and refuse the request:
 
-1. The version field holds the `version` value of [t3 Constants and registries](#t3); otherwise the request is ignored.
-2. The address flags are valid: not zero, and no bit above bit 1 set. Then the zero pad of the signed connect data is all zero.
-3. The signed server public key equals the server's configured X25519 public key.
-4. The signature verifies against the backend's Ed25519 public key.
-5. The sealed block opens with the server's X25519 secret key, and the zero pad of the opened private block is all zero.
-6. The opened private protocol id and expire timestamp equal the signed ones.
+1. The version field holds the `version` value of [t3 Constants and registries](#t3); otherwise the request is ignored. A token of any earlier version, its version field included, fails here.
+2. The address flags are valid: not zero, and no bit above bit 1 set. Then the zero pad of the connect data is all zero.
+3. The server key id equals the id of the server's own server key.
+4. The sealed block opens under the server's own server key, with the token nonce and the token associated data ([t6.1 Private connect token data](#t6.1)).
 
-Checks of the protocol id, the expiry, the timeout and the advertised address belong to [t12 Handshake: server](#t12) and do not change this order.
+Checks of the protocol id, the expiry, the timeout and the advertised address belong to [t12 Handshake: server](#t12) and do not change this order. Checks 1 to 3 read public fields and cost no cryptographic work; they reject what does not concern this server, and they are not authorization. Check 4 is the authorization: a public field changed after minting, a token sealed under any other key, and a token whose server key id was rewritten to this server's all fail it, because the tag covers bytes 0 to 71 and only the server key opens the seal.
 
-A signed zero pad that is not all zero is counted as `CONNECTION_REQUEST_WRONG_VERSION`: the signed connect data is not a structure of this version. A private zero pad that is not all zero is counted as `CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK`, as a sealed block that does not open, and is recorded against its source as a failed verification ([t17 Timing and defaults](#t17) item 12). Each of these two shares its counter with another reason, an exception to [t18 Error handling and counters](#t18) rule 2 in this revision. A client refuses a connect token whose zero pad or signed zero pad is not all zero as an invalid connect token ([t11 Handshake: client](#t11) rule 2).
+A zero pad of the connect data that is not all zero is counted as `CONNECTION_REQUEST_WRONG_VERSION`: the connect data is not a structure of this version, an exception to [t18 Error handling and counters](#t18) rule 2 in this revision that shares the counter with check 1. A sealed block that does not open is counted as `CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK` and is recorded against its source as a failed verification ([t17 Timing and defaults](#t17) item 12). A client refuses a connect token whose zero pad is not all zero as an invalid connect token ([t11 Handshake: client](#t11) rule 2).
 
 ```vector t6.frozen-token
 input: the minting inputs of the frozen token: IPv4 203.0.113.10, port 40000, empty user data
 input: client id 0123456789abcdef, protocol id 1122334455667788, create timestamp 1756166400, expire timestamp 1756166700, timeout 10 seconds, address flags 01
 input: token keys 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20 (client to server) and a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0 (server to client)
-input: signed with the development backend signing key and sealed to the development server public key, both printed under Development keys; the seal's ephemeral key was a random draw and is not published, so the sealed block is checked by opening it, not by minting it again
-input: the signed connect data (384 bytes) then the signature, then the clear keys, then zero pad
-d9 14 50 06 88 77 66 55 44 33 22 11 00 f9 ac 68
-00 00 00 00 2c fa ac 68 00 00 00 00 0a 00 00 00
-01 cb 00 71 0a 40 9c 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 3d 24 90 88 9d 37 4c
-29 6f ab 1d 57 70 cb 71 47 6a 06 f7 4e f2 f2 54
-0c f2 21 5f 76 14 f4 80 1c d6 22 aa ba 9c 50 e7
-63 fe e5 24 35 9b 34 6d ad 15 5b bc ba 83 69 e2
-91 f8 a9 66 c2 33 8f 2a 04 07 1c 9d f8 19 c6 f1
-ae 0c 3b ac d7 b6 f5 b1 d0 a8 b7 ca 04 89 c0 1d
-03 c1 ea 5c 84 73 8e 35 a2 79 05 95 ed 64 5a a7
-af be ea 24 22 77 a7 de 07 c8 3f 9e ef ea 8c 2c
-bf c7 bc 2d 29 8f f8 26 a4 62 c9 5f ff 2f a9 d1
-1c cc 23 2b 20 99 0c 54 17 e2 b2 67 4d fd 87 1c
-f3 7c 6e 79 7a a7 bc 4d 7c b4 17 f6 90 c5 d0 b1
-68 8f 1f 49 7f 82 86 0f 70 5e bd f3 a9 23 76 ea
-0f ea 50 7d 18 d7 3e 4d 7a 21 e1 0f 88 b9 fc f8
-f9 81 ea 74 a7 7d 75 31 ed ca 80 1b cb 8e 76 84
-24 9c 47 40 0d cd bf 5c a4 ea 6a af 3f 4f 97 63
-3d b2 b5 d0 35 31 5f de 51 9f 78 52 ed b9 43 e8
-6e a2 ca 71 52 63 2f c0 2b 48 1d 0c fd b4 03 ad
-f2 3a fe 80 e7 98 9e 63 53 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-ee 93 da 92 a3 42 ff 6c aa 56 c6 db 74 12 4a e5
-0c 74 b6 dc 23 d3 ce 65 4a 35 59 06 f8 1d ed 1b
-04 98 a6 cc 65 76 1e dc bb 35 b5 5c 55 dc e7 07
-9c f6 e2 2f a6 f3 b6 76 3c d8 39 ab be ec 0b 09
-01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10
-11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 20
-a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af b0
-b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bb bc bd be bf c0
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+input: token nonce 303132333435363738393a3b3c3d3e3f4041424344454647
+input: sealed under the development server key printed under Development keys
+input: the connect data (248 bytes), then the clear keys
+REGENERATED-BY-LAYER-2
 ```
 
 ```vector t6.token-identifier
-input: the signed connect data, bytes 0 to 575 of the frozen connect token
+input: the connect data, bytes 0 to 247 of the frozen connect token
 input: BLAKE2b, output 16 bytes, no key
-f1 09 52 a0 db 61 d3 61 30 36 75 89 cb bc 40 61
+REGENERATED-BY-LAYER-2
 ```
 
 ```vector t6.bad-address-flags
-input: IPv4 127.0.0.1, port 40000, empty user data, address flags 0x05 (a bit above bit 1 set)
-input: a token the server MUST refuse at the address-flags check, before any signature work
-d9 14 50 06 88 77 66 55 44 33 22 11 00 f9 ac 68
-00 00 00 00 2c fa ac 68 00 00 00 00 0a 00 00 00
-05 7f 00 00 01 40 9c 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 3d 24 90 88 9d 37 4c
-29 6f ab 1d 57 70 cb 71 47 6a 06 f7 4e f2 f2 54
-0c f2 21 5f 76 14 f4 80 1c 39 2d 17 4a 38 b3 b1
-be af af 1f e8 24 87 08 41 c5 fa 53 1b c6 ea fd
-b6 40 2c 12 46 64 48 8c 1c 2a 99 50 13 90 34 3b
-cc 14 fe 86 f6 bf f6 76 0c 18 60 72 cd 71 30 5c
-22 e1 e4 84 55 14 6f 1b 4d 53 03 ab 2f 8c 0c f0
-08 62 b2 7b b9 46 f0 e6 8d 71 10 d0 d0 2c 7d 32
-a8 32 54 57 e1 98 48 28 35 3d 13 d8 84 01 34 99
-64 8a 55 d5 1f 5d ad 4c 37 4d 1b d6 c2 40 e7 70
-07 e1 55 11 3c bd a3 57 38 50 7b 96 40 1a a6 10
-cf 2f 5c 42 e8 4a 92 93 90 bb af c5 da 0e a8 75
-d2 61 3b 47 d3 a0 6c d0 e0 17 8d ee b7 5f ad 63
-dd 86 6c 56 a5 09 15 ff 44 8c 3f 2f f1 4d c2 db
-b0 60 e5 c5 fc 88 56 5a 00 c4 2a e4 a6 57 a3 38
-7e 5d b9 97 a9 f9 62 27 57 33 d0 29 a8 f6 f1 f3
-bb 09 a1 e3 e6 ad 15 5f cd 02 e4 69 42 c0 6a c8
-75 97 ee 1e 14 ee df a4 b6 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-11 c9 be 06 73 69 1b ca 89 e2 1b 4f 04 3a 75 3e
-cf bc 10 6b 35 da 4f bd 0e 75 82 06 18 74 6e 9e
-46 f1 a0 4b a0 2a a8 56 68 7b 55 6b af 78 58 e1
-d9 a3 4f 7e a6 db 99 01 5a e3 9f ce ce 9c 5a 00
-01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10
-11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 20
-a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af b0
-b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bb bc bd be bf c0
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+input: the frozen token's inputs, IPv4 127.0.0.1, port 40000, address flags 0x05 (a bit above bit 1 set)
+input: a token the server MUST refuse at the address-flags check, before any cryptographic work
+REGENERATED-BY-LAYER-2
 ```
 
 ```vector t6.wrong-server-key
-input: IPv4 127.0.0.1, port 40000, empty user data, the signed server public key replaced by a fixed key that is not the target server's
-input: a token the server MUST refuse at the server-public-key check
-d9 14 50 06 88 77 66 55 44 33 22 11 00 f9 ac 68
-00 00 00 00 2c fa ac 68 00 00 00 00 0a 00 00 00
-01 7f 00 00 01 40 9c 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77
-88 99 aa bb cc dd ee ff 00 10 20 30 40 50 60 70
-80 90 a0 b0 c0 d0 e0 f0 01 23 b7 bb 8c 91 ae 00
-87 11 fb 12 84 67 80 bc df 1e 06 5f 82 1b df ec
-49 f5 7e 7c 7d cd 4c 48 23 3c 1b 73 30 96 27 db
-4a 05 07 19 0c f7 7e 80 ad 35 1e 3b 77 87 5c e2
-fa 40 20 77 ec e6 68 29 70 6f b8 b4 9c ed 85 0c
-90 cc 84 bc e7 7d 3e 1c f7 53 62 ec 49 c0 23 6a
-44 bf 63 7f bb cf aa d7 bb b1 59 83 63 d2 8a fb
-57 c7 d5 59 f7 8e dc 84 96 95 46 eb 3f 9e 32 38
-8a 4d 3b f9 a2 bd 23 59 4c 0b 92 af d5 a9 5b f1
-7b 4e ee c3 14 40 d3 58 e6 39 20 52 c3 e2 b0 f2
-cc 2d be a3 9f d1 48 d7 80 77 57 98 70 ea 94 f3
-b5 17 6e e6 2f c4 ac 79 29 6b ba 3a 67 cd a2 c6
-23 57 2c f8 bf ec 80 8b 3c 3e 9e e4 43 de cf 14
-31 a7 c6 78 7c 03 2f d9 17 65 d5 63 42 da 1f 02
-59 b0 31 3b 73 b5 5f be b9 1f 3a ef c0 2d 6f 87
-91 31 97 11 76 bf 03 37 a9 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-8a ab e0 84 61 20 79 25 49 db 7a 9e e8 ac fa bc
-e5 32 38 6d cc 28 ac 0d 35 76 2a 39 ce 5b 2b 31
-b8 dd f3 51 82 92 2b e8 33 8b f7 5e 70 f8 f9 4f
-80 08 23 8d 4c d5 19 5c e4 8a 7e 46 1e 92 ce 0f
-01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10
-11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 20
-a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af b0
-b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bb bc bd be bf c0
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+input: the frozen token's inputs, IPv4 127.0.0.1, port 40000, sealed under the server key 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff, which is not the target server's
+input: a token the server MUST refuse at the server key id check
+REGENERATED-BY-LAYER-2
 ```
 
-```vector t6.sealed-mismatch
-input: IPv4 127.0.0.1, port 40000, empty user data, the sealed private block's protocol id is the signed protocol id plus one
-input: a token whose signature verifies and whose sealed block opens, but whose private fields disagree with the signed fields
-d9 14 50 06 88 77 66 55 44 33 22 11 00 f9 ac 68
-00 00 00 00 2c fa ac 68 00 00 00 00 0a 00 00 00
-01 7f 00 00 01 40 9c 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 3d 24 90 88 9d 37 4c
-29 6f ab 1d 57 70 cb 71 47 6a 06 f7 4e f2 f2 54
-0c f2 21 5f 76 14 f4 80 1c 9f d7 ad 6d cf f4 29
-8d d3 f9 6d 5b 1b 2a f9 10 a0 53 5b 14 88 d7 f8
-fa bb 34 9a 98 28 80 b6 15 c5 62 4f 46 19 32 10
-18 a2 cf 61 04 cb 93 10 53 0b 7b 3a 4a ad 40 f4
-20 63 e2 ea 16 12 d1 4e 23 e6 34 58 b6 04 5c 44
-32 5a 1f 38 a0 d6 d0 f4 d0 e3 74 5b 28 e4 9a 87
-2f 30 e8 b9 2c d2 ec 71 a7 f1 7c be 71 ff 64 1e
-76 20 2c 26 6e 24 30 3b d0 15 be f9 03 f5 7c ea
-c4 dd 4d 2d 8f d6 8a 80 16 d4 fc 43 a2 0b f4 5d
-5c f7 77 42 30 58 9f 98 7b 20 fa 74 64 ce 1c d0
-f5 52 f1 eb a7 a2 87 f9 b9 f2 e1 41 d9 b6 50 68
-74 79 78 ba 60 89 23 c0 13 6f 24 c9 57 a2 86 7c
-04 ae fd 78 70 c1 cf 53 93 16 ef 9a 6f 1f ec 93
-ab 6a 9e cf 66 45 de 72 91 e7 58 47 94 5e e9 1c
-f4 f5 3c 36 de 56 d7 cb b5 17 53 30 11 5a 67 14
-20 85 c4 7d 79 50 02 b6 29 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-fe 96 7c 27 a1 8a 0a 27 3d 7f ee 64 d0 26 1f c1
-ea d1 7d 08 a2 8a a5 07 e1 16 f5 89 b4 2a c8 40
-d9 e3 20 ec 0a 2a 9e e7 46 a5 51 be a6 02 73 99
-9d 1c f4 b2 cb b6 e3 0f 8c 47 93 3b 92 ee 6a 0e
-01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10
-11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 20
-a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af b0
-b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bb bc bd be bf c0
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```vector t6.tampered-public-field
+input: the frozen token's inputs, IPv4 127.0.0.1, port 40000, with the expire timestamp raised by one after sealing
+input: a token whose server key id matches and whose seal MUST NOT open, because the associated data changed
+REGENERATED-BY-LAYER-2
 ```
 
 <a id="t6.5"></a>
 ### t6.5. Token string and published vectors
 
-A backend in any language MAY write connect tokens. This section and [t6.1 Private connect token data](#t6.1) to [t6.4 Verification and refusal order](#t6.4) are the whole contract; an implementation that follows them interoperates with every RocketNet server without the SDK.
+A backend in any language MAY write connect tokens. This section and [t6.1 Private connect token data](#t6.1) to [t6.6 Server keys](#t6.6) are the whole contract; an implementation that follows them interoperates with every RocketNet server without the SDK.
 
-1. The token is carried to the client, and handed to the client's connect call, as text: the 576 bytes of [t6.3 Connect token format](#t6.3) encoded in standard base64 (RFC 4648 section 4, alphabet `A-Z a-z 0-9 + /`), which is exactly 768 characters with no padding and no line breaks. A client MUST refuse a string of any other length or one that does not decode to exactly the `connect token` size of [t3 Constants and registries](#t3).
-2. Every integer in the token is little-endian. Every reserved and pad byte MUST be zero and is covered by the signature where it lies inside the signed connect data.
-3. The signature is Ed25519 (RFC 8032, pure, no context) by the backend's 64-byte secret key over the 384 bytes of the signed connect data. The private block is sealed as [t6.1 Private connect token data](#t6.1) states: X25519 ephemeral key pair, nonce the 24-byte BLAKE2b hash of the ephemeral public key then the server public key, XSalsa20-Poly1305 (crypto_box_easy). A writer MUST draw a fresh ephemeral key for every token and fresh session keys for every token; the nonce is a function of the ephemeral key, so it never repeats while the ephemeral key does not.
+1. The token is carried to the client, and handed to the client's connect call, as text: the 312 bytes of [t6.3 Connect token format](#t6.3) encoded in standard base64 (RFC 4648 section 4, alphabet `A-Z a-z 0-9 + /`), which is exactly 416 characters with no padding and no line breaks. A client MUST refuse a string of any other length or one that does not decode to exactly the `connect token` size of [t3 Constants and registries](#t3).
+2. Every integer in the token is little-endian. Every pad byte MUST be zero; the zero pad lies inside the token associated data, so the seal covers it.
+3. The private block is sealed as [t6.1 Private connect token data](#t6.1) states: XChaCha20-Poly1305 (IETF), the server key, the token nonce, the token associated data. A writer MUST draw a fresh token nonce of the `token nonce` size from a cryptographically secure random source for every token, and fresh session keys for every token. A random 192-bit nonce does not repeat under one key in any number of tokens a backend can mint.
 4. The format is versioned by the `version` constant alone. A change to any byte of the layout, the encoding or the crypto takes a new, unrelated version constant ([t3 Constants and registries](#t3)) and a new vector file; no field is ever reinterpreted under an existing version.
-5. The published known answers for this version are the version 2 connect token vector file published with this standard. Its `version` field equals the `version` constant; each vector gives every minting input, including the ephemeral secret that replaces the random draw, and the 576-byte token. A writer MUST reproduce every `token` byte for byte from its inputs. The file is generated only by the SDK's `connect_token_vectors` tool from the library's own writer and is checked against the library on every unit run, so the file and the library cannot disagree. Its keys are published test keys; a deployment MUST NOT use them.
+5. The published known answers for this version are the version 3 connect token vector file published with this standard. Its `version` field equals the `version` constant; each vector gives every minting input, including the token nonce that replaces the random draw and the server key, and the 312-byte token. A writer MUST reproduce every `token` byte for byte from its inputs. The file also gives server key derivations and server key ids of [t6.6 Server keys](#t6.6). The file is generated only by the SDK's `connect_token_vectors` tool from the library's own writer and is checked against the library on every unit run, so the file and the library cannot disagree. Its keys are published test keys; a deployment MUST NOT use them.
+
+<a id="t6.6"></a>
+### t6.6. Server keys
+
+Each server has its own server key, of the `server key` size of [t3 Constants and registries](#t3). The backend holds the key of every server it mints for; a server holds only its own. A server key that leaks lets its holder mint tokens for that one server and open the tokens minted for it, and nothing else: no other server accepts them.
+
+A backend gets a server's key in one of two ways, and MAY use both in one deployment:
+
+1. **Derived.** The backend holds one master key, of the `master key` size, from a cryptographically secure random source, and derives each server's key from it and the server's id: the server key is `crypto_generichash` (BLAKE2b) with a 32-byte output, keyed by the master key, over the message `"RKTNSKEY" ‖ server id`, where `"RKTNSKEY"` is the server key derivation label of [t3 Constants and registries](#t3) and the server id is the backend's name for that server, 1 to 64 bytes. The backend gives the derived key to the server as configuration, over a channel that meets rule 4. The master key never leaves the backend.
+2. **Registered.** The server's host draws the key itself from a cryptographically secure random source, configures its server with it, and registers it with the backend over a channel that meets rule 4. This is the form for a server the backend did not start: a player-hosted or listen server that admits players on other machines.
+
+Rules:
+
+3. The server key id is the first 8 bytes of `crypto_generichash` (BLAKE2b) with a 32-byte output and no key, over the message `"RKTNKYID" ‖ server key`, where `"RKTNKYID"` is the server key id label of [t3 Constants and registries](#t3).
+4. A channel that carries a server key MUST be confidential, integrity-protected, and authenticated in both directions: the backend MUST know which server the key belongs to, and the server's host MUST know it is talking to its own backend. A channel over the public internet MUST be TLS 1.3 whose key exchange is the hybrid post-quantum group X25519MLKEM768, refusing every other group, so that a recorded registration stays confidential if either X25519 or ML-KEM-768 is later broken. Its form is otherwise outside RN-1.
+5. A server key MUST NOT be reused for a second server, and a host MUST draw a new key for each server it creates. A server MUST refuse to start with a server key that is all zero.
+6. An endpoint that mints and connects within one process, a singleplayer game or a listen server's own client, MAY draw a server key in process and mint its own tokens with it. Those tokens are production tokens. Every client in another process, on the same machine or another, gets its token from the backend, and the host registers its server key with the backend (form 2) for those clients to be able to join.
+7. A server holds one server key. A server key is changed by creating the server again with the new key and registering it, or configuring it, before tokens are minted under it; a token minted under the old key is refused by a server holding the new one, at check 3 of [t6.4 Verification and refusal order](#t6.4), and the short token lifetime bounds how long such tokens are out.
+
+```vector t6.server-key-derivation
+input: master key 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+input: server id "server-1" (8 ASCII bytes)
+input: BLAKE2b, output 32 bytes, keyed by the master key, message "RKTNSKEY" then the server id
+REGENERATED-BY-LAYER-2
+```
+
+```vector t6.server-key-id
+input: the development server key printed under Development keys
+input: BLAKE2b, output 32 bytes, no key, message "RKTNKYID" then the server key; the first 8 bytes
+REGENERATED-BY-LAYER-2
+```
 
 <a id="t7"></a>
 ## t7. Key schedule
@@ -1129,17 +1030,10 @@ Rules:
 8. The output length of every derivation is the derived key row of
    [t7.3 Derived key sizes](#t7.3), and the key length is the BLAKE2b key row
    of [t3 Constants and registries](#t3).
-9. A verifier of a connect token MUST use strict Ed25519 verification
-   (RFC 8032) over the signed connect data of
-   [t3 Constants and registries](#t3) against the backend public key. It MUST
-   reject a signature
-   whose S component is not reduced modulo the group order, MUST reject an R
-   component or public key that is not a canonical encoding or is of small
-   order, and MUST reject a public key that does not decode to a curve point.
-   A verifier MUST test the signature equation as well as these encoding
-   checks. These checks do not establish that only one valid signature exists
-   for a message. A server MUST identify a token by its signed connect data,
-   as [t6 Connect token](#t6) specifies, rather than by its signature bytes.
+9. Not assigned in this revision. It named the strict signature
+   verification of the version 2 connect token, which carried a signature;
+   the version 3 token carries none ([t6 Connect token](#t6)). The number is
+   kept so that rule 10 keeps its number.
 10. Both endpoints MUST erase the shared secret as soon as the four keys are
     derived, MUST erase an ephemeral secret key when no handshake that needs it
     remains, and MUST erase the four keys and the token keys when the attempt
@@ -1296,21 +1190,6 @@ input: key derivation label = "RKTNSESC"
 00
 ```
 
-A signature verification vector uses a synthetic signed buffer, not a complete
-admissible connect token. It reports five one-byte booleans: acceptance
-of signature 1, acceptance of signature 2, acceptance of signature 1 after
-flipping bit 0 of message byte 0, acceptance of signature 1 after adding the
-Ed25519 group order to S, and equality of token identifiers after changing
-only the appended signature. A result of `01` is true; `00` is false.
-
-```vector t7.signature-verification
-input: signed data is 384 bytes; byte i is i modulo 256, starting at i = 0
-public key: 03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8
-signature 1: 3662e81b25c927a6da6b39d111d968ca06fec8ec3edccb94767ac50f2570114033264e762879fc1e0ce448733dd449ef0a1f70b8b7d4a56f33f82bbf4b8a930e
-signature 2: c1feb7cd2979a67e446dce907b856166f65c876623531d5e51ae737beea27912ac726e0cb3c82097a02437741cf735fbcc8e1e4ac06cd43efe22ae2dd4460608
-01 01 00 00 01
-```
-
 <a id="t8"></a>
 ## t8. Packet formats
 
@@ -1325,7 +1204,7 @@ Every integer is little-endian, every structure is packed with no padding, and e
 <a id="t8.1"></a>
 ### t8.1. Connection request packet (type 0)
 
-The connection request is not sealed. It carries the client's per-attempt salt and ephemeral key, and the signed connect data and signature taken verbatim from the connect token ([t6 Connect token](#t6)).
+The connection request is not sealed. It carries the client's per-attempt salt and ephemeral key, and the connect data taken verbatim from the connect token ([t6 Connect token](#t6)).
 
 ```
  0                   1                   2                   3
@@ -1341,10 +1220,7 @@ The connection request is not sealed. It carries the client's per-attempt salt a
 |         client ephemeral public key (bytes[32])               |
 |                              ...                              |
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-|            signed connect data (bytes[384])                   |
-|                              ...                              |
-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-|                 signature (bytes[64])                         |
+|                connect data (bytes[248])                      |
 |                              ...                              |
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 ```
@@ -1357,8 +1233,7 @@ The connection request is not sealed. It carries the client's per-attempt salt a
 | return cookie | 6 | 24 | bytes[24] | the cookie expire timestamp followed by the cookie MAC, echoed from a type 7 packet | all zero on the first request of an attempt |
 | connection salt | 30 | 8 | bytes[8] | the client's salt for this attempt | any |
 | client ephemeral public key | 38 | 32 | bytes[32] | the client's X25519 ephemeral public key | any |
-| signed connect data | 70 | 384 | bytes[384] | bytes 0 to 383 of the connect token | any |
-| signature | 454 | 64 | bytes[64] | the token's Ed25519 signature | any |
+| connect data | 70 | 248 | bytes[248] | bytes 0 to 247 of the connect token | any |
 
 <a id="t8.2"></a>
 ### t8.2. Connection denied packet (type 1)
@@ -1624,7 +1499,7 @@ The wire size of each type is the sum of its fields. The handshake types have a 
 
 | Name | Value | Unit | Composition |
 |---|---|---|---|
-| connection request packet wire size | `518` | bytes | 6 + 24 + 8 + 32 + 384 + 64 |
+| connection request packet wire size | `318` | bytes | 6 + 24 + 8 + 32 + 248 |
 | connection denied packet wire size | `34` | bytes | 6 + 4 + 8 + 16 |
 | connection challenge packet wire size | `66` | bytes | 6 + 4 + 8 + 32 + 16 |
 | connection response packet wire size | `50` | bytes | 6 + 4 + 24 + 16 |
@@ -1650,8 +1525,7 @@ input: packet type 0, filter value b7 59 01 00
 input: return cookie 24 zero bytes
 input: connection salt bytes 30 31 32 33 34 35 36 37
 input: client ephemeral public key bytes 20 to 3f
-input: signed connect data byte i is i, for i 0 to 383
-input: signature byte i is ff minus i, for i 0 to 63
+input: connect data byte i is i, for i 0 to 247
 00 00 b7 59 01 00 00 00 00 00 00 00 00 00 00 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 30 31
 32 33 34 35 36 37 20 21 22 23 24 25 26 27 28 29
@@ -1671,20 +1545,7 @@ aa ab ac ad ae af b0 b1 b2 b3 b4 b5 b6 b7 b8 b9
 ba bb bc bd be bf c0 c1 c2 c3 c4 c5 c6 c7 c8 c9
 ca cb cc cd ce cf d0 d1 d2 d3 d4 d5 d6 d7 d8 d9
 da db dc dd de df e0 e1 e2 e3 e4 e5 e6 e7 e8 e9
-ea eb ec ed ee ef f0 f1 f2 f3 f4 f5 f6 f7 f8 f9
-fa fb fc fd fe ff 00 01 02 03 04 05 06 07 08 09
-0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17 18 19
-1a 1b 1c 1d 1e 1f 20 21 22 23 24 25 26 27 28 29
-2a 2b 2c 2d 2e 2f 30 31 32 33 34 35 36 37 38 39
-3a 3b 3c 3d 3e 3f 40 41 42 43 44 45 46 47 48 49
-4a 4b 4c 4d 4e 4f 50 51 52 53 54 55 56 57 58 59
-5a 5b 5c 5d 5e 5f 60 61 62 63 64 65 66 67 68 69
-6a 6b 6c 6d 6e 6f 70 71 72 73 74 75 76 77 78 79
-7a 7b 7c 7d 7e 7f ff fe fd fc fb fa f9 f8 f7 f6
-f5 f4 f3 f2 f1 f0 ef ee ed ec eb ea e9 e8 e7 e6
-e5 e4 e3 e2 e1 e0 df de dd dc db da d9 d8 d7 d6
-d5 d4 d3 d2 d1 d0 cf ce cd cc cb ca c9 c8 c7 c6
-c5 c4 c3 c2 c1 c0
+ea eb ec ed ee ef f0 f1 f2 f3 f4 f5 f6 f7
 ```
 
 ```vector t8.denied
@@ -2254,7 +2115,7 @@ types, and the response padding are:
 
 | Name | Value | Unit | Kind | Defined in |
 |---|---|---|---|---|
-| receive connection request wire size | `518` | bytes | size | [t8 Packet formats](#t8) |
+| receive connection request wire size | `318` | bytes | size | [t8 Packet formats](#t8) |
 | receive connection denied wire size | `34` | bytes | size | [t8 Packet formats](#t8) |
 | receive connection challenge wire size | `66` | bytes | size | [t8 Packet formats](#t8) |
 | receive connection response wire size | `50` | bytes | size | [t8 Packet formats](#t8) |
@@ -2500,7 +2361,7 @@ a0 8b 69 ab 93 07 a5 3c d6 12 02 ef 36 28 1b a1
 The client is in exactly one of the states of the table below. A state number is signed: a negative state is how the last attempt or connection ended, and a non-negative state is a state the client acts in.
 
 1. A client MUST be created in disconnected (0) and MUST hold no connect token at creation. A connect token MUST be accepted only in disconnected (0) or in a negative state once any retiring transport from the ended attempt has finished stopping. In every positive state, or while a retiring transport has not finished stopping, a connect token MUST be ignored and the state MUST NOT change.
-2. An accepted connect token MUST perform the per-connection reset of [t13 Session: keep-alive, timeout, disconnect, slot reset](#t13) and MUST be checked before any packet is sent. The token is invalid when its address flags name no family or set any bit above the two family flags, when its create timestamp is later than its expire timestamp, when its timeout seconds is zero or negative, or when its version is not the version of [t3 Constants and registries](#t3), or when the token's zero pad or the signed connect data's zero pad is not all zero. An invalid token MUST put the client in invalid connect token (-6). A token whose expire timestamp is not later than the current time MUST put the client in connect token expired (-7). Neither check sends a packet. A token that passes both checks and names a flagged address, IPv4 or IPv6, whose port is 0 can reach no server: the client MUST refuse it at connect, before any packet, and stays in disconnected (0); the reference implementation's connect returns `ROCKETNET_STATUS_CONNECT_TOKEN_PORT_ZERO` when no earlier refusal at connect applies. In a build without the development flag, a token sealed to the development server key is refused first ([t19.2 Development keys](#t19.2) rule 2), with the same silence and the same state.
+2. An accepted connect token MUST perform the per-connection reset of [t13 Session: keep-alive, timeout, disconnect, slot reset](#t13) and MUST be checked before any packet is sent. The token is invalid when its address flags name no family or set any bit above the two family flags, when its create timestamp is later than its expire timestamp, when its timeout seconds is zero or negative, or when its version is not the version of [t3 Constants and registries](#t3), a token of an earlier version included, or when the connect data's zero pad is not all zero. An invalid token MUST put the client in invalid connect token (-6). A token whose expire timestamp is not later than the current time MUST put the client in connect token expired (-7). Neither check sends a packet. A token that passes both checks and names a flagged address, IPv4 or IPv6, whose port is 0 can reach no server: the client MUST refuse it at connect, before any packet, and stays in disconnected (0); the reference implementation's connect returns `ROCKETNET_STATUS_CONNECT_TOKEN_PORT_ZERO` when no earlier refusal at connect applies. In a build without the development flag, a token whose server key id is the id of the development server key is refused first ([t19.2 Development keys](#t19.2) rule 2), with the same silence and the same state.
 3. An accepted token MUST select one server address for the whole attempt: the IPv6 address when its flag is set and the client's host can open an IPv6 socket; otherwise the IPv4 address when its flag is set; otherwise the IPv6 address. A host that cannot open a socket of the selected family MUST NOT send to it. When the token names both families and the client's socket for the selected IPv6 address is refused, at open or at connect, for any reason but a want of memory, the client MUST open a socket for the IPv4 address on the same transport and connect it before it treats that transport as refused; when that socket is granted, the IPv4 address is the server address for the attempt and nothing races. A refusal for want of memory on either family ends the attempt. When the token names both families and the host can use both, the selected address is the IPv6 address and the client MUST also dial the IPv4 address, from a socket of its own opened with the connect, and send each requesting cookie (1) packet to both addresses until the first valid connection cookie arrives. Only this stateless stage races: that first cookie commits the attempt to the family it arrived on, the committed family's address is the server address for the rest of the attempt, the client MUST send its connection request only to that family, and it MUST close the other family's socket. A packet from the other family's address after the commit, a late cookie included, MUST be dropped and counted as from a foreign source. The token's lifetime and timeout bound the attempt as for one address. With one family named, or one family usable, the choice is the single address exactly as above.
 4. An attempt MUST begin with a fresh connection salt and a fresh ephemeral keypair. The handshake and session sending sequences MUST start at one and MUST NOT be reset within the attempt.
 5. The client MUST enter requesting cookie (1), sending connection request (2), sending connection response (3) and connected (4) in that order, each at most once per attempt.
@@ -2762,21 +2623,21 @@ The server turns a connection request into an encryption mapping, and a connecti
 
 1. On a connection request, a server MUST apply the checks below in the order given, and MUST stop at the first that refuses.
 2. A server MUST ignore a request whose size is not the request wire size, counting `CONNECTION_REQUEST_WRONG_SIZE`.
-3. A server MUST then ignore a request from a source address that is already connected, counting `CONNECTION_REQUEST_ALREADY_CONNECTED`. A request from a source address that holds a mapping without a connected slot, and whose connection salt or token identifier matches the mapping's, MUST be answered with that mapping's stored connection challenge packet, byte-identical, counting `CONNECTION_REQUEST_CHALLENGE_RESENT`, and it MUST NOT create a second mapping or derive new keys for that address. Only a request whose connection salt matches the mapping's refreshes the mapping's half-open idle deadline ([t17 Timing and defaults](#t17) rule 4). A request from that address whose connection salt and token identifier both differ from the mapping's is a new attempt: it MUST go through every later rule, and it MUST be refused, counting `CONNECTION_REQUEST_TOKEN_ALREADY_USED`, when its token identifier is bound to any source address, its own included. Only once it has passed every check, its signature verified, does it replace the half-open mapping: the server releases that mapping's request claim, removes it, and creates the new mapping in its place, which needs no free mapping slot. A refused request leaves the half-open mapping as it was. A mapping with a connected slot is never replaced.
+3. A server MUST then ignore a request from a source address that is already connected, counting `CONNECTION_REQUEST_ALREADY_CONNECTED`. A request from a source address that holds a mapping without a connected slot, and whose connection salt or token identifier matches the mapping's, MUST be answered with that mapping's stored connection challenge packet, byte-identical, counting `CONNECTION_REQUEST_CHALLENGE_RESENT`, and it MUST NOT create a second mapping or derive new keys for that address. Only a request whose connection salt matches the mapping's refreshes the mapping's half-open idle deadline ([t17 Timing and defaults](#t17) rule 4). A request from that address whose connection salt and token identifier both differ from the mapping's is a new attempt: it MUST go through every later rule, and it MUST be refused, counting `CONNECTION_REQUEST_TOKEN_ALREADY_USED`, when its token identifier is bound to any source address, its own included. Only once it has passed every check, its sealed block opened, does it replace the half-open mapping: the server releases that mapping's request claim, removes it, and creates the new mapping in its place, which needs no free mapping slot. A refused request leaves the half-open mapping as it was. A mapping with a connected slot is never replaced.
 4. A server MUST then ignore a request whose version is not the protocol version, and then one whose protocol id is not the server's.
 5. A server MUST then refuse a token whose expire timestamp is not later than the server's current time, counting `CONNECTION_REQUEST_TOKEN_EXPIRED`, and then a token whose create timestamp is more than the creation skew after the server's current time, counting `CONNECTION_REQUEST_TOKEN_CREATED_IN_FUTURE`. Such a token MUST NOT be answered. A server places no limit on a token's lifetime.
-6. A server MUST then ignore a request whose timeout is zero or negative, then one whose address flags name no family or set a bit above bit 1, then one whose signed connect data has a zero pad that is not all zero, counting `CONNECTION_REQUEST_WRONG_VERSION` ([t6.4 Verification and refusal order](#t6.4)), then one whose token address of the family the request arrived on (a v4-mapped source is IPv4) is not one this server advertises, the token's other-family address unread with one exception: a request arriving on IPv4 whose token sets no IPv4 flag is checked against the token's IPv6 address when that address is IPv4-mapped, taken as the IPv4 address it maps; and then one whose server public key is not this server's. It MUST NOT answer a request that rules 2, 4, 5 or 6 refuse. A server advertises exactly the addresses it was created with, one for each family it serves, and a token address matches only when it equals one of them, port included: a server created at a family's wildcard advertises that wildcard, and accepts a token naming the loopback only when the loopback is an address it was created with.
-7. A server MUST require a valid return cookie before any asymmetric work, and MUST answer a request without one, with a forged one, or with an expired one with a fresh connection cookie packet, at most one to each source address and port per update, checked before the cookie is computed. A request owed a cookie past that limit MUST be ignored, unanswered; it is counted once, by the counter of its cookie (`CONNECTION_REQUEST_NO_COOKIE`, `CONNECTION_REQUEST_COOKIE_DID_NOT_VERIFY` or `CONNECTION_REQUEST_COOKIE_EXPIRED`), and the refusal itself MUST be counted as `CONNECTION_REQUEST_COOKIE_REPLY_WITHHELD`, which is outside the request family. The client sends again at its send rate. The limit does not spend the handshake work budget of rule 8, does not refuse a request with a valid cookie, and MUST be reset at the start of each update. A server MUST NOT limit the cookie packets of one update in all below the connection requests that update processes. A server MUST hold the per-source limit in memory sized at creation that no source can grow: it MAY keep one bit per index of a keyed hash of the source address and port, the key drawn at server creation and kept secret, so that a collision refuses another source for that update only and cannot be aimed; such a bitmap SHOULD hold at least the cookie reply source bitmap policy value of bits for each connection request one update can process, so that a collision refuses an honest source with probability at most the reciprocal of that value. The value is a chosen bound, not a measured optimum.
-8. A server MUST check the per-update handshake work budget after the cheap rungs of rule 9 and immediately before the signature verify of rule 10, and MUST refuse, unanswered, a request that reaches that check when the budget is spent, counting `CONNECTION_REQUEST_HANDSHAKE_BUDGET_EXCEEDED`. Only a request that reaches the check spends budget; a request refused by an earlier rung spends none.
-9. A server MUST apply the cheap rungs below in the order given, before it verifies the signature in rule 10, and MUST stop at the first that refuses:
+6. A server MUST then ignore a request whose timeout is zero or negative, then one whose address flags name no family or set a bit above bit 1, then one whose connect data has a zero pad that is not all zero, counting `CONNECTION_REQUEST_WRONG_VERSION` ([t6.4 Verification and refusal order](#t6.4)), then one whose token address of the family the request arrived on (a v4-mapped source is IPv4) is not one this server advertises, the token's other-family address unread with one exception: a request arriving on IPv4 whose token sets no IPv4 flag is checked against the token's IPv6 address when that address is IPv4-mapped, taken as the IPv4 address it maps; and then one whose server key id is not the id of this server's key, counting `CONNECTION_REQUEST_WRONG_SERVER_KEY`. It MUST NOT answer a request that rules 2, 4, 5 or 6 refuse. A server advertises exactly the addresses it was created with, one for each family it serves, and a token address matches only when it equals one of them, port included: a server created at a family's wildcard advertises that wildcard, and accepts a token naming the loopback only when the loopback is an address it was created with.
+7. A server MUST require a valid return cookie before it opens a sealed block or does any asymmetric work, and MUST answer a request without one, with a forged one, or with an expired one with a fresh connection cookie packet, at most one to each source address and port per update, checked before the cookie is computed. A request owed a cookie past that limit MUST be ignored, unanswered; it is counted once, by the counter of its cookie (`CONNECTION_REQUEST_NO_COOKIE`, `CONNECTION_REQUEST_COOKIE_DID_NOT_VERIFY` or `CONNECTION_REQUEST_COOKIE_EXPIRED`), and the refusal itself MUST be counted as `CONNECTION_REQUEST_COOKIE_REPLY_WITHHELD`, which is outside the request family. The client sends again at its send rate. The limit does not spend the handshake work budget of rule 8, does not refuse a request with a valid cookie, and MUST be reset at the start of each update. A server MUST NOT limit the cookie packets of one update in all below the connection requests that update processes. A server MUST hold the per-source limit in memory sized at creation that no source can grow: it MAY keep one bit per index of a keyed hash of the source address and port, the key drawn at server creation and kept secret, so that a collision refuses another source for that update only and cannot be aimed; such a bitmap SHOULD hold at least the cookie reply source bitmap policy value of bits for each connection request one update can process, so that a collision refuses an honest source with probability at most the reciprocal of that value. The value is a chosen bound, not a measured optimum.
+8. A server MUST check the per-update handshake work budget after the cheap rungs of rule 9 and immediately before the open of rule 10, and MUST refuse, unanswered, a request that reaches that check when the budget is spent, counting `CONNECTION_REQUEST_HANDSHAKE_BUDGET_EXCEEDED`. Only a request that reaches the check spends budget; a request refused by an earlier rung spends none.
+9. A server MUST apply the cheap rungs below in the order given, before it opens the sealed block in rule 10, and MUST stop at the first that refuses:
     1. Ignore, unanswered, a request whose token identifier is bound to a different source address, counting `CONNECTION_REQUEST_TOKEN_ALREADY_USED`.
-    2. Ignore, unanswered, a request when the failed-signature budget of the current window is spent and the source has a recorded failure in that window, counting `CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT`. A source with no recorded failure in the window is not refused by that budget ([t17 Timing and defaults](#t17) item 12).
+    2. Ignore, unanswered, a request when the failed-verification budget of the current window is spent and the source has a recorded failure in that window, counting `CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT`. A source with no recorded failure in the window is not refused by that budget ([t17 Timing and defaults](#t17) item 12).
     3. Ignore, unanswered, a request whose token identifier carries a live request claim held by a different source address, counting `CONNECTION_REQUEST_TOKEN_ALREADY_USED`.
-    4. Ignore, unanswered, a request that finds no free encryption mapping slot before the signature, seal and keypair rungs run, counting `CONNECTION_REQUEST_COULD_NOT_ADD_MAPPING` and `MAPPING_TABLE_FULL`.
+    4. Ignore, unanswered, a request that finds no free encryption mapping slot before the open and keypair rungs run, counting `CONNECTION_REQUEST_COULD_NOT_ADD_MAPPING` and `MAPPING_TABLE_FULL`.
     5. Ignore, unanswered, a request whose token identifier finds no free or expired slot in the request-claim table, counting `CONNECTION_REQUEST_CLAIM_TABLE_FULL`.
     6. Ignore, unanswered, a request whose token identifier a request earlier in the same update had verified and that rule 10 then refused because its client id already held a slot, or that rule 11 denied because no slot was free, counting that earlier refusal's counter (`CONNECTION_REQUEST_CLIENT_ID_ALREADY_CONNECTED` or `CONNECTION_REQUEST_NO_SLOTS`). A server MUST remember those token identifiers in memory sized at creation for the largest handshake work budget (one for each verification an update can make), and MUST forget them at the start of each update, so that one token costs at most one verification an update and its next update's request is verified again. With a work budget of one, such a token's first request in each update can still take that update's only verification; a budget of two or more leaves the rest to other requests.
-The claim is checked, without being recorded, before the signature; the first request whose signature verifies records the claim for its source address before any seal or keypair work, so a request whose signature fails records nothing; the claim ends at the handshake deadline, when its half-open mapping is removed before that deadline (rule 14), when processing the request refuses it without retaining a mapping, or when a response binds the token ([t17 Timing and defaults](#t17) item 13). A client refused as `CONNECTION_REQUEST_TOKEN_ALREADY_USED` recovers by retrying from its own address within its token timeout once the claim is gone.
-10. A server MUST verify the signed connect data before opening the sealed private block, MUST open it only with the keypair its public key names, and MUST ignore a request whose sealed fields disagree with the signed fields or whose client id already holds a slot.
+The claim is checked, without being recorded, before the open; the first request whose sealed block opens records the claim for its source address before any keypair work, so a request whose seal does not open records nothing; the claim ends at the handshake deadline, when its half-open mapping is removed before that deadline (rule 14), when processing the request refuses it without retaining a mapping, or when a response binds the token ([t17 Timing and defaults](#t17) item 13). A client refused as `CONNECTION_REQUEST_TOKEN_ALREADY_USED` recovers by retrying from its own address within its token timeout once the claim is gone.
+10. A server MUST open the sealed private block with its own server key, the token nonce and the token associated data ([t6.1 Private connect token data](#t6.1)), MUST ignore a request whose sealed block does not open, counting `CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK`, and MUST ignore a request whose client id already holds a slot.
 11. A server MUST deny, with a connection denied packet sealed under the handshake server-to-client key, a request that finds no free slot, and MUST NOT create a mapping for it.
 12. A server MUST generate a fresh session nonce and ephemeral keypair for each mapping, MUST derive the connection keys, MUST erase the ephemeral secret, and MUST store the connection challenge in the mapping so that a repeat is byte-identical. A request whose client ephemeral public key the derivation reports as a small-order point ([t7 Key schedule](#t7) rule 5) MUST be ignored, unanswered, counting `CONNECTION_REQUEST_SMALL_ORDER_KEY`, and recorded against its source as a failure ([t17 Timing and defaults](#t17) item 12).
 13. A connection response MUST be processed only after it has opened under the mapping's handshake client-to-server key. A server MUST bind the token identifier to the source address at that point, MUST ignore a response when the source address or the client id already holds a slot, MUST deny one that finds no free slot, MUST ignore, without denying, one whose free slots are all still held under [t13.4 Slot reset](#t13.4), counting `CONNECTION_RESPONSE_NO_SLOTS`, the counter a denial uses, and otherwise MUST assign a slot, mark the client unconfirmed, and send the first keep-alive. A held slot counts as free for rule 11 and for the denial of this rule.
@@ -2791,7 +2652,7 @@ The policy values of this section are below.
 | Name | Value | Unit |
 |---|---|---|
 | token creation skew | `30` | seconds |
-| failed-signature source table | `64` | sources |
+| failed-verification source table | `64` | sources |
 | cookie reply source bitmap | `16` | bits per connection request one update can process |
 
 The cookie lifetime, the cookie key rotation period and the used-token history
@@ -2806,7 +2667,7 @@ The reference implementation sizes its mapping table at 2 x max_clients
 entries. The handshake
 deadline is the server configuration field of
 [t2.3 Configuration surface](#t2.3). The handshake work budget, the
-failed-signature budget and window, and the half-open idle deadline are rows of
+failed-verification budget and window, and the half-open idle deadline are rows of
 [t17 Timing and defaults](#t17).
 
 The cookie MAC of the connection cookie packet
@@ -2850,17 +2711,17 @@ list is ignored in that state.
 | no mapping | request | size, version or protocol id check fails | ignore, count the reason | no mapping |
 | no mapping | request | token expired | ignore, count | no mapping |
 | no mapping | request | token created in the future | ignore, count | no mapping |
-| no mapping | request | timeout, address flags, signed zero pad, advertised address or server key check fails | ignore, count the reason | no mapping |
+| no mapping | request | timeout, address flags, connect data zero pad, advertised address or server key id check fails | ignore, count the reason | no mapping |
 | no mapping | request | cookie absent, forged or expired; one already sent to this source address and port this update | ignore, count the cookie's reason and `CONNECTION_REQUEST_COOKIE_REPLY_WITHHELD` | no mapping |
 | no mapping | request | cookie absent, forged or expired | send a fresh cookie packet | no mapping |
 | no mapping | request | token used from another address | ignore, count | no mapping |
-| no mapping | request | failed-signature budget spent and the source has a recorded failure in the window | ignore, count | no mapping |
+| no mapping | request | failed-verification budget spent and the source has a recorded failure in the window | ignore, count | no mapping |
 | no mapping | request | token claimed from another address until the handshake deadline or its half-open mapping's removal | ignore, count | no mapping |
 | no mapping | request | encryption mapping table full | ignore, count | no mapping |
 | no mapping | request | request-claim table full | ignore, count | no mapping |
 | no mapping | request | token refused this update for a client id connected or no free slot | ignore, count that reason | no mapping |
 | no mapping | request | handshake work budget spent | ignore, count | no mapping |
-| no mapping | request | signature, seal, private zero pad or sealed-field check fails | ignore, count | no mapping |
+| no mapping | request | sealed block does not open | ignore, count | no mapping |
 | no mapping | request | client id connected | ignore, count | no mapping |
 | no mapping | request | no free slot | send connection denied | no mapping |
 | no mapping | request | client ephemeral public key is a small-order point | ignore, count, record a failure against the source | no mapping |
@@ -2926,7 +2787,7 @@ input: an empty receive replay state, so the ack block is the minimum
 
 ```vector t12.token-created-in-future
 input: the request of [t8 Packet formats](#t8)
-input: signed create timestamp 1756166431, expire 1756166700, server time 1756166400
+input: token create timestamp 1756166431, expire 1756166700, server time 1756166400
 input: the return cookie is valid for the source and connection salt
 00 00 b7 59 01 00 03 f9 ac 68 00 00 00 00 0f b2
 b2 8f 32 db d6 c9 eb 36 4f 57 74 86 f3 e9 53 41
@@ -2965,7 +2826,7 @@ ab e7 ca c7 63 04
 
 ```vector t12.token-expired
 input: the request of [t8 Packet formats](#t8)
-input: signed create timestamp 1756166300, expire 1756166350, server time 1756166400
+input: token create timestamp 1756166300, expire 1756166350, server time 1756166400
 input: the return cookie is valid for the source and connection salt
 00 00 b7 59 01 00 03 f9 ac 68 00 00 00 00 0f b2
 b2 8f 32 db d6 c9 eb 36 4f 57 74 86 f3 e9 53 41
@@ -3617,17 +3478,17 @@ an input ([t1.4 Conventions](#t1.4)).
     MUST apply [RN-2 m9 Acknowledgement mapping, resend and send budget](MESSAGES.md#m9).
     RN-1 alone does not retransmit application payloads.
 11. A server MUST enforce the handshake work budget after the cheap refusals
-    of a connection request and immediately before its signature verification,
+    of a connection request and immediately before it opens the token's sealed block,
     and MUST charge it only for a request that reaches that point. A request
     past the budget MUST be refused with no reply and counted as a refusal.
     The budget MUST be reset at the start of each update. The cheap refusals
     include the repeat of a token refused earlier in the update past the
     verification ([t12 Handshake: server](#t12) rule 9 item 6), which
     spends none of it.
-12. A server MUST apply the failed-signature budget before the signature
-    verification. This budget MUST identify a source by its host address,
-    excluding its port. Once the failed-signature budget is spent, a request
-    from a source that has already failed in the current failed-signature window
+12. A server MUST apply the failed-verification budget before it opens the
+    token's sealed block (the verification). This budget MUST identify a source by its host address,
+    excluding its port. Once the failed-verification budget is spent, a request
+    from a source that has already failed in the current failed-verification window
     MUST be refused before verification and counted as a refusal. While that
     budget remains, the source's earlier failure MUST NOT by itself refuse
     another verification attempt. The budget MUST NOT refuse a
@@ -3635,18 +3496,17 @@ an input ([t1.4 Conventions](#t1.4)).
     the budget is spent and the server can record no further sources; the
     verifications such requests cost are bounded by the handshake work budget
     of item 11.
-    A request whose signature verifies and that is then refused because its
-    sealed private block does not open, its sealed fields disagree with the
-    signed fields, or its client ephemeral key is a small-order point MUST be
-    recorded against its source as a failure, exactly as a failed
-    verification is. A request refused because its client id already holds a
+    A request whose sealed block does not open is a failed verification. A
+    request whose sealed block opens and that is then refused because its
+    client ephemeral key is a small-order point MUST be recorded against its
+    source as a failure, exactly as a failed verification is. A request refused because its client id already holds a
     slot, or denied because the server is full, MUST NOT be recorded; its
     token is instead refused before verification for the rest of that update
     ([t12 Handshake: server](#t12) rule 9 item 6), so it costs at most one verification an
     update.
 13. A server MUST refuse a request whose token identifier is claimed by a
     different source address, and one that finds no free
-    encryption mapping slot, before any signature, seal or keypair work. The
+    encryption mapping slot, before any open or keypair work. The
     first valid request for a token records its claim for the source address;
     the claim ends at the handshake deadline, when its half-open mapping is
     removed before that deadline, when a response binds the token, or
@@ -3662,15 +3522,15 @@ The values this section introduces are:
 |---|---|---|---|
 | send rate | `10` | hertz | the handshake retransmission and keep-alive rate, one value for client and server |
 | half-open idle deadline | `10` | seconds | a half-open mapping with no matching request from its address for this long is discarded |
-| handshake work budget | `16` | requests per update | default connection requests one server takes to the signature verification in one update |
-| failed-signature budget | `90` | failed verifications per window | default failed Ed25519 verifications, and refusals recorded as failures by item 12, one server takes in one failed-signature window |
-| failed-signature window | `10` | seconds | the period over which the failed-signature budget is counted |
+| handshake work budget | `16` | requests per update | default connection requests one server takes to the verification, the open of the sealed block, in one update |
+| failed-verification budget | `90` | failed verifications per window | default failed verifications (sealed blocks that do not open), and refusals recorded as failures by item 12, one server takes in one failed-verification window |
+| failed-verification window | `10` | seconds | the period over which the failed-verification budget is counted |
 
 The timing defaults of one implementation are, in this order, the send rate,
 handshake deadline, half-open idle deadline, cookie lifetime, cookie key
 rotation, server redundant disconnect packets, client redundant disconnect
-packets, ack debt threshold, handshake work budget, failed-signature budget and
-failed-signature window. Each default is written as an unsigned 64-bit
+packets, ack debt threshold, handshake work budget, failed-verification budget and
+failed-verification window. Each default is written as an unsigned 64-bit
 little-endian integer; a real default is truncated to its integer part. The
 vector is their concatenation:
 
@@ -3718,6 +3578,14 @@ input: the timing defaults above, in the order stated, each as a little-endian u
 7. An implementation MAY add counters. An implementation MUST implement every
    counter in the registry below, in the family stated, and MUST NOT omit a
    reason the registry names.
+
+Two rows of the registry are retired in this revision:
+`CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY` and
+`CONNECTION_REQUEST_SEALED_MISMATCH`. The version 3 connect token carries no
+signature and no private copy of a public field, so neither condition exists.
+Each keeps its index, by rule 4, and MUST stay zero; a test names each and
+asserts it. A sealed block that does not open is
+`CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK`.
 
 The registry of counters, in index order, is:
 
@@ -3876,7 +3744,7 @@ The registry of counters, in index order, is:
 | `MESSAGE_SEND_STORE_FULL` | `refusal` | `none` |
 | `MESSAGE_SEND_QUEUE_FULL` | `refusal` | `none` |
 | `CONNECTION_REQUEST_HANDSHAKE_BUDGET_EXCEEDED` | `refusal` | `CONNECTION_REQUEST_RECEIVED` |
-| `CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT` | `refusal` | `CONNECTION_REQUEST_RECEIVED` |
+| `CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT` | `refusal` | `CONNECTION_REQUEST_RECEIVED` |
 | `MESSAGE_UNRELIABLE_DELIVERY_FULL` | `refusal` | `none` |
 | `MESSAGE_UNRELIABLE_SEND_FAILED` | `refusal` | `none` |
 | `MESSAGE_DUPLICATE` | `path_loss` | `none` |
@@ -4244,21 +4112,23 @@ the property its row names.
 
 | Property | Mechanism |
 |---|---|
-| Only backend-authorized clients connect | Ed25519 signature, verified before the sealed block is opened |
-| Session keys confidential in transit | sealed to the server's public key |
+| Only backend-authorized clients connect | XChaCha20-Poly1305 seal under the server's own server key; the open is the authorization ([t6.4 Verification and refusal order](#t6.4)) |
+| Session keys confidential in transit | sealed under the server key, a 256-bit symmetric key; no elliptic curve stands between a recorded handshake and the session keys |
 | Client identity hidden from observers | client id inside the sealed block |
-| Token fields unmodifiable | signature over the whole signed buffer |
-| No asymmetric work for a spoofed source | MAC cookie before any signature verification |
+| Token fields unmodifiable | every public field is AEAD associated data of the seal |
+| A token for one server is refused by every other | one server key per server, never shared; the key id check, then the open |
+| No downgrade to an earlier token | one version accepted; an earlier version is refused at the first check, never interpreted |
+| No token work for a spoofed source | MAC cookie before the open of the sealed block and before any asymmetric work |
 | No slot for a client that is not there | challenge answered from the claimed address before any slot |
 | Packet type and salt unmodifiable | AEAD associated data |
 | Packet replay refused | per-phase, per-direction sequence window; the sequence is the nonce |
-| Token reuse from another address refused while its binding is held | used-token history keyed on a hash of the signed data; a full history replaces its oldest live binding ([t12 Handshake: server](#t12)) |
+| Token reuse from another address refused while its binding is held | used-token history keyed on a hash of the connect data; a full history replaces its oldest live binding ([t12 Handshake: server](#t12)) |
 | An on-path replay of a first request cannot hold a token past its mapping | the request claim is released with its half-open mapping; the claim window is min(handshake deadline, half-open idle deadline), and a refused client retries from its own address within its token timeout |
 | Working keys are scoped to one connection | keys derived per connection from a fresh salt and a fresh session nonce; teardown erases the keys |
 | No response larger than what provoked it | the amplification table, re-checked whenever any size changes |
 | One source draws a bounded number of cookies | per update, at most one cookie to each source address and port, held in memory sized at creation ([t12 Handshake: server](#t12) rule 7); a flood of distinct sources draws at most one cookie per request the update processes, each smaller than its request |
-| Recorded session traffic resists later compromise of long-term keys | ephemeral X25519 exchange; ephemeral and shared secrets erased after derivation, and session keys erased at teardown |
-| A compromised server mints nothing | servers hold no signing key |
+| Recorded session traffic resists later compromise of long-term keys | ephemeral X25519 exchange; ephemeral and shared secrets erased after derivation, and session keys erased at teardown. The session keys are keyed by the token keys ([t7 Key schedule](#t7)), which only the server key opens, so a weakness in X25519 alone opens no recorded session |
+| A compromised server mints only for itself | each server holds only its own server key; a leaked key admits tokens to that one server, and the master key never leaves the backend |
 
 <a id="t19.1"></a>
 ### t19.1. Amplification
@@ -4284,7 +4154,7 @@ answered traffic, never an amplifier.
 
 | Name | Value | Unit | Meaning |
 |---|---|---|---|
-| connection request wire size | `518` | bytes | the whole connection request packet |
+| connection request wire size | `318` | bytes | the whole connection request packet |
 | connection cookie wire size | `38` | bytes | the answer to a request without a valid cookie |
 | connection challenge wire size | `66` | bytes | a fresh or resent connection challenge |
 | connection response wire size | `50` | bytes | the whole connection response packet |
@@ -4304,7 +4174,7 @@ an address whose mapping a request with a valid cookie created.
 
 ```vector t19.amplification
 input: each row's packet type (u8) and wire size (u16), in the rows' order
-00 06 02 07 26 00 02 42 00 03 32 00 04 29 00 01
+00 3e 01 07 26 00 02 42 00 03 32 00 04 29 00 01
 22 00
 ```
 
@@ -4313,30 +4183,23 @@ The connection probe of [t8.13 Connection probe packet (type 9)](#t8.13) is the 
 <a id="t19.2"></a>
 ### t19.2. Development keys
 
-The published development key is a fixed backend signing key. Its public half
-is `ROCKETNET_DEV_BACKEND_PUBLIC_KEY`. Its signing secret is also published for
-development use, so anyone can mint a token a server using that key accepts.
-It exists so a first wiring works without a
-backend, and it MUST NOT be load-bearing in production. A server still
-generates its own keypair, and a development token still needs a nonzero
-protocol id.
+The published development key is a fixed server key. It is printed below
+for development use, so anyone can mint a token a server using it accepts and
+open every token sealed under it. It exists so a first wiring works without a
+backend, and it MUST NOT be load-bearing in production. A development token
+still needs a nonzero protocol id.
 
-The development keys of this revision are printed here. Their secret halves
-are compiled into a development build only, and a build without the
-development flag refuses the keys (rule 2).
+The development key of this revision is printed here. It is compiled into a
+development build only, and a build without the development flag refuses it
+(rule 2).
 
-* The development backend signing key is the Ed25519 key expanded from the
-  seed `75 29 02 15 e1 ff 4d f2 09 92 57 8a 22 3c 7c d4 63 b9 a2 7c f8 3a a7 1c 7a 16 93 1c 01 9b 7c 30`.
-  Its public key is
-  `b0 ab 03 b3 e2 6e f1 7c 72 e3 bd 99 29 a5 b4 bf 48 bd ba 50 57 3f 1b 8d 08 4a 08 d8 58 bd 24 2c`.
-* The development server secret key is the X25519 secret key
-  `6f fb 8f 73 37 ec 37 76 97 f5 68 de 31 18 d8 39 59 56 0b 25 92 8d 22 70 7b a2 29 75 89 d0 8b 97`.
-  Its public key is
-  `3d 24 90 88 9d 37 4c 29 6f ab 1d 57 70 cb 71 47 6a 06 f7 4e f2 f2 54 0c f2 21 5f 76 14 f4 80 1c`.
+* The development server key is
+  `d7 80 35 84 ca 62 86 1b 1f 23 22 1b c1 c0 ac de b0 48 17 51 11 ea 1b da 15 4f 74 8e 65 08 4e 80`.
+  Its server key id is the output of the server key id vector of
+  [t6.6 Server keys](#t6.6).
 
-The frozen connect token of [t6 Connect token](#t6) is signed with the
-development backend signing key and sealed to the development server public
-key.
+The frozen connect token of [t6 Connect token](#t6) is sealed under the
+development server key.
 
 1. A development key MUST NOT be used unless a deployment configured it
    explicitly. An endpoint whose configuration supplies no key MUST NOT inherit
@@ -4344,15 +4207,16 @@ key.
 2. An implementation MUST refuse an endpoint that would use a development key
    when it is compiled without the development flag, and MUST NOT allow
    configuration alone to override that refusal. A server refuses when it
-   starts, and a client refuses a token sealed to the development server key
-   at connect, before any packet. The published test filter is refused at
+   starts, and a client refuses a token whose server key id is the
+   development server key's id at connect, before any packet. The published test filter is refused at
    create ([t2.3 Configuration surface](#t2.3)).
 3. Every start that uses a development key MUST log a warning, at warn level or
    louder, saying the keys are public and not for production. A server logs it
-   from its own keys; a client logs it when its token's server key is a
-   development key.
-4. An implementation MUST NOT accept the development backend public key when a
-   deployment supplies its own backend public key.
+   from its own key; a client logs it when its token's server key id is the
+   development server key's id.
+4. A server holds one server key. A server configured with its own key MUST
+   NOT accept a token sealed under the development server key: it fails the
+   key id check and the open, as a token for any other server does.
 5. Nothing else is relaxed. A development connection runs the same handshake,
    cookie exchange, address validation, sealing, key derivation, replay
    protection and erasure as a production connection.
@@ -4374,9 +4238,9 @@ its backend issues tokens, not in how its servers parse packets.
 An implementation conforms to RN-1 when it produces and accepts the exact binary
 formats the sections specify, performs the processing steps in the order given,
 and holds the key inventory of [t2 Architecture and key inventory](#t2); in
-particular, no secret shared between a backend and a server beyond the keyed
-prefilter magic of [t5 Prefilter header](#t5), and signature verification before
-the sealed block is trusted.
+particular, one server key per server, shared with the backend and no one
+else, and the open of the sealed block, under that key with the public fields
+as associated data, before any byte of the token is trusted.
 
 <a id="t20.1"></a>
 ### t20.1. Conformance classes
@@ -4391,8 +4255,8 @@ role and the revision of RN-1 it meets.
   validation, slot assignment, session teardown, and the server's receive
   checks.
 * A backend implementation MUST mint connect tokens whose bytes match
-  [t6 Connect token](#t6), signed so that signature verification precedes trust
-  in the sealed block.
+  [t6 Connect token](#t6), sealed under the named server's own server key,
+  and derive or accept server keys as [t6.6 Server keys](#t6.6) states.
 
 <a id="t20.2"></a>
 ### t20.2. Demonstrating conformance
