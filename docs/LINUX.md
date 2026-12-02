@@ -220,7 +220,7 @@ endpoint: `ROCKETNET_SERVER_TRANSPORT` and `ROCKETNET_CLIENT_TRANSPORT`
   (`sdk/rocketnet_config.cpp`).
 
 The public header lists each field's environment overlay; callback and
-context fields, `loopback_hub`, `server_secret_key`, and `config_bytes` have
+context fields, `loopback_hub`, `reserved_0`, and `config_bytes` have
 none. Deployment controls include
 each transport's own network thread count (`ROCKETNET_SERVER_NUM_XDP_THREADS`,
 `ROCKETNET_SERVER_NUM_GSO_WORKERS`, `ROCKETNET_SERVER_NUM_IO_URING_WORKERS`;

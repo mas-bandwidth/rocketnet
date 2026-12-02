@@ -258,7 +258,7 @@ and verifies an explicit portable pin.
 Deployment fields have overlays named `ROCKETNET_<ENDPOINT>_<FIELD>` with
 `<ENDPOINT>` `CLIENT` or `SERVER`. The comment beside each field in
 `sdk/rocketnet.h` names its variable. Callback/context fields, `loopback_hub`,
-`server_secret_key`, and `config_bytes` have no environment form.
+`reserved_0`, and `config_bytes` have no environment form.
 
 The test suites clear every config overlay before they
 run, and keep only `ROCKETNET_SERVER_TRANSPORT` and
