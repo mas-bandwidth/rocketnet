@@ -599,6 +599,103 @@ static double rocketnet_platform_primitives_seconds_since( std::chrono::steady_c
 }
 #endif // #if defined( ROCKETNET_PLATFORM_HAS_EVENT_ONLY_WAKE )
 
+// The default allocator keeps a large block on base pages
+// (rocketnet_default_malloc_function, sdk/rocketnet.cpp). A functional case,
+// not a unit case: it reads the live process's mappings from /proc/self/smaps,
+// which is OS state. A 64 MiB block of the default allocator is a mapping of
+// its own (glibc's malloc maps one too: it is over its largest mmap
+// threshold, 32 MiB); the mapping holding it must carry the "nh" VmFlag
+// (MADV_NOHUGEPAGE), and after one touch every 2 MiB it must hold no huge
+// page. With plain malloc, Ubuntu 26.04's arm64 glibc marks the block
+// MADV_HUGEPAGE and each touch is a 2 MiB page (64 MiB resident here; 18 GiB
+// for test_server_stats_current_every_update), and on every Linux with
+// transparent huge pages the VmFlag check fails. A kernel built without them
+// shows neither flag and can map no huge page; the resident check still runs
+// there.
+
+#if defined( __linux__ )
+
+struct huge_page_mapping_t
+{
+    bool found;
+    bool no_huge_page_flag;
+    long anon_huge_kib;
+    long rss_kib;
+};
+
+static huge_page_mapping_t huge_page_mapping_of( const void * p )
+{
+    huge_page_mapping_t mapping = { false, false, -1, -1 };
+    FILE * file = fopen( "/proc/self/smaps", "r" );
+    rocketnet_check( file );
+    char line[1024];
+    bool inside = false;
+    while ( fgets( line, sizeof( line ), file ) )
+    {
+        unsigned long long start = 0;
+        unsigned long long end = 0;
+        if ( sscanf( line, "%llx-%llx ", &start, &end ) == 2 && strchr( line, ':' ) != NULL && line[0] != 'V' )
+        {
+            inside = (uintptr_t) p >= (uintptr_t) start && (uintptr_t) p < (uintptr_t) end;
+            mapping.found = mapping.found || inside;
+            continue;
+        }
+        if ( !inside )
+        {
+            continue;
+        }
+        long kib = 0;
+        if ( sscanf( line, "Rss: %ld kB", &kib ) == 1 )
+        {
+            mapping.rss_kib = kib;
+        }
+        else if ( sscanf( line, "AnonHugePages: %ld kB", &kib ) == 1 )
+        {
+            mapping.anon_huge_kib = kib;
+        }
+        else if ( strncmp( line, "VmFlags:", 8 ) == 0 )
+        {
+            mapping.no_huge_page_flag = strstr( line, " nh" ) != NULL;
+        }
+    }
+    fclose( file );
+    return mapping;
+}
+
+void rocketnet_test_default_allocator_large_block_on_base_pages()
+{
+    const size_t bytes = (size_t) 64 * 1024 * 1024;
+    const size_t huge_page = (size_t) 2 * 1024 * 1024;
+    uint8_t * block = (uint8_t *) rocketnet_default_malloc_function( NULL, bytes );
+    rocketnet_check( block );
+    for ( size_t offset = 0; offset < bytes; offset += huge_page )
+    {
+        block[offset] = 1;
+    }
+
+    const huge_page_mapping_t mapping = huge_page_mapping_of( block + bytes / 2 );
+    FILE * thp = fopen( "/sys/kernel/mm/transparent_hugepage/enabled", "r" );
+    const bool kernel_has_huge_pages = thp != NULL;
+    if ( thp )
+    {
+        fclose( thp );
+    }
+    printf( "default allocator 64 MiB block: nh=%d AnonHugePages=%ld kB Rss=%ld kB (kernel transparent huge pages: %d)\n",
+            mapping.no_huge_page_flag ? 1 : 0, mapping.anon_huge_kib, mapping.rss_kib, kernel_has_huge_pages ? 1 : 0 );
+
+    rocketnet_check( mapping.found );
+    rocketnet_check( mapping.anon_huge_kib == 0 );
+    rocketnet_check( mapping.rss_kib >= 0 && mapping.rss_kib < 4 * 1024 );     // 32 touches; base pages of 64 KiB at most stay under 2 MiB
+    if ( kernel_has_huge_pages )
+    {
+        rocketnet_check( mapping.no_huge_page_flag );
+    }
+
+    rocketnet_default_free_function( NULL, block );
+}
+
+#endif // #if defined( __linux__ )
+
 void rocketnet_test_platform_wake_wait_writable()
 {
 #if defined( ROCKETNET_PLATFORM_HAS_EVENT_ONLY_WAKE )

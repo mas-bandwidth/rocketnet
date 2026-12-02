@@ -551,7 +551,12 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // Measured on Linux with the probe under the session keys: 64 more than
 // the macOS derivation, actual=2146856114 (space, gcc, Debug, DEV ON);
 // arm64 the same 64, computed.
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145823610ULL )
+// Read on Linux arm64 at last: the "8 more, computed" above was 8 low. The
+// server is 16 over the x86-64 figure, not 8 (read, not traced to the
+// allocation that holds the second 8): actual=2146872194 against x86-64's
+// 2146872178 (AWS c7g.4xlarge, Ubuntu 26.04, gcc 15, Debug, DEV ON, main
+// 856cd8b1c, 2026-12-02), measured.
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145823618ULL )
 #else // #if defined( __aarch64__ )
 #define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145823602ULL )
 #endif // #if defined( __aarch64__ )
@@ -591,7 +596,16 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // count and the next re-try's time in the client protocol: 64 more to the
 // client: actual=15195410 (hetzner1, gcc, Debug, DEV ON), measured; the
 // other platforms derived from the Linux reading.
+#if defined( __aarch64__ )
+// Linux arm64 adds 8 to the client: its one network thread's record holds the
+// 48-byte aarch64 glibc pthread_mutex_t, not x86-64's 40 (the server's note
+// above): actual=15195418 (AWS c7g.4xlarge, Ubuntu 26.04, gcc 15, Debug, DEV
+// ON, main 856cd8b1c, 2026-12-02), measured. Before this the client shared
+// the x86-64 pin and failed there by 8.
+#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14146842 )
+#else // #if defined( __aarch64__ )
 #define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14146834 )
+#endif // #if defined( __aarch64__ )
 #endif // #if defined( _WIN32 )
 
 // 1 when this build is the configuration the pins were read in, so the

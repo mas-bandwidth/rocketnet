@@ -23,6 +23,10 @@
 #include <mutex>
 #include <condition_variable>
 
+#if defined( __linux__ )
+#include <sys/mman.h>
+#endif // #if defined( __linux__ )
+
 // -------------------------------------------------
 
 static void default_assert_function( const char * condition, const char * function, const char * file, int line )
@@ -376,6 +380,90 @@ void rocketnet_spam( const char * format, ... )
 
 // ------------------------------------------------------------
 
+// The default allocator keeps the library's blocks on base pages on Linux.
+// The library plans a server up front and touches little of the plan (a
+// 1000-slot server and its clients in one process allocate about 36 GiB and
+// touch about 600 MiB), so a block's resident set is one page per sparse
+// touch. A transparent huge page makes that touch resident 2 MiB instead.
+// Ubuntu 26.04's glibc on arm64 marks the heap and every block malloc maps
+// with MADV_HUGEPAGE, and a host whose transparent_hugepage/enabled is
+// "always" does the same to every mapping: test_server_stats_current_every_update
+// peaked at 18,108 MiB there against 584 MiB with the mark refused
+// (GLIBC_TUNABLES=glibc.malloc.hugetlb=0), on an AWS c7g.4xlarge (Graviton3,
+// 30 GiB, kernel 7.0, glibc 2.43, 2026-12-02), and the whole Debug unit suite
+// was killed by the OOM killer at 16 jobs.
+//
+// Marking a block MADV_NOHUGEPAGE after malloc returns it is too late: malloc
+// has written the block's header, and the first touch of a marked region is a
+// whole huge page, which the later mark splits but leaves resident. So a block
+// of ROCKETNET_DEFAULT_MAP_BYTES or more is a mapping of its own, marked
+// MADV_NOHUGEPAGE before any byte of it is touched; smaller blocks come from
+// malloc. 128 KiB is glibc's own default mmap threshold; measured on the
+// c7g, the case above then peaks at 598 MiB (64 KiB: 597; 1 MiB: 694, the
+// blocks under it sparse in a marked heap; marking after malloc: about 702). Each
+// block carries a ROCKETNET_DEFAULT_PREFIX_BYTES prefix ahead of
+// the pointer returned: the mapping's length, or 0 for a malloc block, which
+// is how the free tells the two apart. The mark is a hint about page size
+// only and changes no byte; it is refused (EINVAL) only by a kernel without
+// transparent huge pages, where there is nothing to keep off. An allocator
+// the application installs is its own and is left as it is (docs/MEMORY.md).
+#if defined( __linux__ )
+#define ROCKETNET_DEFAULT_MAP_BYTES ( 128u * 1024u )
+#define ROCKETNET_DEFAULT_PREFIX_BYTES 16u
+
+void * rocketnet_default_malloc_function( void * context, size_t bytes )
+{
+    (void) context;
+    if ( bytes > SIZE_MAX - ROCKETNET_DEFAULT_PREFIX_BYTES )
+    {
+        return NULL;
+    }
+    const size_t total = bytes + ROCKETNET_DEFAULT_PREFIX_BYTES;
+    uint8_t * start = NULL;
+    uint64_t mapped = 0;
+    if ( bytes >= ROCKETNET_DEFAULT_MAP_BYTES )
+    {
+        void * map = mmap( NULL, total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0 );
+        if ( map == MAP_FAILED )
+        {
+            return NULL;
+        }
+        (void) madvise( map, total, MADV_NOHUGEPAGE ); // a hint; see above
+        start = (uint8_t *) map;
+        mapped = (uint64_t) total;
+    }
+    else
+    {
+        start = (uint8_t *) malloc( total );
+        if ( !start )
+        {
+            return NULL;
+        }
+    }
+    memcpy( start, &mapped, sizeof( mapped ) );
+    return start + ROCKETNET_DEFAULT_PREFIX_BYTES;
+}
+
+void rocketnet_default_free_function( void * context, void * p )
+{
+    (void) context;
+    if ( !p )
+    {
+        return;
+    }
+    uint8_t * start = (uint8_t *) p - ROCKETNET_DEFAULT_PREFIX_BYTES;
+    uint64_t mapped = 0;
+    memcpy( &mapped, start, sizeof( mapped ) );
+    if ( mapped != 0 )
+    {
+        munmap( start, (size_t) mapped );
+    }
+    else
+    {
+        free( start );
+    }
+}
+#else // #if defined( __linux__ )
 void * rocketnet_default_malloc_function( void * context, size_t bytes )
 {
     (void) context;
@@ -388,6 +476,7 @@ void rocketnet_default_free_function( void * context, void * p )
 
     free( p );
 }
+#endif // #if defined( __linux__ )
 
 // The installed allocator pair, fixed while any allocation of it is live,
 // read by rocketnet_malloc with no lock. Install closes the door first: it
