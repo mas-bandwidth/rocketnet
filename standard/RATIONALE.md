@@ -34,13 +34,28 @@ exists to remove.
 ## t2. Architecture and key inventory
 
 [RN-1 t2 Architecture and key inventory](TRANSPORT.md#t2)
-The key inventory is closed because the design's central property is a negative one:
-there is no secret shared between the backend and the servers, except the prefilter
-magic, which protects no session and no key. A server holds only the backend's public
-key and its own keypair, so a compromised server cannot mint tokens and exposes only its
-own sessions; that is what allows servers on hardware the backend operator does not
-control. A closed table makes an added key a visible change to the standard rather than
-an implementation detail.
+The key inventory is closed because the design's central property is one of scope:
+each server shares exactly one secret with the backend, its own server key, and no
+server holds a key that works for another. A compromised server can mint tokens for
+itself and open the tokens minted for it, which it could already accept, and nothing
+else; that is what allows servers on hardware the backend operator does not control,
+player-hosted ones included. The master key, from which a backend may derive the keys
+of the servers it starts, never leaves the backend. A closed table makes an added key a
+visible change to the standard rather than an implementation detail.
+
+[RN-1 t2 Architecture and key inventory](TRANSPORT.md#t2)
+**Why the token is symmetric (version 3).** Version 2 signed tokens with Ed25519 and
+sealed the private block to the server's X25519 key. That kept the backend's secret off
+every server, at the cost of resting both the token's authority and its secrecy on
+256-bit elliptic curves: a recorded handshake carries the sealed block, so a later
+break of X25519 opens the token keys of every recorded connection, and a break of
+Ed25519 mints tokens for every server of a title. In December 2026 a public assessment
+of a government advisory read 256-bit curves as plausibly weak to a classical attack,
+on top of the long-standing quantum risk. Version 3 removes curves from the token path
+entirely: a 256-bit symmetric key per server and an AEAD are not exposed to either.
+The per-server key keeps the scope property above, which is what the public key was
+buying; what it gives up is that a server's key now exists at the backend too, which
+is where the token for that server is minted anyway.
 
 [RN-1 t2 Architecture and key inventory](TRANSPORT.md#t2)
 The configuration surface binds every field, not only the connection layer's, because
@@ -200,13 +215,12 @@ commodity flood tooling not work.
 
 [RN-1 t5 Prefilter header](TRANSPORT.md#t5)
 **How magics reach servers and clients is deliberately not specified here, and 1.0
-provides no channel for it.** The connect token is a fixed 576 bytes with every field
-enumerated, and its free space inside the signature travels in the clear inside every
-connection request, so a secret cannot be carried there. Sixty-four bytes of pad do sit
-outside the signature, beside the clear session keys, and that is the one place in the
-token where a secret could ride -- 1.0 defines no field there. **And a server never
-receives that part of the token at all**, so no amount of token slack gives a server its
-magic; that half needs a channel of its own regardless. Specifying the channel belongs
+provides no channel for it.** The connect token is a fixed 312 bytes with every field
+enumerated, and its connect data travels in the clear inside every connection request,
+so a secret cannot be carried there; the token has no free space outside it. **And a
+server never receives the clear keys at the end of the token at all**, so no amount of
+token slack gives a server its magic; that half needs a channel of its own
+regardless. Specifying the channel belongs
 with the backend layer that would distribute it, and this section stops at the wire
 format the channel would feed.
 
@@ -224,8 +238,8 @@ all.
 [RN-1 t5 Prefilter header](TRANSPORT.md#t5)
 **And it is unavailable to player-hosted fleets, which is the deployment model this
 standard headlines.** A player-hosted server is untrusted by construction -- that is why
-the backend shares no secret with it -- and the keyed filter would hand it a live magic,
-and through it every client's. A title running community servers runs at epoch 0; the
+the backend shares with it only its own server key -- and the keyed filter would hand it
+a live magic, and through it every client's. A title running community servers runs at epoch 0; the
 keyed form belongs to fleets whose servers the operator controls.
 
 [RN-1 t5 Prefilter header](TRANSPORT.md#t5)
@@ -258,9 +272,10 @@ Failover between families is therefore not a client behavior; it is the backend'
 exactly as failover between servers is.*
 
 [RN-1 t6 Connect token](TRANSPORT.md#t6)
-*If it helps to place this: a connect token is a JWT for game servers.* Signed claims,
-an issuer the verifier trusts by public key, an expiry, and an audience — the named
-server — with the whole thing carried by the party it describes. That is the same shape,
+*If it helps to place this: a connect token is a JWT for game servers*, of the
+symmetric kind: claims authenticated under a key the issuer shares with the one
+audience, the named server, an expiry, and the whole thing carried by the party it
+describes. That is the same shape,
 and saying so is worth more than pretending otherwise: this converges on a
 well-understood pattern, which is a point in its favor whichever way it was arrived at.
 
@@ -268,13 +283,13 @@ well-understood pattern, which is a point in its favor whichever way it was arri
 *What the fixed layout does and does not protect against, since it is easy to credit it
 with the wrong thing.* Length extension proper — the Merkle-Damgård weakness where
 `H(secret ‖ message)` can be extended without knowing the secret — does not apply
-anywhere in this protocol, and not because of the layout. Ed25519 is a Schnorr
-construction with no message-extension operation, and BLAKE2b carries a finalization
-flag in its last block for exactly this purpose; both would be safe with variable-length
-data. What the fixed layout removes is the neighbouring family, which is the one that
-has actually produced vulnerabilities in token formats: a length parsed out of the data
-being validated, two encodings of one logical message with a single signature valid for
-both, and ambiguity about precisely what the signature covered. Fixed offsets over a
+anywhere in this protocol, and not because of the layout. Poly1305 authenticates the
+associated data and the ciphertext with their lengths encoded, and BLAKE2b carries a
+finalization flag in its last block for exactly this purpose; both would be safe with
+variable-length data. What the fixed layout removes is the neighbouring family, which
+is the one that has actually produced vulnerabilities in token formats: a length parsed
+out of the data being validated, two encodings of one logical message with a single tag
+valid for both, and ambiguity about precisely what the tag covered. Fixed offsets over a
 fixed buffer make all three unrepresentable rather than merely unlikely.
 
 [RN-1 t6 Connect token](TRANSPORT.md#t6)
@@ -284,11 +299,14 @@ an identifier naming a player must not be one of those things.
 
 [RN-1 t6 Connect token](TRANSPORT.md#t6)
 **The version is an opaque 32-bit constant, not a readable string.** It has to be on the
-wire in the clear, because the connection request carries the signed data a server
-verifies before it trusts anything. A protocol banner in ASCII would be a universal
-signature for every RocketNet deployment in existence, readable by anyone scanning
+wire in the clear, because the connection request carries the connect data a server
+checks before it trusts anything. A protocol banner in ASCII would be a universal
+fingerprint for every RocketNet deployment in existence, readable by anyone scanning
 traffic, which would undo in the connect path what the per-title prefilter constant is
-for. A future version takes an unrelated constant rather than an increment.
+for. A future version takes an unrelated constant rather than an increment, as version 3
+did, and a server accepts exactly one: a version 2 token fails the first check of
+[RN-1 t6.4](TRANSPORT.md#t6.4) and is never interpreted, so there is no older,
+weaker form for an attacker to steer a server back to.
 
 [RN-1 t6 Connect token](TRANSPORT.md#t6)
 **The attack is not subtle and it is not theoretical.** Authenticate, obtain a token,
@@ -327,11 +345,11 @@ server to end a session when the same player appears elsewhere.
 [RN-1 t6 Connect token](TRANSPORT.md#t6)
 **The protocol carries what those steps need and no more.** The client id in the sealed
 private connect token data is the identity a backend keys on, unforgeable because it is
-sealed to the server and covered by the signature. The 64 bytes of user data carry
+sealed under the server's key, which also authenticates it. The 64 bytes of user data carry
 whatever else a backend wants bound to the session: small items, an index or key into the
 backend's own records (a session key or a user hash), not the data itself. The game server
 uses that key to fetch whatever else it needs from the backend after connect, so 64 bytes
-is enough, and it keeps the connection request inside a 576-byte MTU. And a server implementation must
+is enough. And a server implementation must
 expose a means of disconnecting a specific connected client, which is the one verb this
 posture needs from the transport — the reasons for disconnecting are the game's and the
 backend's, never the transport's.
@@ -369,7 +387,7 @@ fresh salt and ephemeral keypair for each attempt. The server chooses a fresh se
 nonce and ephemeral keypair when it creates a mapping. A repeated request for an
 existing mapping gets the stored challenge; it does not recreate the mapping or reset
 its sending sequence. Only a request for another token, under another salt, that passes
-every check including the signature replaces a half-open mapping, and the replacement
+every check including the open of the sealed block replaces a half-open mapping, and the replacement
 draws a fresh nonce and keypair like any new mapping.
 
 [RN-1 t7 Key schedule](TRANSPORT.md#t7)
@@ -394,12 +412,19 @@ direction. Key separation is structural rather than dependent on the backend cho
 unequal token keys.
 
 [RN-1 t7 Key schedule](TRANSPORT.md#t7)
-**Strict verification is not signature uniqueness.** Canonical encodings, scalar bounds
-and small-order checks reject malformed or malleable encodings. A holder of the signing
-secret can nevertheless produce distinct signatures that verify for the same message and
-public key; verification cannot establish that the signer used deterministic nonce
-generation. Token identity is therefore the hash of the signed connect data, independent
-of the signature. See RFC 8032, sections 5.1.6 and 5.1.7.
+**Token identity is the hash of the connect data.** Version 2 hashed its signed data
+rather than the signature because Ed25519 signatures are not unique. Version 3 has no
+signature, and its connect data holds the token's random nonce and the sealed block, so
+two tokens never share an identifier, and a copy of the connect data altered in any byte
+both changes the identifier and fails the open.
+
+[RN-1 t7 Key schedule](TRANSPORT.md#t7)
+**The ephemeral exchange is kept, and the session no longer rests on it alone.** The
+session keys are keyed by the token keys, which travel only inside the seal under the
+server key. A future break of X25519 therefore opens no recorded session by itself; it
+needs the server key as well, and then only the sessions of that one server. The
+exchange still gives forward secrecy against a later leak of a server key, which is
+the property it was added for.
 
 [RN-1 t7 Key schedule](TRANSPORT.md#t7)
 **Forward secrecy depends on erasure and the time of compromise.** Erasing ephemeral
@@ -451,7 +476,7 @@ send rate — exactly the constraint this protocol must not impose.
 **A cookie packet does not provoke a reply.** A client that receives one stores it and
 includes it in its next *scheduled* request; it must not send a request in answer to each
 cookie that arrives. Otherwise the packet becomes an amplifier pointed at the server — 38
-bytes in, 518 out — that anyone able to see a client's salt could drive at whatever rate
+bytes in, 318 out — that anyone able to see a client's salt could drive at whatever rate
 they chose. With the rule, the client's request rate is its own retransmit rate, plus the
 one request the first cookie brings forward (below), no matter how many cookie packets
 arrive, and the pair is not a provoked pair at all.
@@ -514,7 +539,7 @@ which the ephemeral exchange does not feed — binding the ephemeral into its as
 data would add nothing, where types 2 and 3 bind it because they are the packets that
 carry out the exchange — and from the session types 4, 5, 6 and 8 — so it costs
 nothing on any game packet. It is there because the client ephemeral travels in the
-clear, outside the signature, and without this binding an on-path attacker who alters it
+clear, outside the token's seal, and without this binding an on-path attacker who alters it
 in flight achieves something worse than a dropped packet: the handshake runs to
 completion on handshake keys, which do not involve the ephemeral, the server assigns a
 slot, and only then does the client discover it cannot open a session-keyed packet. The
@@ -615,7 +640,7 @@ collapsing them would make the protocol's two most common deployment faults
 indistinguishable: _cookie request timed out_ means nothing was ever heard from the
 server — wrong address, wrong port, wrong filter value, server down, a firewall — while
 _connection request timed out_ means the server answered, issued a cookie, and then
-silently refused the token, which points at the signature, the sealed block, the
+silently refused the token, which points at the server key, the sealed block, the
 advertised address or the protocol id. Both surface as a client that will not connect;
 only the state separates them.
 
@@ -726,11 +751,13 @@ matchmaker at a cost so small that an attacker gains nothing by sending it, and 
 moment rejection stops being trivial the token has stopped doing half its job.
 
 [RN-1 t12 Handshake: server](TRANSPORT.md#t12)
-**Public key cryptography puts that intent under real pressure, which is why the cookie
-exists.** Verifying a signature is not trivial, and an attacker who can make a server
-verify one has made rejection expensive by definition. The cookie restores the property:
-a request without one is refused after a single keyed hash, and only an address that has
-proved it can receive gets any asymmetric work spent on it. Read the ordering below as
+**The cookie exists because a handshake that admits does asymmetric work.** Version 2
+verified a signature for every request, and an attacker who can make a server verify one
+has made rejection expensive by definition. Version 3 authorizes with one AEAD open, a
+microsecond, but an admitted request still costs a keypair and a key exchange, and a
+slot must never go to an address that is not there. The cookie keeps both: a request
+without one is refused after a single keyed hash, and only an address that has proved it
+can receive gets the open, or any asymmetric work, spent on it. Read the ordering below as
 the implementation of the intent above, not as a list of checks that happen to be in an
 order.
 
@@ -740,13 +767,14 @@ that is hard to get over — you cannot connect unless the matchmaker sent you �
 way to occupy a slot with a zombie client that is not really there. A shared-secret
 design gets both from one symmetric check, because the shared key makes the bar real
 *and* makes enforcing it cost about a microsecond, so cheap rejection and a high bar are
-the same operation. Without a shared secret the two separate, and they are rebuilt as a
-series of checks, each rejecting what it can at its own cost so the expensive check is reached
+the same operation. Version 3 is that design for the bar: the open under the server key.
+The other property, no zombie slot, still needs the address proven, and the series of
+checks stays, each rejecting what it can at its own cost so the expensive work is reached
 only by traffic that has already cleared the cheap ones ([RN-1 t12 Handshake: server](TRANSPORT.md#t12)).
 
 [RN-1 t12 Handshake: server](TRANSPORT.md#t12)
 **Address validation always comes before asymmetric work.** A server must require a
-valid return cookie before performing the signature verification, and answers a request
+valid return cookie before it opens the sealed block, and answers a request
 without one by sending a _connection cookie packet_ and stopping. There is no threshold
 and no mode: the cookie exchange happens on every connection.
 
@@ -762,17 +790,18 @@ the untested branch.*
 
 [RN-1 t12 Handshake: server](TRANSPORT.md#t12)
 *Why this is required rather than advised, and why the earlier mitigations were not
-enough.* Every check that precedes the signature verify reads a field the attacker
-either controls or can copy from the client binary: the size, the version, the protocol
-id, the expire timestamp it writes itself, the address flags, the advertised address,
-the server public key, and a used-token identifier that is a hash of its own bytes and
-therefore unique every time. The already-connected check passes trivially, because a
-spoofed source is never connected. So a request built from public constants and random
-padding forces a full Ed25519 verification, from a spoofed address, with no captured
-packet and no on-path position. At roughly a hundred microseconds each that is about ten
-thousand per second per core, or **tens of megabits per second of attack traffic to
-saturate a core** — three orders of magnitude below what the same attack costs against a
-symmetric check. The prefilter cannot help at epoch 0: it is unkeyed and its constant
+enough.* Every check that precedes the open reads a field the attacker either controls
+or can copy from a captured token: the size, the version, the protocol id, the expire
+timestamp it writes itself, the address flags, the advertised address, the server key
+id, and a used-token identifier that is a hash of its own bytes and therefore unique
+every time. The already-connected check passes trivially, because a spoofed source is
+never connected. So a request built from public constants and random padding reaches
+the open from a spoofed address, with no on-path position. Version 2 spent a full
+Ed25519 verification there, roughly a hundred microseconds, so **tens of megabits per
+second of attack traffic saturated a core**. Version 3 spends one XChaCha20-Poly1305
+open of 152 bytes, about a microsecond, which is the cost of the symmetric check this
+paragraph used to compare against; the cookie still stands in front of it, because a
+request that opens goes on to the keypair and the key exchange, and the slot. The prefilter cannot help at epoch 0: it is unkeyed and its constant
 ships in every client. A keyed filter raises the cost — a forger without the magic is
 refused before the request is parsed at all — but it is available only to a deployment
 with a backend, and the magic itself reaches clients, so a real account still yields
@@ -793,9 +822,9 @@ against a constant that rejects silently and costs nothing, so a server must not
 a packet that fails one of them: doing so would emit a cookie packet for any datagram
 carrying a passing filter value and a zero type byte, making the server a packet-rate
 reflector for garbage and spending a hash and a system call on every piece of it.
-Everything below it is expensive — the used-token lookup hashes 384 bytes, and the three
-asymmetric operations follow — so nothing below may run for an address that has not
-answered. * **A server must send at most one cookie to each source address and port in
+Everything below it costs more — the used-token lookup hashes 248 bytes, the open
+follows, and an admitted request then spends a keypair and a key exchange — so nothing
+below may run for an address that has not answered. * **A server must send at most one cookie to each source address and port in
 one update.** A cookie is smaller than the request, but one source repeating its
 request would otherwise draw a cookie for every copy. There is no limit on one update's
 cookies in all beyond the packets the update processes: a lower one would let a spoofed
@@ -816,18 +845,18 @@ what it means, and the refusal is counted once more by a counter of its own,
 `CONNECTION_REQUEST_COOKIE_REPLY_WITHHELD`, outside the request family, so that a
 collision is visible by name. * **A
 server should bound the handshake work it performs in one update: at
-most 16 connection requests reaching the signature verify, per server, per update by
+most 16 connection requests reaching the open, per server, per update by
 default.** This check sits after the cheap rungs (the used-token lookup, the
-failed-signature budget, the claim and the two capacities) and immediately before the
-signature verify, so a request past the budget spends no asymmetric work, and a request
-the cheap rungs refuse spends no budget: a source past its failed-signature budget,
+failed-verification budget, the claim and the two capacities) and immediately before the
+open, so a request past the budget spends no token or asymmetric work, and a request
+the cheap rungs refuse spends no budget: a source past its failed-verification budget,
 refused at no cost to itself, cannot keep the budget full and starve honest requests. A
 refused request sees no answer, and the server increments
 `CONNECTION_REQUEST_HANDSHAKE_BUDGET_EXCEEDED`; the client sends its request again at
 its send rate, so a burst larger than the budget is spread across updates rather than
-refused. One request costs one signature verify and, when it verifies, a sealed-box
-open, a keypair and a key exchange, so the default bounds one update's handshake work to
-a few milliseconds. The game backend, which issues every connect token, is expected to
+refused. One request costs one AEAD open and, when it opens, a keypair and a key
+exchange, so the default bounds one update's handshake work to well under a
+millisecond. The game backend, which issues every connect token, is expected to
 spread their issue over time when many clients join at once, so their requests arrive
 spread out: in a measured run, a thousand clients whose requests were spread across the
 send interval all connected within about 1.6 seconds at the default budget and a 100 Hz
@@ -836,30 +865,26 @@ ten-second token timeout, and the budget is not sized for them. The budget is lo
 start of each update; an implementation may choose another value. * If the token
 identifier already appears in the used-token history bound to a different source address
 and port, ignore it. This is also the cheap refusal of a token a connected client holds,
-before any signature verify or open. **The token identifier is the output of
-`crypto_generichash` invoked with a 16-byte output length and no key, over the 576-byte
-signed connect data** — a content-determined value. BLAKE2b binds its output length into
+before any open. **The token identifier is the output of
+`crypto_generichash` invoked with a 16-byte output length and no key, over the 248-byte
+connect data** — a content-determined value. BLAKE2b binds its output length into
 the hash, so a 16-byte invocation is not a truncation of the 32-byte one;
-implementations must use the 16-byte output length, not truncate. *(It is deliberately
-not the signature bytes. Signature malleability means an implementation that does not
-enforce canonical Ed25519 verification would see a mangled copy of the same token as a
-new one, and an attacker could mint unbounded distinct identifiers from one captured
-request. Hashing the signed data has no such freedom, and is smaller per entry.)*
+implementations must use the 16-byte output length, not truncate. *(It is deliberately the whole connect data: an attacker who alters any byte of a
+captured request to get a fresh identifier has also made the seal fail to open, so a
+fresh identifier buys nothing past the open.)*
 The reference implementation compares token identifiers in constant time over their
 fixed 16 bytes. That holds for each comparison, not across table traversal or the
 whole request path.
-* **A server should apply a failed-signature budget
-before the verify: at most 90 failed signature verifications per 10-second window by
+* **A server should apply a failed-verification budget
+before the open: at most 90 sealed blocks that fail to open per 10-second window by
 default.** Once the budget is spent, a request from a source that has already failed
-this window is refused before the verify. A refused request sees no answer, and the
-server increments `CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT`. The budget and its window
-are local policy; an implementation may choose other values. * **Verify the signature
-over the 384-byte signed connect data against the backend public key
-(`crypto_sign_verify_detached`). If it fails, ignore the packet.** This is the
-authenticity check and it comes before the seal is opened. * Open the sealed private
-block with the keypair named by the server public key field (`crypto_box_seal_open`). If
-it fails, ignore the packet. * If the protocol id or expire timestamp inside the sealed
-block does not equal the signed one, ignore the packet. * If a client with this client
+this window is refused before the open. A refused request sees no answer, and the
+server increments `CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT`. The budget and its window
+are local policy; an implementation may choose other values. * **Open the sealed private
+block under the server's own key, with the token nonce and the token associated data
+(`crypto_aead_xchacha20poly1305_ietf_decrypt`). If it fails, ignore the packet.** This
+is the authenticity check, and it is the only one: the tag covers every public field,
+so no separate comparison of private and public copies remains. * If a client with this client
 id is already connected, ignore it. * Do not record the token in the used-token history
 here. **A request proves nothing about who holds the token's keys** — anyone who saw it
 on the wire can replay it from an address of their own — so the binding is made only
@@ -888,9 +913,9 @@ half-open mapping, and if the stored challenge answered every later request from
 address, the client's reconnect with a fresh token would get a challenge it cannot open
 until the handshake deadline removed the mapping. So a request for another token under
 another salt is treated as a new attempt and goes through every check. It replaces the
-mapping only once its signature has verified and its token is bound to no address, so a
+mapping only once its sealed block has opened and its token is bound to no address, so a
 forged request cannot evict a handshake in flight, and neither can the replay of a token
-that has already connected. It pays the handshake work budget like any other verify.
+that has already connected. It pays the handshake work budget like any other open.
 
 [RN-1 t12 Handshake: server](TRANSPORT.md#t12)
 **Half-open state, and the two deadlines that bound it.** A handshake that is started
@@ -984,7 +1009,7 @@ history has dropped its entry. That is the accepted residual risk of this design
 the token's expiry bounds it: a deployment should mint tokens that expire 30 seconds
 after they are created; the server places no
 limit of its own on a token's lifetime, and refuses only a token created more than the
-creation skew in its future. The expire timestamp is signed and sits at a fixed offset
+creation skew in its future. The expire timestamp is authenticated by the seal and sits at a fixed offset
 in the clear, so an expired token is the cheapest refusal on the request path, before
 the cookie gate.
 
@@ -992,7 +1017,7 @@ the cookie gate.
 **The request claim is bounded, not closed, and the bound is the mapping's own
 lifetime.** An observer on the network path can copy a first connection request, earn a
 cookie at its own address, and replay the request ahead of the real client; the
-signature verifies, so that address claims the token and the client's retries are
+sealed block opens, so that address claims the token and the client's retries are
 refused as `CONNECTION_REQUEST_TOKEN_ALREADY_USED`. Closing the window outright would
 mean giving one token many half-open mappings, and the one-mapping rule is what keeps a
 captured token from buying unbounded handshake work. The claim is therefore released
@@ -1007,9 +1032,9 @@ adding a table, a rate limit or a per-address key.
 **Rate limiting.** A deployment should rate limit connection requests per source
 address, and must not treat that as sufficient: connection requests are unauthenticated
 and their source address is spoofable, so per-source limiting does not bound the
-attacker it most needs to stop. An implementation may cache recently verified (signed
-data hash → verified) results and short-circuit the signature check on a byte-identical
-repeat, which is sound because it accepts only data already verified.
+attacker it most needs to stop. An implementation may cache recently verified (connect
+data hash → opened) results and short-circuit the open on a byte-identical repeat,
+which is sound because it accepts only data already verified.
 
 <a id="t13"></a>
 ## t13. Session: keep-alive, timeout, disconnect, slot reset
@@ -1443,8 +1468,8 @@ timestamp; the server's own expiry refusal at the connection request ([RN-1 t12 
 
 [RN-1 t18 Error handling and counters](TRANSPORT.md#t18)
 **An implementation must maintain one counter per distinct reason a packet is
-rejected**, not one per category. `wrong size`, `token expired` and `signature did not
-verify` are three counters and never one `connection_request_errors`. The granularity is
+rejected**, not one per category. `wrong size`, `token expired` and `could not open sealed
+block` are three counters and never one `connection_request_errors`. The granularity is
 the entire value: a single error counter tells you something is wrong, which you already
 knew, while a counter per reason tells you which check refused and therefore where to
 look.
@@ -1474,37 +1499,37 @@ rise legible.
 ## t19. Security considerations
 
 [RN-1 t19 Security considerations](TRANSPORT.md#t19)
-**Asymmetric work follows address validation.** A request that reaches the signature
-check costs an Ed25519 verification; only a successful verification proceeds to opening
-the sealed private block. Those costs depend on the implementation and hardware, not a
-fixed microsecond bound in this standard. A valid cookie demonstrates return
-reachability before either operation, so a spoofed source without a cookie cannot
-trigger them. The cookie does not authenticate the client or remove the need for the
+**Token and asymmetric work follow address validation.** A request that reaches the
+open costs one XChaCha20-Poly1305 open; only a request that opens proceeds to the
+keypair and the key exchange. Those costs depend on the implementation and hardware,
+not a fixed microsecond bound in this standard. A valid cookie demonstrates return
+reachability before either, so a spoofed source without a cookie cannot trigger
+them. The cookie does not authenticate the client or remove the need for the
 handshake work budget and token checks.
 
 [RN-1 t19 Security considerations](TRANSPORT.md#t19)
-**A sealed box proves nothing about its sender.** Repeated here because it is the one
-way this design fails quietly: anyone can seal a block to a server's public key. An
-implementation that treats a successful open as authenticity lets any party mint tokens
-for that server. Verify, then open.
+**The open is the authenticity, and the associated data is what makes it so.** An
+implementation that opened the sealed block without the token's public fields as
+associated data would accept a token whose expiry, timeout, protocol id or addresses
+an attacker had rewritten. The associated data is bytes 0 to 71 of the connect data,
+every public field, the pad and the key id; the tag covers all of them.
 
 [RN-1 t19 Security considerations](TRANSPORT.md#t19)
 **Session traffic has forward secrecy; the handshake does not.** Later recovery of a
 token or long-term key alone does not decrypt recorded session traffic: its keys also
 depend on the ephemeral X25519 exchange, whose secrets are erased after derivation.
 That guarantee assumes the ephemeral and session secrets were not retained or
-compromised. The earlier exchange has a different exposure: the server's long-term
-X25519 secret can open a recorded token's private block, including client identity,
-user data and handshake key material. Applications cannot treat those fields as
-forward-secret. The backend signing secret authorizes new tokens; it is not itself
-a decryption key for old sessions.
+compromised. The earlier exchange has a different exposure: the server key can open a
+recorded token's private block, including client identity, user data and handshake key
+material. Applications cannot treat those fields as forward-secret. In version 3 that
+exposure needs the server key itself; no break of an elliptic curve reaches it.
 
 [RN-1 t19 Security considerations](TRANSPORT.md#t19)
 *The exposure this closes is wider than it first appears.* The token keys are generated
 by the backend and travel inside the connect token, so without the ephemeral exchange
 the readers of a session's traffic would include: the backend, permanently and for every
 server it ever issued for, including player-hosted ones it does not control; anyone who
-obtained a server's X25519 secret at any later date; and anyone who found a connect
+obtained a server's key at any later date; and anyone who found a connect
 token in a proxy cache, a log or a crash dump. That is a stronger trust anchor than a
 certificate authority, which can impersonate but cannot decrypt. It now costs 64 bytes
 across two handshake packets, two scalar multiplications per side, and **nothing at all
@@ -1513,7 +1538,7 @@ per game packet**.
 [RN-1 t19 Security considerations](TRANSPORT.md#t19)
 **A replayed request can delay a client without completing its handshake.** An observer
 with the request but not the token's private keys cannot answer the sealed challenge.
-After address validation and signature verification, however, the request can hold a
+After address validation and the open, however, the request can hold a
 temporary token claim and half-open mapping. A legitimate request from another address
 is refused while that claim is live. The claim ends when the mapping is removed or its
 deadline expires, and a client can retry within its token timeout. Only an accepted
@@ -1552,7 +1577,7 @@ attacker with real addresses needs real connect tokens to get past the bar at al
 **This layer rejects:** traffic with the wrong title filter using a fixed-size
 comparison; this is not a measured line-rate guarantee. Spoofed source addresses
 without a valid cookie cannot reach asymmetric handshake work or allocate a mapping. Clients
-the matchmaker never authorized, by a signature they cannot produce. Zombie clients that
+the matchmaker never authorized, by a seal under the server key they cannot produce. Zombie clients that
 never answer, which never reach a slot. Amplification, structurally, since no response
 may exceed the packet that provoked it. Tampering with any packet or any token field, by
 construction. Forged delivery reports, because ack blocks live inside the seal — an
@@ -1617,16 +1642,16 @@ required here, and a flood of validly issued tokens is handled there.
 security one: the token gets this library out of the loop.** A customer runs their own
 backend, authenticates their own players, enforces their own bans, and orchestrates
 their own servers. The only thing that has to cross from their world into ours is a
-signed token, and the only thing we have to do with it is verify it. We never need to
+sealed token, and the only thing we have to do with it is open it. We never need to
 know how they decided, never need to be told when they change their minds, and never
 need to run anything on their behalf. That is what makes this a library a customer
-adopts rather than a service they depend on — and it is why removing the
-backend-to-server shared secret matters beyond cryptography: a shared secret would have
-put us back in the middle of a relationship that is theirs.
+adopts rather than a service they depend on. The server keys of version 3 are the
+customer's, made and held by their backend and their hosts; nothing about them passes
+through us.
 
 [RN-1 t19 Security considerations](TRANSPORT.md#t19)
 **The backend is the real admission control.** A server allocates an encryption mapping
-only for a request carrying a valid backend signature, so the number of mappings an
+only for a request whose token opens under its server key, so the number of mappings an
 attacker can create is bounded by the number of real tokens they hold, not by the
 packets they can send. That is a strong bound and it is the backend's to maintain: **a
 deployment that issues connect tokens freely has removed the only limit that works
@@ -1637,13 +1662,13 @@ inside its security argument.
 **Bound the token lifetime.** A deployment should keep `expire - create` short — 30
 seconds by default, for a matchmaker that assigns a server at request time. It bounds
 reuse: a token whose connection has closed can connect again only until it expires.
-Token lifetime is the revocation latency of this design: if a server's X25519 secret key
-leaks, tokens already sealed to it stay openable until they expire, and nothing can
-recall them. It also bounds how large a used-token history must be to be useful.
+Token lifetime is the revocation latency of this design: if a server key leaks, the
+holder can mint tokens for that one server until the server is created again with a new
+key, and tokens already sealed under it stay openable; nothing can recall them. It also bounds how large a used-token history must be to be useful.
 
 [RN-1 t19 Security considerations](TRANSPORT.md#t19)
-**Clamp the timeout.** `timeout seconds` is signed, and only a positive value is valid.
-It is inside the signed data so a client cannot forge it, but a backend bug or a leaked
+**Clamp the timeout.** `timeout seconds` is a signed integer, and only a positive value is
+valid. It is inside the associated data so a client cannot forge it, but a backend bug or a leaked
 token could otherwise produce a connection that never times out and never frees its
 slot. A server holds a configured maximum, `server max_timeout_seconds`, and must clamp the
 token's value to it ([RN-1 t13.2 Timeout](TRANSPORT.md#t13.2)).
@@ -1654,13 +1679,13 @@ switch; no deployment set the switch, a client that accepted such a token never 
 out, and the switch was removed so the rule is one comparison at each end.
 
 [RN-1 t19 Security considerations](TRANSPORT.md#t19)
-**Require a strict Ed25519 verification profile.** Ed25519 verifiers disagree in
-practice on non-canonical scalars, small-order points, and cofactored versus
-cofactorless equations, so two implementations can differ on whether a signature is
-valid. A conforming implementation must reject non-canonical `S` values and small-order
-public keys — the behavior libsodium's `crypto_sign_verify_detached` already has. This
-matters more here than in a closed implementation, because this document invites
-independent ones.
+**Keep server keys apart.** A server key is a 256-bit random value or a BLAKE2b
+derivation from the master key; it is never reused for a second server, never derived
+from anything guessable, and never handed to a client. A backend that derives keys holds
+one secret, the master key, and can recreate any server's key from the server id; a
+backend that accepts registered keys holds a table, and the registration channel is
+then as sensitive as the keys it carries, which is why it is required to be TLS 1.3
+with the hybrid post-quantum group.
 
 [RN-1 t19 Security considerations](TRANSPORT.md#t19)
 **The AEAD is not swappable.** ChaCha20-Poly1305's confidentiality limit is larger than
@@ -1769,15 +1794,13 @@ attempt does; the challenge is the type 2 sealed vector above in its full framin
 sequence 1.
 
 [RN-1 ta Appendix A: test vectors](TRANSPORT.md#ta)
-**The frozen connect token** is a fixed known answer. Its seal's ephemeral key was a
-random draw that is not published, so its sealed block is checked by opening it, not by
-minting it again; byte-for-byte minting from published inputs, the ephemeral secret
-included, is what the version 2 connect token vector file covers ([RN-1 t6.5 Token string and published vectors](TRANSPORT.md#t6.5) rule 5). A conforming
-server-side implementation verifies the frozen token's signature against the development
-backend public key, opens its sealed block with the development server keypair
-([RN-1 t19.2 Development keys](TRANSPORT.md#t19.2)), and recovers the private fields
-listed in its inputs. The token identifier printed above is the 16-byte
-unkeyed `crypto_generichash` of its first 576 bytes and is deterministic.
+**The frozen connect token** is a fixed known answer, minted again byte for byte from
+its published inputs: the token nonce is one of them, so nothing in it is a random draw
+([RN-1 t6.5 Token string and published vectors](TRANSPORT.md#t6.5) rule 5). A
+conforming server-side implementation opens its sealed block under the development
+server key ([RN-1 t19.2 Development keys](TRANSPORT.md#t19.2)) and recovers the private
+fields listed in its inputs. The token identifier printed above is the 16-byte unkeyed
+`crypto_generichash` of its first 248 bytes.
 
 <a id="tc"></a>
 ## tc. Appendix C (informative): implementation notes
@@ -2064,6 +2087,38 @@ rather than an interpretation.
 ## rh. Revision history
 
 Revision 1.0 ships with v1.0.0-preview-1.
+
+Revision 1.2 ships with v1.4.0 and changes the wire: the connect token is version 3,
+version constant `0x1737BC9C`, and a server refuses every earlier version. It differs
+from revision 1.1 in these places:
+
+- [RN-1 t6 Connect token](TRANSPORT.md#t6), rewritten: the token is 312 bytes, its
+  private block sealed with XChaCha20-Poly1305 under a per-server key with the public
+  fields as associated data. No Ed25519 signature and no X25519 sealed box remain in the
+  token. [RN-1 t6.6 Server keys](TRANSPORT.md#t6.6), new: derived and registered server
+  keys, the key id, and the registration channel (TLS 1.3, X25519MLKEM768).
+- [RN-1 t2 Architecture and key inventory](TRANSPORT.md#t2): the backend keypair and the
+  server keypair are replaced by the master key and the server key; the server
+  configuration's `backend_public_key` and `server_secret_key` are replaced by
+  `server_key`, which has an environment variable.
+- [RN-1 t3 Constants and registries](TRANSPORT.md#t3): the version, the token sizes, the
+  two key labels and the key sizes.
+- [RN-1 t7 Key schedule](TRANSPORT.md#t7), rule 9: unassigned (strict Ed25519
+  verification).
+- [RN-1 t8 Packet formats](TRANSPORT.md#t8): the connection request carries the 248-byte
+  connect data and no signature: 318 bytes. Every sealed vector changes with the version
+  in its associated data.
+- [RN-1 t12 Handshake: server](TRANSPORT.md#t12) and
+  [RN-1 t17 Timing and defaults](TRANSPORT.md#t17): the signature verify and the seal
+  open are one rung, the open; the failed-signature budget is the failed-verification
+  budget, counted as `CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT`.
+- [RN-1 t18 Error handling and counters](TRANSPORT.md#t18):
+  `CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY` and `CONNECTION_REQUEST_SEALED_MISMATCH`
+  are retired at their indices; `CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT` is renamed
+  `CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT` at its index.
+- [RN-1 t19 Security considerations](TRANSPORT.md#t19) and
+  [RN-1 t19.2 Development keys](TRANSPORT.md#t19.2): the properties table, the request
+  size, and one published development server key in place of the four development keys.
 
 Revision 1.1 ships with v1.1.0 and changes no byte on the wire. It differs from revision
 1.0 in these places:
