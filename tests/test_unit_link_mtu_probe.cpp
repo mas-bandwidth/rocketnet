@@ -141,20 +141,18 @@ static void probe_server_setup( struct probe_server_t * test, const int * link_m
     struct rocketnet_connect_token_private_t private_fields;
     memset( &private_fields, 0, sizeof( private_fields ) );
     private_fields.client_id = ROCKETNET_TEST_CLIENT_ID;
-    private_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, ROCKETNET_KEY_BYTES );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, ROCKETNET_KEY_BYTES );
 
     uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_connect_token_deterministic( &token_fields, &private_fields, rocketnet_test_backend_secret_key,
-                                                        rocketnet_test_token_vector_ephemeral_secret[0], token_data ) );
+    check( rocketnet_write_connect_token_deterministic( &token_fields, &private_fields, rocketnet_test_server_key,
+                                                        rocketnet_test_token_nonce, token_data ) );
     struct rocketnet_connect_token_t token;
     rocketnet_read_connect_token( &token, token_data );
 
     uint8_t request[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
     rocketnet_write_connection_request_packet( request, rocketnet_test_filter_value, NULL, rocketnet_test_salt,
-                                               rocketnet_test_client_eph_public, token.connect_data, token.signature );
+                                               rocketnet_test_client_eph_public, token.connect_data );
 
     const uint64_t cookie_expire = ROCKETNET_TEST_CREATE_TS + 3;
     uint8_t cookie_mac[ROCKETNET_COOKIE_MAC_BYTES];
@@ -965,13 +963,11 @@ static void path_setup( path_t * path, const int * client_mtus, int num_client_m
     struct rocketnet_connect_token_private_t private_fields;
     memset( &private_fields, 0, sizeof( private_fields ) );
     private_fields.client_id = ROCKETNET_TEST_CLIENT_ID;
-    private_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, ROCKETNET_KEY_BYTES );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, ROCKETNET_KEY_BYTES );
     uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_connect_token_deterministic( &token_fields, &private_fields, rocketnet_test_backend_secret_key,
-                                                        rocketnet_test_token_vector_ephemeral_secret[0], token_data ) );
+    check( rocketnet_write_connect_token_deterministic( &token_fields, &private_fields, rocketnet_test_server_key,
+                                                        rocketnet_test_token_nonce, token_data ) );
 
     struct rocketnet_client_protocol_t * client = &path->client;
     rocketnet_client_protocol_init( client, &path->client_counters );

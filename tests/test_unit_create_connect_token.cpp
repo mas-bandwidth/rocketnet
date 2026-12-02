@@ -3,7 +3,7 @@
     Licensed under the GNU Affero General Public License v3.0 or later, or the Más Bandwidth Source License 1.0 (MBSL-1.0). See LICENSE and MBSL.md.
 */
 
-// The public key generators and rocketnet_create_connect_token (sdk/rocketnet.h),
+// The public key generator and rocketnet_create_connect_token (sdk/rocketnet.h),
 // and the token clock's epoch (token_epoch_unix_seconds). Every time is an
 // argument: the tokens carry fixed Unix timestamps, the pair runs on caller
 // time from 1000.0 over the in-memory loopback transport, and no case reads
@@ -14,6 +14,7 @@
 #include "../sdk/rocketnet.h"
 #include "../sdk/rocketnet_base64.h"
 #include "../sdk/rocketnet_connect_token.h"
+#include "../sdk/rocketnet_test_vectors.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -27,23 +28,18 @@
 
 struct create_token_keys_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[ROCKETNET_BACKEND_SECRET_KEY_BYTES];
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[ROCKETNET_SERVER_SECRET_KEY_BYTES];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 };
 
 static void create_token_keys( create_token_keys_t * keys )
 {
-    check( rocketnet_generate_backend_keypair( keys->backend_public, keys->backend_secret ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( keys->server_public, keys->server_secret ) == ROCKETNET_STATUS_OK );
+    check( rocketnet_generate_key( keys->server_key ) == ROCKETNET_STATUS_OK );
 }
 
 static void create_token_config( struct rocketnet_connect_token_config_t * config, const create_token_keys_t * keys )
 {
     check( rocketnet_connect_token_default_config( config ) == ROCKETNET_STATUS_OK );
-    memcpy( config->backend_secret_key, keys->backend_secret, sizeof( config->backend_secret_key ) );
-    memcpy( config->server_public_key, keys->server_public, sizeof( config->server_public_key ) );
+    memcpy( config->server_key, keys->server_key, sizeof( config->server_key ) );
     config->server_address_ipv4 = "203.0.113.10:40000";
     config->server_address_ipv6 = "[2001:db8::1]:65535";
     config->client_id = CREATE_TOKEN_CLIENT_ID;
@@ -68,9 +64,9 @@ static void test_create_connect_token_defaults()
     check( config.server_address_ipv4 == NULL && config.server_address_ipv6 == NULL );
     check( config.client_id == 0 && config.protocol_id == 0 && config.unix_timestamp == 0 );
     check( config.expire_seconds == 30 && config.timeout_seconds == 10 );
-    for ( size_t i = 0; i < sizeof( config.backend_secret_key ); i++ )
+    for ( size_t i = 0; i < sizeof( config.server_key ); i++ )
     {
-        check( config.backend_secret_key[i] == 0 );
+        check( config.server_key[i] == 0 );
     }
     for ( size_t i = 0; i < sizeof( config.user_data ); i++ )
     {
@@ -84,11 +80,12 @@ static void test_create_connect_token_defaults()
     check( rocketnet_connect_token_default_config_internal( &zeroed ) == ROCKETNET_STATUS_CONFIG_NOT_INITIALIZED );
 }
 
-// the decoded token against the inputs: the signature verifies with the
-// backend public key, the private block opens with the server secret key,
-// and the signed fields before the sealed block are byte identical to the
-// internal writer's for the same inputs (the sealed block and the token keys
-// are drawn fresh by each, so they cannot match)
+// the decoded token against the inputs: it names the id of the server key,
+// the private block opens with that key and with no other, and the token
+// associated data (bytes 0 to 71: the public fields, the zero pad and the
+// server key id) is byte identical to the internal writer's for the same
+// inputs (the token nonce, the sealed block and the token keys are drawn
+// fresh by each, so they cannot match)
 
 static void test_create_connect_token_decodes_to_its_inputs()
 {
@@ -107,8 +104,6 @@ static void test_create_connect_token_decodes_to_its_inputs()
 
     struct rocketnet_connect_token_t parsed;
     rocketnet_read_connect_token( &parsed, token );
-    check( rocketnet_verify_signed_connect_data( parsed.connect_data, parsed.signature, keys.backend_public ) == 1 );
-
     struct rocketnet_connect_data_t token_fields;
     rocketnet_read_connect_data( &token_fields, parsed.connect_data );
     check( token_fields.protocol_id == CREATE_TOKEN_PROTOCOL );
@@ -116,10 +111,16 @@ static void test_create_connect_token_decodes_to_its_inputs()
     check( token_fields.expire_timestamp == CREATE_TOKEN_TIMESTAMP + 30 );
     check( token_fields.timeout_seconds == 10 );
     check( token_fields.address_flags == ( ROCKETNET_ADDRESS_FLAG_IPV4 | ROCKETNET_ADDRESS_FLAG_IPV6 ) );
-    check( memcmp( token_fields.server_public_key, keys.server_public, sizeof( keys.server_public ) ) == 0 );
+    uint8_t server_key_id[ROCKETNET_SERVER_KEY_ID_BYTES];
+    rocketnet_server_key_id( server_key_id, keys.server_key );
+    check( memcmp( token_fields.server_key_id, server_key_id, sizeof( server_key_id ) ) == 0 );
+    check( rocketnet_connect_data_pad_is_zero( parsed.connect_data ) );
+
+    struct rocketnet_connect_token_private_t not_opened;
+    check( rocketnet_open_connect_token( &not_opened, parsed.connect_data, rocketnet_test_other_server_key ) == 0 );
 
     struct rocketnet_connect_token_private_t private_fields;
-    check( rocketnet_open_connect_token_private( &private_fields, parsed.connect_data, keys.server_public, keys.server_secret ) == 1 );
+    check( rocketnet_open_connect_token( &private_fields, parsed.connect_data, keys.server_key ) == 1 );
     check( private_fields.client_id == CREATE_TOKEN_CLIENT_ID );
     check( memcmp( private_fields.user_data, config.user_data, sizeof( config.user_data ) ) == 0 );
     check( memcmp( private_fields.client_to_server_key, parsed.client_to_server_key, sizeof( parsed.client_to_server_key ) ) == 0 );
@@ -127,10 +128,10 @@ static void test_create_connect_token_decodes_to_its_inputs()
 
     const char * const addresses[] = { config.server_address_ipv4, config.server_address_ipv6 };
     uint8_t reference[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_production_connect_token( keys.backend_secret, keys.server_public, CREATE_TOKEN_PROTOCOL, addresses, 2,
+    check( rocketnet_write_production_connect_token( keys.server_key, CREATE_TOKEN_PROTOCOL, addresses, 2,
                                                      CREATE_TOKEN_CLIENT_ID, CREATE_TOKEN_TIMESTAMP, CREATE_TOKEN_TIMESTAMP + 30, 10,
                                                      config.user_data, reference, sizeof( reference ) ) == ROCKETNET_STATUS_OK );
-    check( memcmp( reference, token, ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK ) == 0 );
+    check( memcmp( reference, token, ROCKETNET_TOKEN_AD_BYTES ) == 0 );
 }
 
 // standard/TRANSPORT.md t6 (writer, 3): fresh session keys for every token.
@@ -138,7 +139,7 @@ static void test_create_connect_token_decodes_to_its_inputs()
 // all zero, each the same in the clear copy and in the sealed block. A token
 // minted with no user data seals all-zero user data: the private fields start
 // cleared. This runs in the production build too, where the seal is the
-// DEV=OFF branch of rocketnet_write_connect_token_sealed. The standard gives
+// DEV=OFF build of rocketnet_write_connect_token. The standard gives
 // the keys the range "any", so no endpoint refuses an all-zero key; the check
 // here is on the writer's draw.
 
@@ -164,7 +165,7 @@ static void create_token_open( const create_token_keys_t * keys, const struct ro
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
     check( rocketnet_base64_decode_data( token_string, token, sizeof( token ) ) == ROCKETNET_CONNECT_TOKEN_BYTES );
     rocketnet_read_connect_token( parsed, token );
-    check( rocketnet_open_connect_token_private( private_fields, parsed->connect_data, keys->server_public, keys->server_secret ) == 1 );
+    check( rocketnet_open_connect_token( private_fields, parsed->connect_data, keys->server_key ) == 1 );
     check( memcmp( private_fields->client_to_server_key, parsed->client_to_server_key, ROCKETNET_KEY_BYTES ) == 0 );
     check( memcmp( private_fields->server_to_client_key, parsed->server_to_client_key, ROCKETNET_KEY_BYTES ) == 0 );
 }
@@ -195,13 +196,13 @@ static void test_create_connect_token_draws_fresh_session_keys()
 
     const char * const addresses[] = { config.server_address_ipv4 };
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_production_connect_token( keys.backend_secret, keys.server_public, CREATE_TOKEN_PROTOCOL, addresses, 1,
+    check( rocketnet_write_production_connect_token( keys.server_key, CREATE_TOKEN_PROTOCOL, addresses, 1,
                                                      CREATE_TOKEN_CLIENT_ID, CREATE_TOKEN_TIMESTAMP, CREATE_TOKEN_TIMESTAMP + 30, 10,
                                                      NULL, token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
     struct rocketnet_connect_token_t no_user_data;
     rocketnet_read_connect_token( &no_user_data, token );
     struct rocketnet_connect_token_private_t opened;
-    check( rocketnet_open_connect_token_private( &opened, no_user_data.connect_data, keys.server_public, keys.server_secret ) == 1 );
+    check( rocketnet_open_connect_token( &opened, no_user_data.connect_data, keys.server_key ) == 1 );
     check( opened.client_id == CREATE_TOKEN_CLIENT_ID );
     check( create_token_all_zero( opened.user_data, sizeof( opened.user_data ) ) );
     check( !create_token_all_zero( opened.client_to_server_key, ROCKETNET_KEY_BYTES ) );
@@ -288,6 +289,12 @@ static void test_create_connect_token_refusals()
     config.unix_timestamp = UINT64_MAX - 5;
     create_token_refused( &config, ROCKETNET_STATUS_INVALID_ARGUMENT );
 
+    // t6.6 rule 5: an all-zero server key is no key
+
+    config = base;
+    memset( config.server_key, 0, sizeof( config.server_key ) );
+    create_token_refused( &config, ROCKETNET_STATUS_INVALID_ARGUMENT );
+
     // one address of either family is enough
 
     char token_string[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
@@ -321,7 +328,7 @@ static enum rocketnet_status_t create_token_write( const create_token_keys_t * k
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
     memset( token, 0x5A, sizeof( token ) );
     const enum rocketnet_status_t status = rocketnet_write_production_connect_token(
-        keys->backend_secret, keys->server_public, CREATE_TOKEN_PROTOCOL, addresses, count, CREATE_TOKEN_CLIENT_ID, CREATE_TOKEN_TIMESTAMP,
+        keys->server_key, CREATE_TOKEN_PROTOCOL, addresses, count, CREATE_TOKEN_CLIENT_ID, CREATE_TOKEN_TIMESTAMP,
         CREATE_TOKEN_TIMESTAMP + 30, 10, NULL, token, sizeof( token ) );
     if ( status != ROCKETNET_STATUS_OK )
     {
@@ -372,9 +379,10 @@ static void test_write_production_connect_token_address_list_bounds()
 
 REGISTER_UNIT_TEST( test_write_production_connect_token_address_list_bounds );
 
-// the published development keys: a production build refuses them, by the
-// rule server start applies; a development build mints with them (the
-// development token is this call over the published backend key)
+// the published development server key: a production build refuses it by its
+// key id, by the rule server start applies; a development build mints with it
+// (the development token is this call over the published key). The test
+// vectors carry the published key in either build.
 
 static void test_create_connect_token_development_keys()
 {
@@ -383,27 +391,27 @@ static void test_create_connect_token_development_keys()
     create_token_keys_t keys;
     create_token_keys( &keys );
 
-    struct rocketnet_connect_token_config_t dev_backend;
-    create_token_config( &dev_backend, &keys );
+    struct rocketnet_connect_token_config_t dev_key;
+    create_token_config( &dev_key, &keys );
+    memcpy( dev_key.server_key, rocketnet_test_server_key, sizeof( dev_key.server_key ) );
 
-    // the Ed25519 secret's second half is its public key: that is what is checked
-
-    memset( dev_backend.backend_secret_key, 0, sizeof( dev_backend.backend_secret_key ) );
-    memcpy( dev_backend.backend_secret_key + ROCKETNET_BACKEND_SECRET_KEY_BYTES - ROCKETNET_BACKEND_PUBLIC_KEY_BYTES, rocketnet_dev_backend_public_key, ROCKETNET_BACKEND_PUBLIC_KEY_BYTES );
-
-    struct rocketnet_connect_token_config_t dev_server;
-    create_token_config( &dev_server, &keys );
+    uint8_t key_id[ROCKETNET_SERVER_KEY_ID_BYTES];
+    rocketnet_server_key_id( key_id, dev_key.server_key );
+    check( rocketnet_server_key_id_is_dev( key_id ) );
 
 #if ROCKETNET_DEV
-    memcpy( dev_backend.backend_secret_key, rocketnet_dev_backend_secret_key, sizeof( dev_backend.backend_secret_key ) );
-
     char token_string[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    check( rocketnet_create_connect_token( &dev_backend, token_string ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_create_connect_token( &dev_server, token_string ) == ROCKETNET_STATUS_OK );
+    check( rocketnet_create_connect_token( &dev_key, token_string ) == ROCKETNET_STATUS_OK );
 #else  // #if ROCKETNET_DEV
-    create_token_refused( &dev_backend, ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION );
-    create_token_refused( &dev_server, ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION );
+    create_token_refused( &dev_key, ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION );
 #endif // #if ROCKETNET_DEV
+
+    // a key of its own mints in either build
+
+    struct rocketnet_connect_token_config_t own_key;
+    create_token_config( &own_key, &keys );
+    char own_token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
+    check( rocketnet_create_connect_token( &own_key, own_token ) == ROCKETNET_STATUS_OK );
 
     rocketnet_quiet( 0 );
 }
@@ -448,7 +456,7 @@ static void create_token_pair( create_token_pair_t * pair, const create_token_ke
     check( rocketnet_server_default_config( &server_config ) == ROCKETNET_STATUS_OK );
     server_config.protocol_id = CREATE_TOKEN_PROTOCOL;
     server_config.max_clients = 1;
-    memcpy( server_config.backend_public_key, keys->backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, keys->server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = rocketnet_test_loopback_hub();
     server_config.token_epoch_unix_seconds = server_epoch;
@@ -462,8 +470,7 @@ static void create_token_pair( create_token_pair_t * pair, const create_token_ke
 
     struct rocketnet_connect_token_config_t token_config;
     check( rocketnet_connect_token_default_config( &token_config ) == ROCKETNET_STATUS_OK );
-    memcpy( token_config.backend_secret_key, keys->backend_secret, sizeof( token_config.backend_secret_key ) );
-    rocketnet_server_public_key( pair->server, token_config.server_public_key );
+    memcpy( token_config.server_key, keys->server_key, sizeof( token_config.server_key ) );
     token_config.server_address_ipv4 = address;
     token_config.client_id = CREATE_TOKEN_CLIENT_ID;
     token_config.protocol_id = CREATE_TOKEN_PROTOCOL;

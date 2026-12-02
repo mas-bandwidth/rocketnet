@@ -71,20 +71,14 @@ static bool loopback_transport_pair_setup( struct loopback_transport_pair_t * pa
     loopback_loss_reorder_clock = pair->time;
 
     const uint64_t protocol_id = 0x6c6f6f706261636bULL;
-    uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret_key[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret_key[RN_TEST_SERVER_SECRET_KEY_BYTES];
-    check( rocketnet_generate_backend_keypair( backend_public_key, backend_secret_key ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( server_public_key, server_secret_key ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    check( rocketnet_generate_key( server_key ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_server_transport_config_t server_config;
     rocketnet_server_transport_default_config_current( &server_config );
     server_config.protocol_id = protocol_id;
     server_config.max_clients = 1;
-    memcpy( server_config.backend_public_key, backend_public_key, sizeof( server_config.backend_public_key ) );
-    memcpy( server_config.server_public_key, server_public_key, sizeof( server_config.server_public_key ) );
-    memcpy( server_config.server_secret_key, server_secret_key, sizeof( server_config.server_secret_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     snprintf( server_config.transport, sizeof( server_config.transport ), "%s", "loopback" );
     server_config.loopback_hub = rocketnet_test_loopback_hub();
     server_config.simulated_latency_ms = server_pattern.latency_ms;
@@ -103,7 +97,7 @@ static bool loopback_transport_pair_setup( struct loopback_transport_pair_t * pa
 
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
     const char * addresses[] = { server_address };
-    check( rocketnet_write_production_connect_token( backend_secret_key, server_public_key, protocol_id, addresses, 1,
+    check( rocketnet_write_production_connect_token( server_key, protocol_id, addresses, 1,
                                                      0x9e3779b97f4a7c15ULL, 0, 1ULL << 40, 60, NULL,
                                                      token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
 
@@ -286,13 +280,16 @@ static void loopback_check_trace( const struct loopback_trace_t * got, const str
 // The client's two connection requests are 518 bytes each, 192 fewer than
 // the 710 they were while connect-token user data was 256 bytes: the
 // client's bytes sent and the server's bytes received are 384 lower.
+// Connect token v3: the requests are 318 bytes each, 200 fewer than the
+// 518 of the signed token, so the client's bytes sent and the server's
+// bytes received are 400 lower; packets and counter hashes did not move.
 // The link MTU list's default sends nothing new: every packet and byte
 // count is the same, and only the counter hashes moved, the hash covering
 // the 21 path probe counters appended to the registry, all zero here; and
 // again for the probe after connect's two (CLIENT_PROBE_RULED_OUT and
 // CONNECTION_PROBE_CONFIRMED), with every packet and byte count the same.
-static const struct loopback_trace_t loopback_base_trace_simulator_off = { 68, 67, 5639, 4389, 67, 67, 4389, 5578, UINT64_C( 0x9dc38f4041b0e746 ), UINT64_C( 0xc5771c20f393af84 ), 4 };
-static const struct loopback_trace_t loopback_base_trace_simulator_on = { 68, 66, 5391, 4328, 67, 66, 4389, 5269, UINT64_C( 0x26a8b9c3ef85d287 ), UINT64_C( 0x01e77012f9919c25 ), 10 };
+static const struct loopback_trace_t loopback_base_trace_simulator_off = { 68, 67, 5239, 4389, 67, 67, 4389, 5178, UINT64_C( 0x9dc38f4041b0e746 ), UINT64_C( 0xc5771c20f393af84 ), 4 };
+static const struct loopback_trace_t loopback_base_trace_simulator_on = { 68, 66, 4991, 4328, 67, 66, 4389, 4869, UINT64_C( 0x26a8b9c3ef85d287 ), UINT64_C( 0x01e77012f9919c25 ), 10 };
 
 static void test_loopback_transport_patterns_off_same_trace()
 {

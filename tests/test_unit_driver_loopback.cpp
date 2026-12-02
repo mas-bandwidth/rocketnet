@@ -734,9 +734,7 @@ static void test_wire_totals_staged_finish_counts_exactly()
     // bytes satisfy the key check for this fake-transport fixture, which never
     // runs a real handshake
 
-    memset( config.backend_public_key, 0xAB, 32 );
-    memset( config.server_public_key, 0xCD, 32 );
-    memset( config.server_secret_key, 0xEF, 32 );
+    memset( config.server_key, 0xAB, sizeof( config.server_key ) );
 
     rocketnet_server_transport_io_operations_t operations;
     int create_status = -1;
@@ -872,9 +870,7 @@ static void test_server_counts_zero_length_datagram_as_too_short()
     config.protocol_id = 1;
     snprintf( config.transport, sizeof( config.transport ), "%s", "loopback" );
     config.loopback_hub = rocketnet_test_loopback_hub();
-    memset( config.backend_public_key, 0xAB, 32 );
-    memset( config.server_public_key, 0xCD, 32 );
-    memset( config.server_secret_key, 0xEF, 32 );
+    memset( config.server_key, 0xAB, sizeof( config.server_key ) );
 
     int create_status = -1;
     rocketnet_server_transport_t * server = rocketnet_server_transport_create_current_internal( NULL, "127.0.0.1:0", &config, 1000.0, &create_status );
@@ -1216,12 +1212,8 @@ static int junk_sources_receive_batch( void *, rocketnet_address_t * from, uint8
 static void test_server_connects_after_junk_from_many_sources()
 {
     const uint64_t protocol_id = UINT64_C( 0x70656e64696e6777 );
-    uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret_key[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret_key[RN_TEST_SERVER_SECRET_KEY_BYTES];
-    rocketnet_unit_check( rocketnet_generate_backend_keypair( backend_public_key, backend_secret_key ) == ROCKETNET_STATUS_OK );
-    rocketnet_unit_check( rocketnet_generate_server_keypair( server_public_key, server_secret_key ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    rocketnet_unit_check( rocketnet_generate_key( server_key ) == ROCKETNET_STATUS_OK );
 
     rocketnet_server_transport_config_t config;
     rocketnet_server_transport_default_config_current( &config );
@@ -1230,9 +1222,7 @@ static void test_server_connects_after_junk_from_many_sources()
     config.handshake_deadline_seconds = 1;
     snprintf( config.transport, sizeof( config.transport ), "%s", "loopback" );
     config.loopback_hub = rocketnet_test_loopback_hub();
-    memcpy( config.backend_public_key, backend_public_key, sizeof( config.backend_public_key ) );
-    memcpy( config.server_public_key, server_public_key, sizeof( config.server_public_key ) );
-    memcpy( config.server_secret_key, server_secret_key, sizeof( config.server_secret_key ) );
+    memcpy( config.server_key, server_key, sizeof( config.server_key ) );
 
     int create_status = -1;
     rocketnet_server_transport_t * server = rocketnet_server_transport_create_current_internal( NULL, "127.0.0.1:0", &config, 1000.0, &create_status );
@@ -1257,7 +1247,7 @@ static void test_server_connects_after_junk_from_many_sources()
 
     const char * addresses[] = { server_address };
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    rocketnet_unit_check( rocketnet_write_production_connect_token( backend_secret_key, server_public_key, protocol_id,
+    rocketnet_unit_check( rocketnet_write_production_connect_token( server_key, protocol_id,
                                                                     addresses, 1, UINT64_C( 0x5057495245 ), 0, UINT64_C( 1 ) << 40, 60, NULL, token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
 
     rocketnet_client_transport_config_t client_config;
@@ -1426,9 +1416,7 @@ static rocketnet_server_transport_t * shape_junk_server_create()
     config.protocol_id = 1;
     snprintf( config.transport, sizeof( config.transport ), "%s", "loopback" );
     config.loopback_hub = rocketnet_test_loopback_hub();
-    memset( config.backend_public_key, 0xAB, 32 );
-    memset( config.server_public_key, 0xCD, 32 );
-    memset( config.server_secret_key, 0xEF, 32 );
+    memset( config.server_key, 0xAB, sizeof( config.server_key ) );
 
     int create_status = -1;
     rocketnet_server_transport_t * server = rocketnet_server_transport_create_current_internal( NULL, "127.0.0.1:0", &config, 1000.0, &create_status );
@@ -1962,9 +1950,7 @@ static void test_server_transport_reads_refuse_null_outputs_and_stale_indexes()
     config.protocol_id = 1;
     snprintf( config.transport, sizeof( config.transport ), "%s", "loopback" );
     config.loopback_hub = rocketnet_test_loopback_hub();
-    memset( config.backend_public_key, 0xAB, 32 );
-    memset( config.server_public_key, 0xCD, 32 );
-    memset( config.server_secret_key, 0xEF, 32 );
+    memset( config.server_key, 0xAB, sizeof( config.server_key ) );
 
     int create_status = -1;
     rocketnet_server_transport_t * server = rocketnet_server_transport_create_current_internal( NULL, "127.0.0.1:0", &config, 1000.0, &create_status );

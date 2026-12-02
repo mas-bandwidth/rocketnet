@@ -73,8 +73,6 @@ static void attempt_edges_mint( uint8_t * token_data, uint64_t create, uint64_t 
     struct rocketnet_connect_token_private_t private_fields;
     memset( &private_fields, 0, sizeof( private_fields ) );
     private_fields.client_id = 0xA77E9ULL;
-    private_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields.expire_timestamp = expire;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 
@@ -276,18 +274,13 @@ static void test_client_token_with_create_equal_to_expire_is_valid()
 
 REGISTER_UNIT_TEST( test_client_token_with_create_equal_to_expire_is_valid );
 
-// t1 rule 3 and t6.2/t6.3: a token whose outer zero pad or signed zero pad
-// holds a nonzero byte is refused: connect returns 0 and the client is in
-// invalid connect token (-6)
+// t6.2 and t11 rule 2: a token whose connect data zero pad holds a nonzero
+// byte, its first or its last, is refused: connect returns 0 and the client
+// is in invalid connect token (-6)
 
 static void test_client_token_zero_pad_refused_with_zero()
 {
-    const int outer_pad_offset = ROCKETNET_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES + 2 * ROCKETNET_KEY_BYTES;
-    const int signed_pad_offset = ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES;
-    check( outer_pad_offset < ROCKETNET_CONNECT_TOKEN_BYTES );
-    check( signed_pad_offset < ROCKETNET_CONNECT_DATA_BYTES );
-
-    const int offsets[2] = { ROCKETNET_CONNECT_TOKEN_BYTES - 1, ROCKETNET_CONNECT_DATA_BYTES - 1 };
+    const int offsets[2] = { ROCKETNET_CONNECT_DATA_OFFSET_PAD, ROCKETNET_CONNECT_DATA_OFFSET_PAD + ROCKETNET_CONNECT_DATA_PAD_BYTES - 1 };
 
     for ( int i = 0; i < 2; i++ )
     {

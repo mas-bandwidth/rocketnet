@@ -39,7 +39,7 @@ static void test_channels_stress_config_is_valid()
     rocketnet_server_config_t server;
     rocketnet_unit_check( rocketnet_server_default_config( &server ) == ROCKETNET_STATUS_OK );
     server.max_clients = 1;
-    memset( server.backend_public_key, 0x11, sizeof( server.backend_public_key ) );
+    memset( server.server_key, 0x11, sizeof( server.server_key ) );
     server.per_client_send_kbps = ROCKETNET_SEND_KBPS_UNLIMITED;
     memset( server.packet_filter, 0x5A, sizeof( server.packet_filter ) );
     channels_stress_message_config( &server.num_channels, &server.reliable_messages_in_flight, &server.send_message_buffer_bytes,

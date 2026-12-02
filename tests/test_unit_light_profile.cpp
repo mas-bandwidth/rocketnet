@@ -22,7 +22,7 @@
 
 #define check rocketnet_unit_check
 
-// the test's own protocol id, backend key and packet filter (never the
+// the test's own protocol id, server key and packet filter (never the
 // published development values, which a production library refuses), set
 // over the profile before a size or a create, so the cases run against the
 // development and the production library alike
@@ -38,10 +38,7 @@ static void light_server_keys( struct rocketnet_server_config_t * config )
     {
         seed[i] = (uint8_t) ( 0x4C ^ i );
     }
-    uint8_t backend_public_key[32];
-    uint8_t backend_secret_key[64];
-    check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public_key, backend_secret_key ) == ROCKETNET_STATUS_OK );
-    memcpy( config->backend_public_key, backend_public_key, 32 );
+    memcpy( config->server_key, seed, sizeof( config->server_key ) );
     memcpy( config->packet_filter, light_packet_filter, sizeof( config->packet_filter ) );
 }
 
@@ -238,8 +235,12 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // windows Release unit, MSVC). The server measured 64 more than the
 // Linux-derived pin, as on macOS (16128 more for the path probe, not 16064):
 // actual=1577771935 (CI, windows Release unit, MSVC).
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1576723359 )
-#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14350636 )
+// Connect token v3 (the symmetric token, wire format version 3): 320 fewer
+// to the client and 128 fewer to the server at 1000 clients, derived from the
+// Linux reading (actual=15195090 and 2146872050, hetzner2, gcc, Debug, DEV
+// ON), not measured on this platform.
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1576723231 )
+#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14350316 )
 #elif defined( __APPLE__ )
 // macOS arm64 (studio), clang, Release.
 // The figures are the planned peak: the probe's actual= lines (server
@@ -390,8 +391,12 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // holds it stays 10131520 bytes, the growth taken by the padding to its
 // 64-byte alignment: actual=15046730 (CI, macos Debug unit, Apple clang,
 // DEV=ON).
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1663740923 )
-#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 13998154 )
+// Connect token v3 (the symmetric token, wire format version 3): 320 fewer
+// to the client and 128 fewer to the server at 1000 clients, derived from the
+// Linux reading (actual=15195090 and 2146872050, hetzner2, gcc, Debug, DEV
+// ON), not measured on this platform.
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1663740795 )
+#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 13997834 )
 #else
 // Linux x86-64 with io_uring and XDP built (vision), gcc, Release (a Debug build reports the same figure).
 // The RTT reader added to the message link crosses the message object's
@@ -551,9 +556,15 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // Measured on Linux with the probe under the session keys: 64 more than
 // the macOS derivation, actual=2146856114 (space, gcc, Debug, DEV ON);
 // arm64 the same 64, computed.
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145823610ULL )
+// Connect token v3 (the symmetric token, wire format version 3): the token
+// 312 bytes and the connection request 318, where they were 576 and 518, and
+// one 32-byte server key with its 8-byte key id where the server held three
+// keys: 320 fewer to the client and 128 fewer to the server at 1000 clients:
+// actual=15195090 and 2146872050 (hetzner2, gcc, Debug, DEV ON), measured;
+// arm64 the same, computed.
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145823482ULL )
 #else // #if defined( __aarch64__ )
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145823602ULL )
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145823474ULL )
 #endif // #if defined( __aarch64__ )
 // The appended counters RECEIVE_DROPPED_STOPPED and RIO_PIN_REFUSALS add 64
 // to the client (16 bytes a counter block across a 64-byte rounding) and
@@ -591,7 +602,9 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // count and the next re-try's time in the client protocol: 64 more to the
 // client: actual=15195410 (hetzner1, gcc, Debug, DEV ON), measured; the
 // other platforms derived from the Linux reading.
-#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14146834 )
+// Connect token v3: 320 fewer to the client (with the server, above),
+// measured.
+#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14146514 )
 #endif // #if defined( _WIN32 )
 
 // 1 when this build is the configuration the pins were read in, so the

@@ -207,6 +207,7 @@ REGISTER_UNIT_TEST( test_fake_client_io_table_opens_with_wait_and_wake );
 #include <stdlib.h>
 #include "rocketnet_config.h"
 #include "loopback_hub.h"
+#include "token_string.h"
 
 extern const rocketnet_transport_backend_t rocketnet_loopback_transport;
 
@@ -280,15 +281,13 @@ static void test_fake_client_disconnect_burst_keeps_server_address()
     rocketnet_quiet( 1 );
     fake_disconnect_record.count = 0;
 
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES], backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES], server_secret[RN_TEST_SERVER_SECRET_KEY_BYTES];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
     uint8_t seed[32];
     for ( int i = 0; i < 32; i++ )
     {
         seed[i] = (uint8_t) ( 0x5A ^ i );
     }
-    rocketnet_unit_check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
-    rocketnet_unit_check( rocketnet_generate_server_keypair( server_public, server_secret ) == ROCKETNET_STATUS_OK );
+    rn_test_server_key_from_seed( seed, server_key );
 
     double time = 1000.0;
 
@@ -296,9 +295,7 @@ static void test_fake_client_disconnect_burst_keeps_server_address()
     rocketnet_server_transport_default_config_current( &server_config );
     server_config.protocol_id = fake_disconnect_protocol_id;
     server_config.max_clients = 1;
-    memcpy( server_config.backend_public_key, backend_public, sizeof( server_config.backend_public_key ) );
-    memcpy( server_config.server_public_key, server_public, sizeof( server_config.server_public_key ) );
-    memcpy( server_config.server_secret_key, server_secret, sizeof( server_config.server_secret_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     snprintf( server_config.transport, sizeof( server_config.transport ), "%s", "loopback" );
     server_config.loopback_hub = rocketnet_test_loopback_hub();
 
@@ -315,8 +312,7 @@ static void test_fake_client_disconnect_burst_keeps_server_address()
 
     const char * addresses[] = { server_string };
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    rocketnet_unit_check( rocketnet_write_production_connect_token( backend_secret, server_public,
-                                                                    fake_disconnect_protocol_id, addresses, 1, 0xF00DULL, 1000, 1030, 10, NULL, token, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );
+    rocketnet_unit_check( rocketnet_write_production_connect_token( server_key, fake_disconnect_protocol_id, addresses, 1, 0xF00DULL, 1000, 1030, 10, NULL, token, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );
 
     rocketnet_client_transport_io_operations_t operations = *rocketnet_loopback_transport.client;
     operations.send = fake_disconnect_send;

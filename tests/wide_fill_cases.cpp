@@ -74,8 +74,7 @@ static int wide_fill_expected_asserts( int fired_in_debug )
 
 struct wide_fill_world_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
     rocketnet_loopback_hub_t * hub;
     rocketnet_server_t * server;
     rocketnet_client_t * clients[WIDE_FILL_FULL_SERVER_CLIENTS];
@@ -95,7 +94,7 @@ static void wide_fill_world_create( wide_fill_world_t * world, int num_clients, 
     {
         seed[i] = (uint8_t) ( 0x3D ^ i );
     }
-    check( rocketnet_generate_backend_keypair_from_seed( seed, world->backend_public, world->backend_secret ) == ROCKETNET_STATUS_OK );
+    rn_test_server_key_from_seed( seed, world->server_key );
 
     world->hub = rocketnet_loopback_hub_create( NULL, max_clients, NULL );
     check( world->hub != NULL );
@@ -104,7 +103,7 @@ static void wide_fill_world_create( wide_fill_world_t * world, int num_clients, 
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = WIDE_FILL_PROTOCOL;
     server_config.max_clients = max_clients;
-    memcpy( server_config.backend_public_key, world->backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, world->server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = world->hub;
     if ( max_clients > WIDE_FILL_MAX_CLIENTS )
@@ -197,7 +196,7 @@ static void wide_fill_connect_all( wide_fill_world_t * world )
         snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( world->server ) );
         const char * addresses[] = { address };
         char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-        check( rn_test_server_token_string( world->backend_secret, world->server, WIDE_FILL_PROTOCOL, addresses, 1,
+        check( rn_test_production_token_string( world->server_key, WIDE_FILL_PROTOCOL, addresses, 1,
                                             (uint64_t) ( 0x5100 + c ), 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
         check( rn_test_client_connect_after_completion( world->clients[c], token ) == ROCKETNET_STATUS_OK );
     }

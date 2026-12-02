@@ -211,7 +211,7 @@ static void loopback_hub_server_config( struct rocketnet_server_config_t * confi
     check( rocketnet_server_default_config( config ) == ROCKETNET_STATUS_OK );
     config->protocol_id = LOOPBACK_HUB_PROTOCOL;
     config->max_clients = 2;
-    memcpy( config->server_key, rocketnet_dev_server_key, 32 );
+    memset( config->server_key, 0x42, sizeof( config->server_key ) );     // a key of its own: the hub check is the refusal the create reaches
     memset( config->packet_filter, 0x5A, sizeof( config->packet_filter ) );    // not the published test filter, which a production build refuses first
     config->transport = "loopback";
     config->loopback_hub = hub;

@@ -39,8 +39,8 @@ static double client_io_transport_time( void * context )
     return clock->now;
 }
 
-// a connect token naming 127.0.0.1:40000; the client reads the signed fields
-// at connect, so the signed data is enough to create and send requests
+// a connect token naming 127.0.0.1:40000; the client reads the public fields
+// at connect, so the connect data is enough to create and send requests
 
 static void client_io_transport_token( uint8_t * token )
 {

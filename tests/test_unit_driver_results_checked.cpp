@@ -526,9 +526,7 @@ static rocketnet_server_transport_t * transport_results_make_server( transport_r
     config.protocol_id = 1;
     snprintf( config.transport, sizeof( config.transport ), "%s", "loopback" );
     config.loopback_hub = rocketnet_test_loopback_hub();
-    memset( config.backend_public_key, 0xAB, 32 );
-    memset( config.server_public_key, 0xCD, 32 );
-    memset( config.server_secret_key, 0xEF, 32 );
+    memset( config.server_key, 0xEF, sizeof( config.server_key ) );
 
     int create_status = -1;
     rocketnet_server_transport_t * server = rocketnet_server_transport_create_current_internal( NULL, "127.0.0.1:0", &config, 1000.0, &create_status );

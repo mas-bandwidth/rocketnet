@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "loopback_hub.h"
+#include "token_string.h"
 
 #define check rocketnet_unit_check
 
@@ -380,8 +381,7 @@ REGISTER_UNIT_TEST( test_load_split_capture_named_counters_are_distinct );
 
 struct capture_identity_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 };
 
 static double capture_now = 1000.0;
@@ -406,28 +406,26 @@ static void capture_pair_create( capture_pair_t * pair, capture_identity_t * ide
     {
         seed[i] = (uint8_t) ( 0x5A ^ i );
     }
-    check( rocketnet_generate_backend_keypair_from_seed( seed, identity->backend_public, identity->backend_secret ) == ROCKETNET_STATUS_OK );
+    rn_test_server_key_from_seed( seed, identity->server_key );
 
     rocketnet_server_config_t server_config;
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = CAPTURE_PROTOCOL;
     server_config.max_clients = 1;
-    memcpy( server_config.backend_public_key, identity->backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, identity->server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = rocketnet_test_loopback_hub();
     pair->server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &server_config, NULL );
     check( pair->server != NULL );
     check( rocketnet_server_start( pair->server ) == ROCKETNET_STATUS_OK );
 
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_server_public_key( pair->server, server_public );
 
     char address[64];
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( pair->server ) );
 
     const char * addresses[] = { address };
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_production_connect_token( identity->backend_secret, server_public, CAPTURE_PROTOCOL, addresses, 1,
+    check( rocketnet_write_production_connect_token( identity->server_key, CAPTURE_PROTOCOL, addresses, 1,
                                                      0x5EED, 1000, 1ULL << 40, 300, NULL, token, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );
 
     char token_string[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];

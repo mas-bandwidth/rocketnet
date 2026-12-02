@@ -68,10 +68,9 @@ template <typename A, typename B> struct rn_same
 
 static_assert( rn_same<decltype( rocketnet_init( NULL, NULL, NULL ) ), rocketnet_status_t>::value, "ruling 1: init" );
 static_assert( rn_same<decltype( rocketnet_term() ), rocketnet_status_t>::value, "ruling 1: term" );
-static_assert( rn_same<decltype( rocketnet_generate_backend_keypair( NULL, NULL ) ), rocketnet_status_t>::value, "ruling 1: backend keypair" );
-static_assert( rn_same<decltype( rocketnet_generate_backend_keypair_from_seed( NULL, NULL, NULL ) ), rocketnet_status_t>::value, "ruling 1: seeded keypair" );
-static_assert( rn_same<decltype( rocketnet_generate_server_keypair( NULL, NULL ) ), rocketnet_status_t>::value, "ruling 1: server keypair" );
-static_assert( rn_same<decltype( rocketnet_write_production_connect_token( NULL, NULL, 0, NULL, 0, 0, 0, 0, 0, NULL, NULL, 0 ) ), rocketnet_status_t>::value, "ruling 1: production token" );
+static_assert( rn_same<decltype( rocketnet_generate_key( NULL ) ), rocketnet_status_t>::value, "ruling 1: generate key" );
+static_assert( rn_same<decltype( rocketnet_derive_server_key( NULL, NULL, 0, NULL ) ), rocketnet_status_t>::value, "ruling 1: derive server key" );
+static_assert( rn_same<decltype( rocketnet_write_production_connect_token( NULL, 0, NULL, 0, 0, 0, 0, 0, NULL, NULL, 0 ) ), rocketnet_status_t>::value, "ruling 1: production token" );
 static_assert( rn_same<decltype( rocketnet_client_default_config( NULL ) ), rocketnet_status_t>::value, "ruling 1: client default config" );
 static_assert( rn_same<decltype( rocketnet_client_default_config_internal( NULL ) ), rocketnet_status_t>::value, "ruling 1: client default config internal" );
 static_assert( rn_same<decltype( rocketnet_server_default_config( NULL ) ), rocketnet_status_t>::value, "ruling 1: server default config" );
@@ -129,18 +128,14 @@ static void test_api_polish_status_returns()
     rocketnet_free( NULL, held );
     check( rocketnet_library_initialized() );
 
-    uint8_t public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t secret_key[RN_TEST_SERVER_SECRET_KEY_BYTES];
-    check( rocketnet_generate_server_keypair( public_key, secret_key ) == ROCKETNET_STATUS_OK );
 
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    check( rocketnet_generate_backend_keypair( backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    check( rocketnet_generate_key( server_key ) == ROCKETNET_STATUS_OK );
 
     const char * addresses[] = { "127.0.0.1:40000" };
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_production_connect_token( backend_secret, public_key, 0x1234ULL, addresses, 1, 7, 1000, 2000, 10, NULL, token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_write_production_connect_token( backend_secret, public_key, 0x1234ULL, addresses, 1, 7, 1000, 2000, 10, NULL, token, sizeof( token ) - 1 ) == ROCKETNET_STATUS_INVALID_ARGUMENT );
+    check( rocketnet_write_production_connect_token( server_key, 0x1234ULL, addresses, 1, 7, 1000, 2000, 10, NULL, token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
+    check( rocketnet_write_production_connect_token( server_key, 0x1234ULL, addresses, 1, 7, 1000, 2000, 10, NULL, token, sizeof( token ) - 1 ) == ROCKETNET_STATUS_INVALID_ARGUMENT );
 
     // ruling 2: the dev token writer reads the buffer's size, where the old
     // form wrote a whole token into any buffer: one byte short is refused
@@ -446,9 +441,8 @@ static void test_api_polish_client_index_is_minus_one_until_connected()
         seed[i] = (uint8_t) ( 0x5C ^ i );
     }
 
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    rn_test_server_key_from_seed( seed, server_key );
 
     struct rocketnet_server_config_t server_config;
     check( rocketnet_server_default_config( &server_config ) == ROCKETNET_STATUS_OK );
@@ -456,7 +450,7 @@ static void test_api_polish_client_index_is_minus_one_until_connected()
     server_config.max_clients = 1;
     server_config.transport = "loopback";
     server_config.loopback_hub = rocketnet_test_loopback_hub();
-    memcpy( server_config.backend_public_key, backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
 
     enum rocketnet_status_t create_status = ROCKETNET_STATUS_OK;
     rocketnet_server_t * server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &server_config, &create_status );
@@ -469,7 +463,7 @@ static void test_api_polish_client_index_is_minus_one_until_connected()
 
     const char * addresses[] = { address };
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    check( rn_test_server_token_string( backend_secret, server, API_POLISH_INDEX_PROTOCOL, addresses, 1,
+    check( rn_test_production_token_string( server_key, API_POLISH_INDEX_PROTOCOL, addresses, 1,
                                         0x1D, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_client_config_t client_config;
@@ -553,9 +547,8 @@ static void test_api_polish_negative_first_update_time_is_misuse()
         seed[i] = (uint8_t) ( 0x3E ^ i );
     }
 
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    rn_test_server_key_from_seed( seed, server_key );
 
     struct rocketnet_server_config_t server_config;
     check( rocketnet_server_default_config( &server_config ) == ROCKETNET_STATUS_OK );
@@ -563,7 +556,7 @@ static void test_api_polish_negative_first_update_time_is_misuse()
     server_config.max_clients = 1;
     server_config.transport = "loopback";
     server_config.loopback_hub = rocketnet_test_loopback_hub();
-    memcpy( server_config.backend_public_key, backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
 
     enum rocketnet_status_t create_status = ROCKETNET_STATUS_OK;
     rocketnet_server_t * server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &server_config, &create_status );
@@ -590,7 +583,7 @@ static void test_api_polish_negative_first_update_time_is_misuse()
 
     const char * addresses[] = { address };
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    check( rn_test_server_token_string( backend_secret, server, API_POLISH_INDEX_PROTOCOL, addresses, 1,
+    check( rn_test_production_token_string( server_key, API_POLISH_INDEX_PROTOCOL, addresses, 1,
                                         0x3E, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_client_config_t client_config;
@@ -727,8 +720,6 @@ static void test_api_polish_client_index_at_build_max_clients()
     struct rocketnet_connect_token_private_t private_fields;
     memset( &private_fields, 0, sizeof( private_fields ) );
     private_fields.client_id = UINT64_C( 0x1D3C0FFEE0A11CE5 );
-    private_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields.expire_timestamp = 4600;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 
@@ -941,17 +932,13 @@ static void test_api_polish_state_callback_reentry_is_refused()
         seed[i] = (uint8_t) ( 0x6D ^ i );
     }
 
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    rn_test_server_key_from_seed( seed, server_key );
 
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[RN_TEST_SERVER_SECRET_KEY_BYTES];
-    check( rocketnet_generate_server_keypair( server_public, server_secret ) == ROCKETNET_STATUS_OK );
 
     const char * addresses[] = { "127.0.0.1:40000" };
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    check( rn_test_production_token_string( backend_secret, server_public, API_POLISH_INDEX_PROTOCOL, addresses, 1,
+    check( rn_test_production_token_string( server_key, API_POLISH_INDEX_PROTOCOL, addresses, 1,
                                             0x6D, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_client_config_t client_config;
@@ -1007,13 +994,9 @@ REGISTER_UNIT_TEST( test_api_polish_state_callback_reentry_is_refused );
 
 static void test_api_polish_production_token_refuses_dead_tokens()
 {
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[RN_TEST_SERVER_SECRET_KEY_BYTES];
-    check( rocketnet_generate_server_keypair( server_public, server_secret ) == ROCKETNET_STATUS_OK );
 
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    check( rocketnet_generate_backend_keypair( backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    check( rocketnet_generate_key( server_key ) == ROCKETNET_STATUS_OK );
 
     const char * addresses[] = { "127.0.0.1:40000" };
     const uint64_t create = 1000;
@@ -1036,7 +1019,7 @@ static void test_api_polish_production_token_refuses_dead_tokens()
     for ( size_t i = 0; i < sizeof( cases ) / sizeof( cases[0] ); i++ )
     {
         memset( token, 0xA5, sizeof( token ) );
-        check( rocketnet_write_production_connect_token( backend_secret, server_public, 0x1234ULL, addresses, 1, 7,
+        check( rocketnet_write_production_connect_token( server_key, 0x1234ULL, addresses, 1, 7,
                                                          create, cases[i].expire, cases[i].timeout_seconds, NULL,
                                                          token, sizeof( token ) ) == ROCKETNET_STATUS_INVALID_ARGUMENT );
         for ( size_t j = 0; j < sizeof( token ); j++ )
@@ -1047,7 +1030,7 @@ static void test_api_polish_production_token_refuses_dead_tokens()
 
     // the smallest live token still mints
 
-    check( rocketnet_write_production_connect_token( backend_secret, server_public, 0x1234ULL, addresses, 1, 7,
+    check( rocketnet_write_production_connect_token( server_key, 0x1234ULL, addresses, 1, 7,
                                                      create, create + 1, 1, NULL, token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
 }
 REGISTER_UNIT_TEST( test_api_polish_production_token_refuses_dead_tokens );

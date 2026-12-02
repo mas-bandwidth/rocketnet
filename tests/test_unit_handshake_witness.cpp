@@ -86,8 +86,6 @@ static void rocketnet_handshake_fill_vector_fields( struct rocketnet_connect_dat
 
     memset( private_fields, 0, sizeof( *private_fields ) );
     private_fields->client_id = ROCKETNET_TEST_CLIENT_ID;
-    private_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields->client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields->server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 }
@@ -181,7 +179,7 @@ static void rocketnet_handshake_build_request( uint8_t * request, uint64_t clien
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, NULL, salt,
                                                rocketnet_test_client_eph_public,
-                                               token.connect_data, token.signature );
+                                               token.connect_data );
 }
 
 // builds the same request around a freshly minted token with a chosen create
@@ -205,7 +203,7 @@ static void rocketnet_handshake_build_request_with_create( uint8_t * request, ui
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, NULL, salt,
                                                rocketnet_test_client_eph_public,
-                                               token.connect_data, token.signature );
+                                               token.connect_data );
 }
 
 // the client's half of the handshake, from wire bytes alone: opens the
@@ -1051,20 +1049,19 @@ static void test_token_create_skew_enforced_without_lifetime_cap()
 }
 
 // ---------------------------------------------------------------------------
-// The claim is written only after the signature verifies
+// The claim is written only after the sealed block opens
 // (sdk/rocketnet_server_protocol.cpp, rocketnet_used_token_history_claim_can_record
 // at the claim rung, rocketnet_used_token_history_claim_record after
-// rocketnet_verify_signed_connect_data; proofs/tla/ReceiveOrder.tla,
-// ClaimOnlyAfterSignature). A request whose signature fails touches nothing
+// rocketnet_open_connect_token; proofs/tla/ReceiveOrder.tla,
+// ClaimOnlyAfterSignature). A request whose seal does not open touches nothing
 // in the claim table, so it cannot disturb a live claim either: here the
 // first address holds a live claim on the token (written directly: only a
 // request that reaches its challenge keeps a claim, and such an address then
-// has a mapping that answers its requests before the claim rung), a
-// forged-signature request from that same address follows, and the captured
-// valid request from a second address must still be refused at the claim
-// rung, with no signature work. Before the split the forged request wrote the
-// claim and its failed signature released it, freeing the token for the
-// second address.
+// has a mapping that answers its requests before the claim rung), a forged
+// request (one byte of its sealed block changed) from that same address
+// follows and records no claim of its own, and the captured valid request
+// from a second address must still be refused at the claim rung, with no
+// open attempted.
 // ---------------------------------------------------------------------------
 
 #if ROCKETNET_DEV
@@ -1085,7 +1082,7 @@ static int rocketnet_handshake_request_past_cookie( struct rocketnet_handshake_s
                                            response, response_bytes, payload, &payload_bytes, &payload_client_index );
 }
 
-static void test_claim_written_only_after_signature_verifies()
+static void test_claim_written_only_after_the_token_opens()
 {
     struct rocketnet_handshake_server_t test;
     rocketnet_handshake_server_setup( &test );
@@ -1098,32 +1095,36 @@ static void test_claim_written_only_after_signature_verifies()
 
     // the first address holds a live claim on the token
 
-    const uint8_t * signed_data = request + ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES +
+    const uint8_t * connect_data = request + ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES +
                                   ROCKETNET_CONNECTION_SALT_BYTES + ROCKETNET_KEY_BYTES;
     uint8_t identifier[ROCKETNET_TOKEN_IDENTIFIER_BYTES];
-    rocketnet_connect_token_identifier( identifier, signed_data );
+    rocketnet_connect_token_identifier( identifier, connect_data );
     rocketnet_unit_check( rocketnet_used_token_history_claim_record( test.server.used_token_history, identifier, &test.client_address,
                                                                      100.0 + test.server.handshake_deadline_seconds, 100.0 ) );
 
-    // the same request from the same address with its signature corrupted
+    // the same request from the same address with the last byte of its
+    // sealed block corrupted: the seal does not open, and no claim is written
 
     uint8_t forged[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
     memcpy( forged, request, sizeof( forged ) );
     forged[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES - 1] ^= 0x01;
 
-    const uint64_t bad_signatures = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY];
+    const uint64_t could_not_open = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK];
+    const int free_claims = rocketnet_used_token_history_claim_free_count( test.server.used_token_history );
     rocketnet_unit_check( rocketnet_handshake_request_past_cookie( &test, &test.client_address, forged, response, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
-    rocketnet_unit_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY] == bad_signatures + 1 );
+    rocketnet_unit_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == could_not_open + 1 );
+    rocketnet_unit_check( rocketnet_used_token_history_claim_free_count( test.server.used_token_history ) == free_claims );
+    rocketnet_unit_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY] == 0 );
 
     // the captured valid request from a second address: the first address's
-    // claim still stands, so the claim rung refuses it before any signature
+    // claim still stands, so the claim rung refuses it before any open
 
     const uint64_t already_used = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_ALREADY_USED];
     rocketnet_crypto_tally_reset();
     rocketnet_unit_check( rocketnet_handshake_request_past_cookie( &test, &test.second_address, request, response, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
     rocketnet_unit_check( response_bytes == 0 );
     rocketnet_unit_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_ALREADY_USED] == already_used + 1 );
-    rocketnet_unit_check( rocketnet_crypto_tally_get().signature_verify == 0 );
+    rocketnet_unit_check( rocketnet_crypto_tally_get().token_open == 0 );
 
     rocketnet_handshake_server_teardown( &test );
 }
@@ -1340,7 +1341,7 @@ REGISTER_UNIT_TEST( test_client_token_lifetime_ends_states_one_and_two );
 REGISTER_UNIT_TEST( test_client_sending_response_outlives_the_token_lifetime );
 REGISTER_UNIT_TEST( test_client_ephemeral_erased_outside_handshake );
 #if ROCKETNET_DEV
-REGISTER_UNIT_TEST( test_claim_written_only_after_signature_verifies );
+REGISTER_UNIT_TEST( test_claim_written_only_after_the_token_opens );
 #endif // #if ROCKETNET_DEV
 REGISTER_UNIT_TEST( test_token_created_past_skew_is_refused );
 REGISTER_UNIT_TEST( test_token_created_within_skew_passes_the_rung );

@@ -738,8 +738,8 @@ static void check_component_create_sweeps( allocator_state & state )
 // above the plan lets the create succeed. The env shim is the platform's
 // real environment, read through rocketnet_platform_getenv.
 
-// a valid connect token with future timestamps, minted with the production
-// test backend secret (the library's non-development build has no dev minting)
+// a valid connect token with future timestamps, minted with the internal
+// writer (the library's non-development build has no dev minting)
 
 static void write_valid_token( uint8_t * token, uint64_t create, uint64_t expire, bool both_families = false )
 {
@@ -774,16 +774,14 @@ static void write_valid_token( uint8_t * token, uint64_t create, uint64_t expire
         token_fields.ipv6_address[17] = 0x9c;
     }
 
-    // not the published development server key, which a production build
-    // (ROCKETNET_DEV=0) refuses at connect
-
-    memset( token_fields.server_public_key, 0x43, 32 );
     private_fields.client_id = 1;
-    private_fields.protocol_id = 1;
-    private_fields.expire_timestamp = expire;
     memset( private_fields.client_to_server_key, 0x11, 32 );
     memset( private_fields.server_to_client_key, 0x22, 32 );
-    check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token ) );
+
+    // sealed under a key that is not the published development server key,
+    // whose key id a production build (ROCKETNET_DEV=0) refuses at connect
+
+    check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_other_server_key, token ) );
 }
 
 static void make_valid_token( uint8_t * token )
@@ -829,9 +827,7 @@ static void check_server_memory_budget( allocator_state & state )
     // other values pass
 
     memset( config.packet_filter, 0x5A, sizeof( config.packet_filter ) );
-    memset( config.server_public_key, 0xAB, 32 );
-    memset( config.server_secret_key, 0xCD, 32 );
-    memset( config.backend_public_key, 0xEF, 32 );
+    memset( config.server_key, 0xEF, sizeof( config.server_key ) );
     config.protocol_id = 1;
     snprintf( config.transport, sizeof( config.transport ), "%s", transport );
 

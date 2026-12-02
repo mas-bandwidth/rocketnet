@@ -53,8 +53,6 @@ static void rocketnet_rotation_fill_vector_fields( struct rocketnet_connect_data
 
     memset( private_fields, 0, sizeof( *private_fields ) );
     private_fields->client_id = client_id;
-    private_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields->client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields->server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 }
@@ -128,7 +126,7 @@ static void rocketnet_rotation_build_request_with_key( struct rocketnet_rotation
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, return_cookie, rocketnet_test_salt,
                                                rocketnet_test_client_eph_public,
-                                               token.connect_data, token.signature );
+                                               token.connect_data );
 }
 
 static int rocketnet_rotation_process_at( struct rocketnet_rotation_server_t * test,
@@ -171,7 +169,7 @@ static void rocketnet_rotation_build_request_no_cookie( uint8_t * request, uint6
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, NULL, rocketnet_test_salt,
                                                rocketnet_test_client_eph_public,
-                                               token.connect_data, token.signature );
+                                               token.connect_data );
 }
 
 static void rocketnet_rotation_set_client_address( struct rocketnet_rotation_server_t * test, int i )
@@ -455,12 +453,12 @@ static void test_cookie_rotation_receive_after_stall_rejects_outgoing_key()
 // The handshake work budget is per update: it reopens at the top of
 // rocketnet_server_protocol_update (sdk/rocketnet_server_protocol.cpp,
 // rocketnet_server_protocol_update) and is spent only by a request that
-// reaches the signature verify (the check under "the handshake work budget"
+// reaches the token open (the check under "the handshake work budget"
 // in rocketnet_server_protocol_process_connection_request).
 
 // Spend the whole handshake budget of one update: each of budget requests,
 // from its own address with a fresh cookie, is answered with a challenge (it
-// passed the signature verify, so it spent budget; a request refused on any
+// passed the token open, so it spent budget; a request refused on any
 // earlier rung would not), and the next one is refused for budget alone. The
 // table has room for every half-open mapping, since a full table refuses
 // before the verify.
