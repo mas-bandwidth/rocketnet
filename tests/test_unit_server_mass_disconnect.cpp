@@ -127,10 +127,7 @@ static void mass_disconnect_refused( const char * what, const int * status )
 
 struct mass_disconnect_keys_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[RN_TEST_SERVER_SECRET_KEY_BYTES];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 };
 
 static void mass_disconnect_make_keys( mass_disconnect_keys_t * keys )
@@ -141,8 +138,7 @@ static void mass_disconnect_make_keys( mass_disconnect_keys_t * keys )
         seed[i] = (uint8_t) ( 0x5A ^ i );
     }
 
-    check( rocketnet_generate_backend_keypair_from_seed( seed, keys->backend_public, keys->backend_secret ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( keys->server_public, keys->server_secret ) == ROCKETNET_STATUS_OK );
+    memcpy( keys->server_key, seed, sizeof( keys->server_key ) );
 }
 
 static rocketnet_server_t * mass_disconnect_server_create( const mass_disconnect_keys_t * keys, double now, int disconnect_packets_per_update,
@@ -154,9 +150,7 @@ static rocketnet_server_t * mass_disconnect_server_create( const mass_disconnect
     config.max_clients = MASS_DISCONNECT_CLIENTS;
     config.disconnect_packets_per_update = disconnect_packets_per_update;
     config.handshakes_per_update = handshakes_per_update;
-    memcpy( config.backend_public_key, keys->backend_public, sizeof( config.backend_public_key ) );
-    memcpy( config.server_public_key, keys->server_public, sizeof( config.server_public_key ) );
-    memcpy( config.server_secret_key, keys->server_secret, sizeof( config.server_secret_key ) );
+    memcpy( config.server_key, keys->server_key, sizeof( config.server_key ) );
     snprintf( config.transport, sizeof( config.transport ), "%s", "loopback" );
     rocketnet_test_loopback_hub_clients( MASS_DISCONNECT_CLIENTS );
     config.loopback_hub = rocketnet_test_loopback_hub();
@@ -199,7 +193,7 @@ static rocketnet_client_t * mass_disconnect_client_create( const mass_disconnect
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) port );
     const char * addresses[] = { address };
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_production_connect_token( keys->backend_secret, keys->server_public,
+    check( rocketnet_write_production_connect_token( keys->server_key,
                                                      MASS_DISCONNECT_PROTOCOL_ID, addresses, 1, client_id,
                                                      1000, 1300, 10, NULL, token, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );
 

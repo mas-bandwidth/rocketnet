@@ -44,7 +44,7 @@
 
 static void sized_config_quiet_assert( const char *, const char *, const char *, int ) {}
 
-// the test's own protocol id and backend key (never the published development
+// the test's own protocol id and server key (never the published development
 // key, which a production library refuses), so the cases run against the
 // development and the production library alike
 static const uint8_t sized_config_packet_filter[ROCKETNET_PACKET_FILTER_BYTES] = { 0x53, 0x49, 0x5A, 0x45 };
@@ -58,10 +58,7 @@ static void sized_config_test_keys( struct rocketnet_server_config_t * config )
     {
         seed[i] = (uint8_t) ( 0x5A ^ i );
     }
-    uint8_t backend_public_key[32];
-    uint8_t backend_secret_key[64];
-    check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public_key, backend_secret_key ) == ROCKETNET_STATUS_OK );
-    memcpy( config->backend_public_key, backend_public_key, 32 );
+    memcpy( config->server_key, seed, sizeof( config->server_key ) );
     memcpy( config->packet_filter, sized_config_packet_filter, sizeof( config->packet_filter ) );
 }
 
@@ -896,7 +893,7 @@ static void test_public_server_disconnect_allowance_revision_and_copy()
     check( defaults.disconnect_packets_per_update == ROCKETNET_DEFAULT_SERVER_DISCONNECT_PACKETS_PER_UPDATE );
     check( defaults.handshakes_per_update == ROCKETNET_DEFAULT_SERVER_HANDSHAKES_PER_UPDATE );
     check( ROCKETNET_SERVER_CONFIG_BYTES_1 < ROCKETNET_SERVER_CONFIG_BYTES_2 );
-    check( ROCKETNET_SERVER_CONFIG_BYTES_2 < ROCKETNET_SERVER_CONFIG_BYTES_3 && ROCKETNET_SERVER_CONFIG_BYTES_3 < ROCKETNET_SERVER_CONFIG_BYTES_4 && ROCKETNET_SERVER_CONFIG_BYTES_4 < ROCKETNET_SERVER_CONFIG_BYTES_5 && ROCKETNET_SERVER_CONFIG_BYTES_5 < ROCKETNET_SERVER_CONFIG_BYTES_6 && ROCKETNET_SERVER_CONFIG_BYTES_6 < ROCKETNET_SERVER_CONFIG_BYTES_7 && ROCKETNET_SERVER_CONFIG_BYTES_7 < ROCKETNET_SERVER_CONFIG_BYTES_8 && ROCKETNET_SERVER_CONFIG_BYTES_8 < ROCKETNET_SERVER_CONFIG_BYTES_9 && ROCKETNET_SERVER_CONFIG_BYTES_9 == sizeof( defaults ) );
+    check( ROCKETNET_SERVER_CONFIG_BYTES_2 < ROCKETNET_SERVER_CONFIG_BYTES_3 && ROCKETNET_SERVER_CONFIG_BYTES_3 < ROCKETNET_SERVER_CONFIG_BYTES_5 && ROCKETNET_SERVER_CONFIG_BYTES_5 < ROCKETNET_SERVER_CONFIG_BYTES_6 && ROCKETNET_SERVER_CONFIG_BYTES_6 < ROCKETNET_SERVER_CONFIG_BYTES_7 && ROCKETNET_SERVER_CONFIG_BYTES_7 < ROCKETNET_SERVER_CONFIG_BYTES_8 && ROCKETNET_SERVER_CONFIG_BYTES_8 < ROCKETNET_SERVER_CONFIG_BYTES_9 && ROCKETNET_SERVER_CONFIG_BYTES_9 == sizeof( defaults ) );
 
     struct rocketnet_server_config_t old_caller;
     memset( &old_caller, 0xCD, sizeof( old_caller ) );
@@ -1072,10 +1069,7 @@ static void test_public_config_bytes_newer_larger_ignores_the_tail()
 
 struct public_config_identity_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[sizeof( rocketnet_dev_server_secret_key )];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 };
 
 static double public_config_now = 1000.0;
@@ -1089,8 +1083,7 @@ static void public_config_identity( public_config_identity_t * identity )
         seed[i] = (uint8_t) ( 0x3C ^ i );
     }
 
-    check( rocketnet_generate_backend_keypair_from_seed( seed, identity->backend_public, identity->backend_secret ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( identity->server_public, identity->server_secret ) == ROCKETNET_STATUS_OK );
+    memcpy( identity->server_key, seed, sizeof( identity->server_key ) );
 }
 
 static void public_config_server( struct rocketnet_server_config_t * config, const public_config_identity_t * identity )
@@ -1099,7 +1092,7 @@ static void public_config_server( struct rocketnet_server_config_t * config, con
 
     config->protocol_id = PUBLIC_CONFIG_PROTOCOL;
     config->max_clients = 1;
-    memcpy( config->backend_public_key, identity->backend_public, sizeof( config->backend_public_key ) );
+    memcpy( config->server_key, identity->server_key, sizeof( config->server_key ) );
     config->transport = "loopback";
     config->loopback_hub = rocketnet_test_loopback_hub();
 }
@@ -1116,14 +1109,11 @@ static void public_config_client( struct rocketnet_client_config_t * config )
 
 static void public_config_token( const struct rocketnet_server_t * server, const public_config_identity_t * identity, char * token_string )
 {
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_server_public_key( server, server_public );
-
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
     char address[64];
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( server ) );
     const char * addresses[] = { address };
-    check( rocketnet_write_production_connect_token( identity->backend_secret, server_public,
+    check( rocketnet_write_production_connect_token( identity->server_key,
                                                      PUBLIC_CONFIG_PROTOCOL, addresses, 1, 0xC0F1, 1000, 1ULL << 40, 300, NULL,
                                                      token, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );
     check( rocketnet_base64_encode_data( token, sizeof( token ), token_string, ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES ) == ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 );

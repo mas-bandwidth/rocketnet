@@ -205,8 +205,8 @@ static void test_client_transport_create_ex_reports_every_status()
     state.fail_at = 0;
 
     // a valid token for the connect-refusal cases. the client reads the
-    // signed fields directly at connect (no signature check until the server),
-    // so the signed data is enough to reach C8 and C9.
+    // public fields directly at connect (the seal is opened only by the server),
+    // so the connect data is enough to reach C8 and C9.
 
     struct rocketnet_connect_data_t token_fields;
     memset( &token_fields, 0, sizeof( token_fields ) );

@@ -29,7 +29,7 @@
 //   - the base64 staging of a BYTES config field parsed from the environment,
 //     on the parse and the refused exit (sdk/rocketnet_config.cpp, the
 //     ROCKETNET_CONFIG_KIND_BYTES case of rocketnet_config_apply_env).
-//   - the private block staging of rocketnet_open_connect_token_private, on
+//   - the private block staging of rocketnet_open_connect_token, on
 //     the open and the refused exit (sdk/rocketnet_connect_token.cpp).
 //
 // Time is an argument starting at 1000.0; the loopback transport carries the
@@ -112,8 +112,6 @@ static void secrets_wiped_mint_vector_token( uint8_t * token_data )
 
     memset( &private_fields, 0, sizeof( private_fields ) );
     private_fields.client_id = 0x5EC12E7ULL;
-    private_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, ROCKETNET_KEY_BYTES );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, ROCKETNET_KEY_BYTES );
 
@@ -443,10 +441,7 @@ static void secrets_wiped_free( void * context, void * p )
 #if ROCKETNET_DEV
 struct secrets_wiped_identity_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[sizeof( rocketnet_dev_server_secret_key )];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 };
 
 static double secrets_wiped_now = 1000.0;
@@ -484,14 +479,13 @@ static void secrets_wiped_pair_exchange( secrets_wiped_pair_t * pair, const uint
         seed[i] = (uint8_t) ( 0x5E ^ i );
     }
 
-    check( rocketnet_generate_backend_keypair_from_seed( seed, identity.backend_public, identity.backend_secret ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( identity.server_public, identity.server_secret ) == ROCKETNET_STATUS_OK );
+    memcpy( identity.server_key, seed, sizeof( identity.server_key ) );
 
     rocketnet_server_config_t server_config;
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = SECRETS_WIPED_PROTOCOL;
     server_config.max_clients = 1;
-    memcpy( server_config.backend_public_key, identity.backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, identity.server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = rocketnet_test_loopback_hub();
 
@@ -500,14 +494,13 @@ static void secrets_wiped_pair_exchange( secrets_wiped_pair_t * pair, const uint
     check( pair->server != NULL );
     check( create_status == ROCKETNET_STATUS_OK );
 
-    rocketnet_server_public_key( pair->server, identity.server_public );
     check( rocketnet_server_start( pair->server ) == ROCKETNET_STATUS_OK );
 
     char address[64];
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( pair->server ) );
     const char * addresses[] = { address };
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_production_connect_token( identity.backend_secret, identity.server_public,
+    check( rocketnet_write_production_connect_token( identity.server_key,
                                                      SECRETS_WIPED_PROTOCOL, addresses, 1, 0x5EED, 1000, 1ULL << 40, 300, user_data,
                                                      token, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );
 
@@ -1180,7 +1173,7 @@ static void secrets_wiped_transport_staging_hook( const uint8_t * secret_key, in
     secrets_wiped_transport_staging_seen[stage]++;
 }
 
-// a create with a planted secret key; every stack copy the hook sees on its
+// a create with a planted server key; every stack copy the hook sees on its
 // exit is all zero. create_internal and create_current_internal both pass the caller's
 // struct straight to the create, so the resolve's and the create's copies are
 // the only ones.
@@ -1191,7 +1184,7 @@ static struct rocketnet_server_transport_t * secrets_wiped_transport_create( con
     snprintf( config.transport, sizeof( config.transport ), "%s", "loopback" );
     config.loopback_hub = rocketnet_test_loopback_hub();
     config.max_clients = 1;
-    memset( config.server_secret_key, 0x5C, sizeof( config.server_secret_key ) );
+    memset( config.server_key, 0x5C, sizeof( config.server_key ) );
 
     memset( secrets_wiped_transport_staging, 0xA5, sizeof( secrets_wiped_transport_staging ) );
     memset( secrets_wiped_transport_staging_seen, 0, sizeof( secrets_wiped_transport_staging_seen ) );
@@ -1259,7 +1252,7 @@ static void secrets_wiped_block_seen( uint8_t * block, int bytes, int at_exit )
     secrets_wiped_block_exits++;
 }
 
-static int secrets_wiped_open( const uint8_t * server_public, const uint8_t * server_secret )
+static int secrets_wiped_open( const uint8_t * server_key )
 {
     uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
     secrets_wiped_mint_vector_token( token_data );
@@ -1272,7 +1265,7 @@ static int secrets_wiped_open( const uint8_t * server_public, const uint8_t * se
     secrets_wiped_block_exits = 0;
     rocketnet_token_private_block_hook = secrets_wiped_block_seen;
 
-    const int result = rocketnet_open_connect_token_private( &opened, token.connect_data, server_public, server_secret );
+    const int result = rocketnet_open_connect_token( &opened, token.connect_data, server_key );
     rocketnet_token_private_block_hook = NULL;
     sodium_memzero( &opened, sizeof( opened ) );
     sodium_memzero( &token, sizeof( token ) );
@@ -1282,20 +1275,15 @@ static int secrets_wiped_open( const uint8_t * server_public, const uint8_t * se
 
 static void test_secrets_wiped_token_block_on_open()
 {
-    check( secrets_wiped_open( rocketnet_test_server_public_key, rocketnet_test_server_secret_key ) == 1 );
+    check( secrets_wiped_open( rocketnet_test_server_key ) == 1 );
     check( secrets_wiped_block_exits == 1 );
     check( secrets_wiped_all_zero( secrets_wiped_block, ROCKETNET_PRIVATE_BLOCK_BYTES ) );
 }
 
-// a server key pair the token was not sealed to: the open is refused
+// a server key the token was not sealed under: the open is refused
 static void test_secrets_wiped_token_block_on_refused_open()
 {
-    uint8_t other_public[ROCKETNET_KEY_BYTES];
-    uint8_t other_secret[ROCKETNET_KEY_BYTES];
-    crypto_box_keypair( other_public, other_secret );
-    check( secrets_wiped_open( other_public, other_secret ) == 0 );
-
-    sodium_memzero( other_secret, sizeof( other_secret ) );
+    check( secrets_wiped_open( rocketnet_test_other_server_key ) == 0 );
 
     check( secrets_wiped_block_exits == 1 );
     check( secrets_wiped_all_zero( secrets_wiped_block, ROCKETNET_PRIVATE_BLOCK_BYTES ) );
@@ -1663,16 +1651,13 @@ static void test_secrets_wiped_on_disconnect_and_reconnect_without_arena_zeroing
     }
 
     secrets_wiped_identity_t identity;
-    check( rocketnet_generate_backend_keypair_from_seed( seed, identity.backend_public, identity.backend_secret ) ==
-           ROCKETNET_STATUS_OK );
-
-    rocketnet_server_public_key( pair.server, identity.server_public );
+    memcpy( identity.server_key, seed, sizeof( identity.server_key ) );
 
     char address[64];
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( pair.server ) );
     const char * addresses[] = { address };
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_production_connect_token( identity.backend_secret, identity.server_public,
+    check( rocketnet_write_production_connect_token( identity.server_key,
                                                      SECRETS_WIPED_PROTOCOL, addresses, 1, 0x5EEE,
                                                      (uint64_t) pair.time, 1ULL << 40, 300, NULL, token,
                                                      ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );

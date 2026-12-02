@@ -52,8 +52,6 @@ static void token_timeout_fields( struct rocketnet_connect_data_t * token_fields
 
     memset( private_fields, 0, sizeof( *private_fields ) );
     private_fields->client_id = ROCKETNET_TEST_CLIENT_ID;
-    private_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields->client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields->server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 }
@@ -156,7 +154,7 @@ static void test_server_refuses_token_timeout_zero_or_negative()
         uint8_t request[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
         rocketnet_write_connection_request_packet( request, tag, NULL, rocketnet_test_salt,
                                                    rocketnet_test_client_eph_public,
-                                                   token.connect_data, token.signature );
+                                                   token.connect_data );
 
         const uint64_t cookie_expire = ROCKETNET_TEST_CREATE_TS + 3;
         uint8_t cookie_mac[ROCKETNET_COOKIE_MAC_BYTES];

@@ -47,10 +47,7 @@ static double fair_clock( void * ) { return fair_now; }
 
 struct fair_identity_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[sizeof( rocketnet_dev_server_secret_key )];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 };
 
 static void fair_identity( fair_identity_t * identity )
@@ -61,8 +58,7 @@ static void fair_identity( fair_identity_t * identity )
         seed[i] = (uint8_t) ( 0x5A ^ i );
     }
 
-    check( rocketnet_generate_backend_keypair_from_seed( seed, identity->backend_public, identity->backend_secret ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( identity->server_public, identity->server_secret ) == ROCKETNET_STATUS_OK );
+    memcpy( identity->server_key, seed, sizeof( identity->server_key ) );
 }
 
 static void fair_message_config( rocketnet_server_config_t * server, rocketnet_client_config_t * client )
@@ -111,7 +107,7 @@ static void fair_world_create( fair_world_t * world, int num_clients, int capaci
 
     server_config.protocol_id = FAIR_PROTOCOL;
     server_config.max_clients = max_clients;
-    memcpy( server_config.backend_public_key, world->identity.backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, world->identity.server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = rocketnet_test_loopback_hub();
     fair_message_config( &server_config, NULL );
@@ -130,7 +126,6 @@ static void fair_world_create( fair_world_t * world, int num_clients, int capaci
     world->server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &server_config, &create_status );
     check( world->server != NULL );
 
-    rocketnet_server_public_key( world->server, world->identity.server_public );
 
     check( create_status == ROCKETNET_STATUS_OK );
     check( rocketnet_server_start( world->server ) == ROCKETNET_STATUS_OK );
@@ -176,7 +171,7 @@ static void fair_token( fair_world_t * world, uint64_t client_id, char * token_s
     char address[64];
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( world->server ) );
     const char * addresses[] = { address };
-    check( rocketnet_write_production_connect_token( world->identity.backend_secret, world->identity.server_public,
+    check( rocketnet_write_production_connect_token( world->identity.server_key,
                                                      FAIR_PROTOCOL, addresses, 1, client_id, 1000, 1ULL << 40, 300, NULL,
                                                      token, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );
     check( rocketnet_base64_encode_data( token, sizeof( token ), token_string, ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES ) == ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 );
@@ -946,7 +941,7 @@ static void pc_world_create( pc_world_t * world, int num_clients, int capacity )
     check( rocketnet_server_default_config( &server_config ) == ROCKETNET_STATUS_OK );
     server_config.protocol_id = FAIR_PROTOCOL;
     server_config.max_clients = num_clients;
-    memcpy( server_config.backend_public_key, world->identity.backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, world->identity.server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = rocketnet_test_loopback_hub();
     server_config.message_resend_delay_min_ms = 2000;      // every resend, and so every probe, 2 s after the last send
@@ -956,7 +951,6 @@ static void pc_world_create( pc_world_t * world, int num_clients, int capacity )
     world->server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &server_config, &create_status );
     check( world->server != NULL );
     check( create_status == ROCKETNET_STATUS_OK );
-    rocketnet_server_public_key( world->server, world->identity.server_public );
     check( rocketnet_server_start( world->server ) == ROCKETNET_STATUS_OK );
 
     for ( int i = 0; i < num_clients; i++ )
@@ -985,7 +979,7 @@ static void pc_world_create( pc_world_t * world, int num_clients, int capacity )
     {
         char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
         uint8_t raw[ROCKETNET_CONNECT_TOKEN_BYTES];
-        check( rocketnet_write_production_connect_token( world->identity.backend_secret, world->identity.server_public, FAIR_PROTOCOL, addresses, 1,
+        check( rocketnet_write_production_connect_token( world->identity.server_key, FAIR_PROTOCOL, addresses, 1,
                                                          0xA000 + (uint64_t) i, 1000, 1ULL << 40, 300, NULL, raw, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );
         check( rocketnet_base64_encode_data( raw, sizeof( raw ), token, ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES ) == ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 );
         check( rocketnet_client_connect( world->clients[i], token ) == ROCKETNET_STATUS_OK );
@@ -1413,7 +1407,7 @@ static void reuse_token( reuse_world_t * world, uint64_t client_id, char * token
     char address[64];
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( world->server ) );
     const char * addresses[] = { address };
-    check( rocketnet_write_production_connect_token( world->identity.backend_secret, world->identity.server_public, FAIR_PROTOCOL, addresses, 1, client_id,
+    check( rocketnet_write_production_connect_token( world->identity.server_key, FAIR_PROTOCOL, addresses, 1, client_id,
                                                      1000, 1ULL << 40, REUSE_TIMEOUT, NULL, token, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );
     check( rocketnet_base64_encode_data( token, sizeof( token ), token_string, ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES ) == ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 );
 }
@@ -1478,14 +1472,13 @@ static void reuse_run( bool with_a, int cause, reuse_record_t * record, int * dr
     check( rocketnet_server_default_config( &server_config ) == ROCKETNET_STATUS_OK );
     server_config.protocol_id = FAIR_PROTOCOL;
     server_config.max_clients = 1;
-    memcpy( server_config.backend_public_key, world.identity.backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, world.identity.server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = rocketnet_test_loopback_hub();
     server_config.send_message_buffer_bytes = 65536;
     enum rocketnet_status_t status = ROCKETNET_STATUS_OK;
     world.server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &server_config, &status );
     check( world.server != NULL && status == ROCKETNET_STATUS_OK );
-    rocketnet_server_public_key( world.server, world.identity.server_public );
     check( rocketnet_server_start( world.server ) == ROCKETNET_STATUS_OK );
 
     for ( int i = 0; i < 2; i++ )
@@ -1799,10 +1792,7 @@ static void test_server_send_capacity_default_covers_clients()
 {
     rocketnet_server_transport_config_t config;
     send_capacity_default_config( &config );
-
-    uint8_t backend_secret_key[64];
-    check( rocketnet_generate_backend_keypair( config.backend_public_key, backend_secret_key ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( config.server_public_key, config.server_secret_key ) == ROCKETNET_STATUS_OK );
+    check( rocketnet_generate_key( config.server_key ) == ROCKETNET_STATUS_OK );
 
     snprintf( config.transport, sizeof( config.transport ), "%s", "loopback" );
     config.loopback_hub = rocketnet_test_loopback_hub();

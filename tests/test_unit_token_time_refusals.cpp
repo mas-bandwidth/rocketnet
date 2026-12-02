@@ -68,8 +68,6 @@ static void token_time_mint( uint8_t * token_data, uint64_t create, uint64_t exp
     struct rocketnet_connect_token_private_t private_fields;
     memset( &private_fields, 0, sizeof( private_fields ) );
     private_fields.client_id = ROCKETNET_TEST_CLIENT_ID;
-    private_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields.expire_timestamp = expire;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 
@@ -123,7 +121,7 @@ static void token_time_build_request( uint8_t * request, uint64_t create, uint64
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, NULL, rocketnet_test_salt,
                                                rocketnet_test_client_eph_public,
-                                               token.connect_data, token.signature );
+                                               token.connect_data );
 }
 
 // one request at the test clock, and the exact move it must make: the arrival

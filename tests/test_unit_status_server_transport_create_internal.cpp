@@ -89,9 +89,7 @@ static void production_config( struct rocketnet_server_transport_config_t * conf
 {
     rocketnet_server_transport_default_config( config );
     own_packet_filter( config );
-    memset( config->backend_public_key, 0x42, 32 );
-    memset( config->server_public_key, 0x43, 32 );
-    memset( config->server_secret_key, 0x44, 32 );
+    memset( config->server_key, 0x42, 32 );
     config->protocol_id = 1;
 }
 
@@ -337,9 +335,7 @@ static void test_protocol_id_zero_refused( void )
     struct rocketnet_server_transport_config_t config;
     rocketnet_server_transport_default_config( &config );
     memset( config.packet_filter, 0x5A, sizeof( config.packet_filter ) );
-    memset( config.backend_public_key, 0x42, 32 );
-    memset( config.server_public_key, 0x43, 32 );
-    memset( config.server_secret_key, 0x44, 32 );
+    memset( config.server_key, 0x42, 32 );
     snprintf( config.transport, sizeof( config.transport ), "%s", "loopback" );
     config.loopback_hub = rocketnet_test_loopback_hub();
     config.max_clients = 1;
@@ -455,9 +451,8 @@ static void test_server_failed_start_keeps_its_transport_until_the_worker_exits(
     {
         seed[i] = (uint8_t) ( 0x5F ^ i );
     }
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    rocketnet_unit_check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    memcpy( server_key, seed, sizeof( server_key ) );
 
     struct rocketnet_server_config_t config;
     rocketnet_unit_check( rocketnet_server_default_config( &config ) == ROCKETNET_STATUS_OK );
@@ -465,7 +460,7 @@ static void test_server_failed_start_keeps_its_transport_until_the_worker_exits(
     config.max_clients = 1;
     config.transport = "loopback";
     config.loopback_hub = rocketnet_test_loopback_hub();
-    memcpy( config.backend_public_key, backend_public, sizeof( config.backend_public_key ) );
+    memcpy( config.server_key, server_key, sizeof( config.server_key ) );
 
     enum rocketnet_status_t status = ROCKETNET_STATUS_OK;
     rocketnet_server_t * holder = rocketnet_server_create( NULL, "127.0.0.1:40777", NULL, &config, &status );

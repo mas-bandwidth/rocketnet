@@ -3,9 +3,9 @@
     Licensed under the GNU Affero General Public License v3.0 or later, or the Más Bandwidth Source License 1.0 (MBSL-1.0). See LICENSE and MBSL.md.
 */
 
-// The public server_secret_key and step-driven client fields
-// (sdk/rocketnet.h). A fixed server key round-trips through
-// rocketnet_server_public_key and a token sealed to it connects; the
+// The public server_key and step-driven client fields (sdk/rocketnet.h). A
+// server with no key (the all-zero default) is refused at start and one with
+// a key starts; a token the backend sealed under that key connects; the
 // published development server key is refused at start in a production
 // build; a public step-driven client's send arrives in the next update over
 // the loopback hub; a production build refuses step_driven and time_callback.
@@ -16,6 +16,7 @@
 #include "test_unit_registry.h"
 #include "../sdk/rocketnet.h"
 #include "../sdk/rocketnet_connect_token.h"
+#include "../sdk/rocketnet_test_vectors.h"
 #include "loopback_hub.h"
 
 #include <stdio.h>
@@ -25,128 +26,90 @@
 
 #define SERVER_KEY_PROTOCOL 0x5E4BE7C0FFEE1234ULL
 
-// the published development server secret key, written out: a production
-// library does not carry rocketnet_dev_server_secret_key
-
-static const uint8_t rocketnet_server_key_dev_secret[ROCKETNET_SERVER_SECRET_KEY_BYTES] = {
-    0x6f, 0xfb, 0x8f, 0x73, 0x37, 0xec, 0x37, 0x76, 0x97, 0xf5, 0x68, 0xde,
-    0x31, 0x18, 0xd8, 0x39, 0x59, 0x56, 0x0b, 0x25, 0x92, 0x8d, 0x22, 0x70,
-    0x7b, 0xa2, 0x29, 0x75, 0x89, 0xd0, 0x8b, 0x97
-};
-
 static void server_key_config( rocketnet_server_config_t * config )
 {
     check( rocketnet_server_default_config( config ) == ROCKETNET_STATUS_OK );
     config->protocol_id = SERVER_KEY_PROTOCOL;
     config->max_clients = 1;
-    memset( config->backend_public_key, 0x52, sizeof( config->backend_public_key ) );
     const uint8_t filter[ROCKETNET_PACKET_FILTER_BYTES] = { 0x13, 0x57, 0x9B, 0xDF };
     memcpy( config->packet_filter, filter, sizeof( filter ) );
     config->transport = "loopback";
     config->loopback_hub = rocketnet_test_loopback_hub();
 }
 
-// the default all-zero key: create makes a fresh pair; a supplied key: create
-// derives its public key, and rocketnet_server_public_key returns it
+// the default server key is all zero, which is no key: create succeeds and
+// start refuses it with MISSING_KEYS, never defaulting one. A supplied key
+// starts. A server makes no key of its own.
 
-static void test_public_server_secret_key_round_trips()
+static void test_public_server_key_all_zero_refused_at_start()
 {
+    rocketnet_quiet( 1 );
+
     rocketnet_server_config_t config;
     server_key_config( &config );
 
-    uint8_t zero[ROCKETNET_SERVER_SECRET_KEY_BYTES] = { 0 };
-    check( memcmp( config.server_secret_key, zero, sizeof( zero ) ) == 0 );
+    const uint8_t zero[ROCKETNET_SERVER_KEY_BYTES] = { 0 };
+    check( memcmp( config.server_key, zero, sizeof( zero ) ) == 0 );
 
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[ROCKETNET_SERVER_SECRET_KEY_BYTES];
-    check( rocketnet_generate_server_keypair( server_public, server_secret ) == ROCKETNET_STATUS_OK );
+    rocketnet_server_t * keyless = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &config, NULL );
+    check( keyless != NULL );
+    check( rocketnet_server_start( keyless ) == ROCKETNET_STATUS_MISSING_KEYS );
+    check( !rocketnet_server_running( keyless ) );
+    rocketnet_server_destroy( keyless );
 
-    rocketnet_server_t * fresh = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &config, NULL );
-    check( fresh != NULL );
-    uint8_t fresh_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_server_public_key( fresh, fresh_public );
-    check( memcmp( fresh_public, zero, sizeof( zero ) ) != 0 );
-    check( memcmp( fresh_public, server_public, sizeof( server_public ) ) != 0 );
-    rocketnet_server_destroy( fresh );
-
-    memcpy( config.server_secret_key, server_secret, sizeof( server_secret ) );
-    for ( int i = 0; i < 2; i++ )
-    {
-        rocketnet_server_t * server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &config, NULL );
-        check( server != NULL );
-        uint8_t read_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-        rocketnet_server_public_key( server, read_public );
-        check( memcmp( read_public, server_public, sizeof( server_public ) ) == 0 );
-        rocketnet_server_destroy( server );
-    }
-
-    // the published development pair: the derivation gives its public key
-
-    memcpy( config.server_secret_key, rocketnet_server_key_dev_secret, sizeof( config.server_secret_key ) );
-    rocketnet_server_t * dev = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &config, NULL );
-    check( dev != NULL );
-    uint8_t dev_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_server_public_key( dev, dev_public );
-    check( memcmp( dev_public, rocketnet_dev_server_public_key, sizeof( dev_public ) ) == 0 );
-    rocketnet_server_destroy( dev );
+    memset( config.server_key, 0x52, sizeof( config.server_key ) );
+    rocketnet_server_t * server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &config, NULL );
+    check( server != NULL );
+    check( rocketnet_server_start( server ) == ROCKETNET_STATUS_OK );
+    check( rocketnet_server_running( server ) );
+    rocketnet_server_destroy( server );
 }
 
-REGISTER_UNIT_TEST( test_public_server_secret_key_round_trips );
+REGISTER_UNIT_TEST( test_public_server_key_all_zero_refused_at_start );
 
 #if ROCKETNET_DEV
 
 #include "../sdk/rocketnet_test_seams.h"
 #include "public_step_pair.h"
 
-// a failed key generation or derivation during create refuses the create:
-// no server, and the status is CRYPTO_INIT_FAILED, on both the
-// generated-pair path (all-zero secret) and the derived path (a supplied
-// secret); with the seams cleared the same configs create. The generated
-// pair fails for real: the crypto source seam makes rocketnet_crypto_acquire
-// fail, so rocketnet_generate_server_keypair answers CRYPTO_INIT_FAILED and
-// create's own check of that result refuses. The derivation
-// (crypto_scalarmult_base on a clamped scalar) has no failure a test can
-// cause, so the keygen seam stands in for it.
+// the one key a server needs is made by the backend, not the server: a
+// failed crypto source refuses rocketnet_generate_key with
+// CRYPTO_INIT_FAILED, and with the seam cleared it answers a fresh key. The
+// server's create generates and derives no key, so the same failed source
+// does not refuse a create given its key.
 
-static void test_public_server_keygen_failure_create_fails()
+static void test_public_server_generate_key_failure_refused()
 {
-    rocketnet_server_config_t config;
-    server_key_config( &config );
-
-    uint8_t secret[ROCKETNET_SERVER_SECRET_KEY_BYTES];
-    uint8_t public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
+    uint8_t key[ROCKETNET_SERVER_KEY_BYTES];
+    memset( key, 0, sizeof( key ) );
 
     rocketnet_dev_set_crypto_source_failure( true );
-    check( rocketnet_generate_server_keypair( public_key, secret ) == ROCKETNET_STATUS_CRYPTO_INIT_FAILED );
+    const enum rocketnet_status_t failed = rocketnet_generate_key( key );
+    rocketnet_dev_set_crypto_source_failure( false );
+    check( failed == ROCKETNET_STATUS_CRYPTO_INIT_FAILED );
+
+    check( rocketnet_generate_key( key ) == ROCKETNET_STATUS_OK );
+    const uint8_t zero[ROCKETNET_SERVER_KEY_BYTES] = { 0 };
+    check( memcmp( key, zero, sizeof( zero ) ) != 0 );
+
+    rocketnet_server_config_t config;
+    server_key_config( &config );
+    memcpy( config.server_key, key, sizeof( config.server_key ) );
     enum rocketnet_status_t status = ROCKETNET_STATUS_OK;
+    rocketnet_dev_set_crypto_source_failure( true );
     rocketnet_server_t * server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &config, &status );
     rocketnet_dev_set_crypto_source_failure( false );
-    check( server == NULL );
-    check( status == ROCKETNET_STATUS_CRYPTO_INIT_FAILED );
-
-    check( rocketnet_generate_server_keypair( public_key, secret ) == ROCKETNET_STATUS_OK );
-    memcpy( config.server_secret_key, secret, sizeof( config.server_secret_key ) );
-
-    rocketnet_dev_set_server_keygen_failure( true );
-    status = ROCKETNET_STATUS_OK;
-    server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &config, &status );
-    rocketnet_dev_set_server_keygen_failure( false );
-    check( server == NULL );
-    check( status == ROCKETNET_STATUS_CRYPTO_INIT_FAILED );
-
-    status = ROCKETNET_STATUS_OK;
-    server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &config, &status );
     check( server != NULL );
     check( status == ROCKETNET_STATUS_OK );
     rocketnet_server_destroy( server );
 }
 
-REGISTER_UNIT_TEST( test_public_server_keygen_failure_create_fails );
+REGISTER_UNIT_TEST( test_public_server_generate_key_failure_refused );
 
-// a token the backend sealed to the fixed key, never read from the server,
-// connects a public step-driven client
+// a token the backend sealed under the server key the config holds, never
+// read from the server, connects a public step-driven client
 
-static void test_public_server_secret_key_token_connects()
+static void test_public_server_key_token_connects()
 {
     public_step_identity_t identity;
     public_step_identity( &identity );
@@ -155,7 +118,7 @@ static void test_public_server_secret_key_token_connects()
 
     rocketnet_server_config_t server_config;
     public_step_server_config( &server_config, &identity );
-    memcpy( server_config.server_secret_key, identity.server_secret, sizeof( server_config.server_secret_key ) );
+    check( memcmp( server_config.server_key, identity.server_key, sizeof( server_config.server_key ) ) == 0 );
 
     public_step_pair_t pair;
     memset( &pair, 0, sizeof( pair ) );
@@ -165,7 +128,7 @@ static void test_public_server_secret_key_token_connects()
     check( rocketnet_server_start( pair.server ) == ROCKETNET_STATUS_OK );
 
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    public_step_token( rocketnet_server_port( pair.server ), identity.server_public, &identity, token );
+    public_step_token( rocketnet_server_port( pair.server ), &identity, token );
     char token_string[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
     check( rocketnet_base64_encode_data( token, sizeof( token ), token_string, sizeof( token_string ) ) == ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 );
 
@@ -180,7 +143,7 @@ static void test_public_server_secret_key_token_connects()
     public_step_pair_destroy( &pair );
 }
 
-REGISTER_UNIT_TEST( test_public_server_secret_key_token_connects );
+REGISTER_UNIT_TEST( test_public_server_key_token_connects );
 
 // one thread, no network thread: a message the client sends arrives in the
 // server's next update, and a server message in the client's next update
@@ -250,7 +213,14 @@ static void test_public_server_dev_key_refused_in_production()
 
     rocketnet_server_config_t config;
     server_key_config( &config );
-    memcpy( config.server_secret_key, rocketnet_server_key_dev_secret, sizeof( config.server_secret_key ) );
+
+    // the test vector key is the published development key; a production
+    // library holds only its id
+
+    uint8_t key_id[ROCKETNET_SERVER_KEY_ID_BYTES];
+    rocketnet_server_key_id( key_id, rocketnet_test_server_key );
+    check( memcmp( key_id, rocketnet_dev_server_key_id, sizeof( key_id ) ) == 0 );
+    memcpy( config.server_key, rocketnet_test_server_key, sizeof( config.server_key ) );
 
     rocketnet_server_t * server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &config, NULL );
     check( server != NULL );

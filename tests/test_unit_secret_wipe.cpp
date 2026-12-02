@@ -94,8 +94,6 @@ static void mint_test_token( uint8_t * token_data, uint64_t client_id )
 
     memset( &private_fields, 0, sizeof( private_fields ) );
     private_fields.client_id = client_id;
-    private_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, ROCKETNET_KEY_BYTES );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, ROCKETNET_KEY_BYTES );
 
@@ -362,8 +360,8 @@ static void test_client_ephemeral_secret_wiped_on_connection_response_timeout()
     rocketnet_counters_assert_conserved( &counters );
 }
 
-// Server verify and decrypt failure paths (signature fail before open, sealed
-// private-block decrypt fail inside open_connect_token_private): no per-attempt
+// Server open failure paths (a key id for another server before the open, a
+// sealed block that does not open inside rocketnet_open_connect_token): no per-attempt
 // secret buffers are allocated on those early returns (server's long-term
 // keys stay live across requests; server eph pair and derived keys are created
 // only after successful token open). These paths are therefore not-applicable

@@ -51,20 +51,14 @@ static bool live_link_pair_setup( struct live_link_pair_t * pair )
     live_link_clock = pair->time;
 
     const uint64_t protocol_id = 0x6c6f6f706261636bULL;
-    uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret_key[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret_key[RN_TEST_SERVER_SECRET_KEY_BYTES];
-    check( rocketnet_generate_backend_keypair( backend_public_key, backend_secret_key ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( server_public_key, server_secret_key ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    check( rocketnet_generate_key( server_key ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_server_transport_config_t server_config;
     rocketnet_server_transport_default_config_current( &server_config );
     server_config.protocol_id = protocol_id;
     server_config.max_clients = 1;
-    memcpy( server_config.backend_public_key, backend_public_key, sizeof( server_config.backend_public_key ) );
-    memcpy( server_config.server_public_key, server_public_key, sizeof( server_config.server_public_key ) );
-    memcpy( server_config.server_secret_key, server_secret_key, sizeof( server_config.server_secret_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     snprintf( server_config.transport, sizeof( server_config.transport ), "%s", "loopback" );
     server_config.loopback_hub = rocketnet_test_loopback_hub();
     pair->server = rocketnet_server_transport_create_sized( NULL, "127.0.0.1:0", &server_config, sizeof( server_config ) );
@@ -79,7 +73,7 @@ static bool live_link_pair_setup( struct live_link_pair_t * pair )
 
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
     const char * addresses[] = { server_address };
-    check( rocketnet_write_production_connect_token( backend_secret_key, server_public_key, protocol_id, addresses, 1,
+    check( rocketnet_write_production_connect_token( server_key, protocol_id, addresses, 1,
                                                      0x9e3779b97f4a7c15ULL, 0, 1ULL << 40, 60, NULL,
                                                      token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
 
@@ -1403,9 +1397,7 @@ static void test_public_link_simulator_revision_1_prefixes()
     rocketnet_server_transport_default_config_current( &server_current );
     server_current.max_clients = 1;
     server_current.protocol_id = 1;
-    memset( server_current.backend_public_key, 0xAB, 32 );
-    memset( server_current.server_public_key, 0xCD, 32 );
-    memset( server_current.server_secret_key, 0xEF, 32 );
+    memset( server_current.server_key, 0xAB, 32 );
     snprintf( server_current.transport, sizeof( server_current.transport ), "%s", "loopback" );
     server_current.loopback_hub = rocketnet_test_loopback_hub();
     memcpy( server.bytes, &server_current, sizeof( server.bytes ) );

@@ -38,8 +38,7 @@
 
 struct token_clock_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[ROCKETNET_BACKEND_SECRET_KEY_BYTES];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
     rocketnet_server_t * server;
     rocketnet_client_t * client;
 };
@@ -66,13 +65,13 @@ static void token_clock_create( token_clock_t * t, uint64_t server_epoch, uint64
     memset( t, 0, sizeof( *t ) );
     rocketnet_quiet( 1 );
 
-    check( rocketnet_generate_backend_keypair( t->backend_public, t->backend_secret ) == ROCKETNET_STATUS_OK );
+    check( rocketnet_generate_key( t->server_key ) == ROCKETNET_STATUS_OK );
 
     rocketnet_server_config_t server_config;
     check( rocketnet_server_default_config( &server_config ) == ROCKETNET_STATUS_OK );
     server_config.protocol_id = TOKEN_CLOCK_PROTOCOL;
     server_config.max_clients = 1;
-    memcpy( server_config.backend_public_key, t->backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, t->server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = rocketnet_test_loopback_hub();
     server_config.token_epoch_unix_seconds = server_epoch;
@@ -109,8 +108,7 @@ static void token_clock_token( const token_clock_t * t, uint64_t expire, char to
 
     struct rocketnet_connect_token_config_t token_config;
     check( rocketnet_connect_token_default_config( &token_config ) == ROCKETNET_STATUS_OK );
-    memcpy( token_config.backend_secret_key, t->backend_secret, sizeof( token_config.backend_secret_key ) );
-    rocketnet_server_public_key( t->server, token_config.server_public_key );
+    memcpy( token_config.server_key, t->server_key, sizeof( token_config.server_key ) );
     token_config.server_address_ipv4 = address;
     token_config.client_id = 0xC10C;
     token_config.protocol_id = TOKEN_CLOCK_PROTOCOL;

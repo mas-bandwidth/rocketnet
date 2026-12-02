@@ -103,8 +103,6 @@ static void rocketnet_server_address_match_mint_request( uint8_t * request, uint
     }
 
     private_fields.client_id = ROCKETNET_TEST_CLIENT_ID;
-    private_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 
@@ -117,7 +115,7 @@ static void rocketnet_server_address_match_mint_request( uint8_t * request, uint
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, NULL, rocketnet_test_salt,
                                                rocketnet_test_client_eph_public,
-                                               token.connect_data, token.signature );
+                                               token.connect_data );
 }
 
 static void rocketnet_server_address_match_refused( struct rocketnet_server_address_match_server_t * test, const uint8_t * request, bool refused );

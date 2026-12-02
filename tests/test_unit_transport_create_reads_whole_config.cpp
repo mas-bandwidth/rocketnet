@@ -26,16 +26,12 @@
 
 struct whole_config_keys_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[RN_TEST_SERVER_SECRET_KEY_BYTES];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 };
 
 static void whole_config_keys( whole_config_keys_t * keys )
 {
-    check( rocketnet_generate_backend_keypair( keys->backend_public, keys->backend_secret ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( keys->server_public, keys->server_secret ) == ROCKETNET_STATUS_OK );
+    check( rocketnet_generate_key( keys->server_key ) == ROCKETNET_STATUS_OK );
 }
 
 // a server config a production build accepts: generated keys, a packet
@@ -46,9 +42,7 @@ static void whole_config_server( struct rocketnet_server_transport_config_t * co
     memset( config->packet_filter, 0x5A, sizeof( config->packet_filter ) );
     config->protocol_id = WHOLE_CONFIG_PROTOCOL_ID;
     config->max_clients = 4;
-    memcpy( config->backend_public_key, keys->backend_public, sizeof( config->backend_public_key ) );
-    memcpy( config->server_public_key, keys->server_public, sizeof( config->server_public_key ) );
-    memcpy( config->server_secret_key, keys->server_secret, sizeof( config->server_secret_key ) );
+    memcpy( config->server_key, keys->server_key, sizeof( config->server_key ) );
     snprintf( config->transport, sizeof( config->transport ), "%s", "loopback" );
     config->loopback_hub = rocketnet_test_loopback_hub();
 }
@@ -178,7 +172,7 @@ static void whole_config_check_client_hub( bool plain )
 
     const char * addresses[] = { "127.0.0.1:40503" };
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_production_connect_token( keys.backend_secret, keys.server_public, WHOLE_CONFIG_PROTOCOL_ID,
+    check( rocketnet_write_production_connect_token( keys.server_key, WHOLE_CONFIG_PROTOCOL_ID,
                                                      addresses, 1, UINT64_C( 0x57484F4C45 ), WHOLE_CONFIG_TOKEN_EPOCH, WHOLE_CONFIG_TOKEN_EPOCH + 3600, 60, NULL, token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_client_transport_config_t config;
