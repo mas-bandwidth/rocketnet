@@ -500,12 +500,8 @@ static inline int dst_outage_create( dst_outage_world_t * w )
     {
         seed[i] = (uint8_t) ( 0x0A ^ i );
     }
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    if ( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) != ROCKETNET_STATUS_OK )
-    {
-        return 0;
-    }
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    memcpy( server_key, seed, sizeof( server_key ) );
 
     rocketnet_server_config_t server_config;
     if ( rocketnet_server_default_config( &server_config ) != ROCKETNET_STATUS_OK )
@@ -514,7 +510,7 @@ static inline int dst_outage_create( dst_outage_world_t * w )
     }
     server_config.protocol_id = DST_OUTAGE_PROTOCOL;
     server_config.max_clients = 1;
-    memcpy( server_config.backend_public_key, backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = o->hub;
     server_config.token_epoch_unix_seconds = DST_OUTAGE_EPOCH;
@@ -557,15 +553,13 @@ static inline int dst_outage_create( dst_outage_world_t * w )
     dst_outage_clock_now = w->now;
     rocketnet_client_update( w->client, w->now );
 
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_server_public_key( w->server, server_public );
     char address[64];
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( w->server ) );
     const char * addresses[] = { address };
     const uint64_t create = DST_OUTAGE_EPOCH + (uint64_t) w->now;
     const uint64_t lifetime = o->token_lifetime_seconds > 0 ? (uint64_t) o->token_lifetime_seconds : 300u;
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    if ( rocketnet_write_production_connect_token( backend_secret, server_public, DST_OUTAGE_PROTOCOL, addresses, 1, 0x0A7A6Eu, create,
+    if ( rocketnet_write_production_connect_token( server_key, DST_OUTAGE_PROTOCOL, addresses, 1, 0x0A7A6Eu, create,
                                                    create + lifetime, o->timeout_seconds, NULL, token, sizeof( token ) ) != ROCKETNET_STATUS_OK )
     {
         return 0;

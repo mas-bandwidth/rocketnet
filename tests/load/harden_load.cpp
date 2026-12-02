@@ -3904,7 +3904,7 @@ static bool harden_build_request( const harden_options_t & o, const uint8_t * ke
     }
     const uint8_t filter[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     out->assign( (size_t) ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES, 0 );
-    rocketnet_write_connection_request_packet( out->data(), filter, NULL, salt, ephemeral, parts.signed_connect_data, parts.signature );
+    rocketnet_write_connection_request_packet( out->data(), filter, NULL, salt, ephemeral, parts.connect_data, parts.signature );
     return true;
 }
 

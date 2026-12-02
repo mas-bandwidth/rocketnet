@@ -11,11 +11,12 @@
 #include <stdint.h>
 #include "rocketnet_address.h"
 
-// The failed-signature-verify budget. The cookie gate proves a source can
+// The failed-verification budget. The cookie gate proves a source can
 // receive at the address it claims, but one valid cookie would otherwise buy
-// unlimited Ed25519 verifies from that address: nothing between the gate and
-// the verify bounds failed verifies. This budget, checked before the verify
-// runs, closes that.
+// unlimited token opens from that address: nothing between the gate and the
+// open bounds failed opens. This budget, checked before the open runs,
+// closes that. A failed verification is a seal that did not open (t6.4 check
+// 4) or a small-order ephemeral key past it.
 //
 // It is a windowed global cap on failed verifies plus a per-source table that
 // remembers which host addresses have already failed this window (ports
@@ -23,7 +24,7 @@
 // is spent, a request is refused before the verify only if its source is in
 // the table with a recorded failure this window. A source with no recorded
 // failure is always verified, even when the table is full, so forging sources
-// that fill the table never refuse a validly signed request from another
+// that fill the table never refuse a validly sealed request from another
 // source: there is no global lockout. A source's count is durable for the
 // window: when the table is full no counted source is displaced to make room,
 // so a counted source cannot be reset by churning fresh addresses. A failing
@@ -39,39 +40,39 @@
 // The budget, window and table size below are chosen design values, not
 // measurements from a recorded run in docs/runs/.
 
-#define ROCKETNET_SIGNATURE_VERIFY_FAILURE_BUDGET        90
-#define ROCKETNET_SIGNATURE_VERIFY_FAILURE_WINDOW_SECONDS 10
-#define ROCKETNET_SIGNATURE_VERIFY_TABLE_SLOTS          64
+#define ROCKETNET_TOKEN_VERIFY_FAILURE_BUDGET        90
+#define ROCKETNET_TOKEN_VERIFY_FAILURE_WINDOW_SECONDS 10
+#define ROCKETNET_TOKEN_VERIFY_TABLE_SLOTS          64
 #define ROCKETNET_TOKEN_CREATION_SKEW_SECONDS            30
 
-struct rocketnet_signature_verify_source_t
+struct rocketnet_token_verify_source_t
 {
     struct rocketnet_address_t address;
     uint32_t fail_count;        // failed verifies from this source this window; 0 means the slot is empty
 };
 
-struct rocketnet_signature_verify_budget_t
+struct rocketnet_token_verify_budget_t
 {
     uint64_t window_start;      // unix seconds the current window began
     uint32_t failure_count;     // failures recorded this window, across all sources
-    struct rocketnet_signature_verify_source_t sources[ROCKETNET_SIGNATURE_VERIFY_TABLE_SLOTS];
+    struct rocketnet_token_verify_source_t sources[ROCKETNET_TOKEN_VERIFY_TABLE_SLOTS];
 };
 
-// Returns nonzero when this source may run one more signature verify. Zero
+// Returns nonzero when this source may run one more token open. Zero
 // means the global budget is spent and the table holds a failure from this
 // source this window: refuse before the verify. A source with no recorded
 // failure is never refused.
-int rocketnet_signature_verify_budget_allow( struct rocketnet_signature_verify_budget_t * budget,
-                                             const struct rocketnet_address_t * source,
-                                             uint64_t current_timestamp );
+int rocketnet_token_verify_budget_allow( struct rocketnet_token_verify_budget_t * budget,
+                                         const struct rocketnet_address_t * source,
+                                         uint64_t current_timestamp );
 
 // Records a failed verify from this source: the source's own count and the
-// global count both rise. Call only after a verify actually failed, or after
-// a request whose signature verified was refused for its sealed block or its
-// key (rocketnet_server_protocol.cpp, the refusals past the verify).
-void rocketnet_signature_verify_budget_record_failure( struct rocketnet_signature_verify_budget_t * budget,
-                                                       const struct rocketnet_address_t * source,
-                                                       uint64_t current_timestamp );
+// global count both rise. Call only after an open actually failed, or after
+// a request whose seal opened was refused for its ephemeral key
+// (rocketnet_server_protocol.cpp, the refusals past the open).
+void rocketnet_token_verify_budget_record_failure( struct rocketnet_token_verify_budget_t * budget,
+                                                   const struct rocketnet_address_t * source,
+                                                   uint64_t current_timestamp );
 
 // Finishing or aborting a server packet after its lease was reset is caller
 // misuse.

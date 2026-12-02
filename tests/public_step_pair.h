@@ -38,10 +38,7 @@ struct public_step_pair_t
 
 struct public_step_identity_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[sizeof( rocketnet_dev_server_secret_key )];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 };
 
 static void public_step_identity( public_step_identity_t * identity )
@@ -51,8 +48,7 @@ static void public_step_identity( public_step_identity_t * identity )
     {
         seed[i] = (uint8_t) ( 0xA5 ^ i );
     }
-    check( rocketnet_generate_backend_keypair_from_seed( seed, identity->backend_public, identity->backend_secret ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( identity->server_public, identity->server_secret ) == ROCKETNET_STATUS_OK );
+    memcpy( identity->server_key, seed, sizeof( identity->server_key ) );
 }
 
 static void public_step_server_config( rocketnet_server_config_t * config, const public_step_identity_t * identity )
@@ -60,31 +56,28 @@ static void public_step_server_config( rocketnet_server_config_t * config, const
     rocketnet_server_default_config( config );
     config->protocol_id = PUBLIC_STEP_PROTOCOL;
     config->max_clients = 1;
-    memcpy( config->backend_public_key, identity->backend_public, sizeof( config->backend_public_key ) );
+    memcpy( config->server_key, identity->server_key, sizeof( config->server_key ) );
     config->transport = "loopback";
     config->loopback_hub = rocketnet_test_loopback_hub();
 }
 
-static void public_step_token( uint16_t port, const uint8_t * server_public, const public_step_identity_t * identity, uint8_t * token )
+static void public_step_token( uint16_t port, const public_step_identity_t * identity, uint8_t * token )
 {
     char address[64];
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) port );
 
     const char * addresses[] = { address };
-    check( rocketnet_write_production_connect_token( identity->backend_secret, server_public,
+    check( rocketnet_write_production_connect_token( identity->server_key,
                                                      PUBLIC_STEP_PROTOCOL, addresses, 1, 0x5EED, 1000, 1ULL << 40, 300, NULL,
                                                      token, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );
 }
 
-// The string token for a running server, sealed to the key the server made.
+// The string token for a running server, sealed under the key its config holds.
 
 static void public_step_token_string( const rocketnet_server_t * server, const public_step_identity_t * identity, char * token_string )
 {
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_server_public_key( server, server_public );
-
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    public_step_token( rocketnet_server_port( server ), server_public, identity, token );
+    public_step_token( rocketnet_server_port( server ), identity, token );
     check( rocketnet_base64_encode_data( token, sizeof( token ), token_string, ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES ) == ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 );
 }
 

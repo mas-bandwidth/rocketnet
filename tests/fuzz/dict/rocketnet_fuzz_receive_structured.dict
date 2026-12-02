@@ -114,7 +114,7 @@ address_ipv4="\x01"
 # ROCKETNET_ADDRESS_FLAG_IPV6 (sdk/rocketnet_connect_token.h)
 address_ipv6="\x02"
 
-# The vector server address 203.0.113.10:40000 in ROCKETNET_SIGNED_OFFSET_IPV4's layout (sdk/rocketnet_test_vectors.h)
+# The vector server address 203.0.113.10:40000 in ROCKETNET_CONNECT_DATA_OFFSET_IPV4's layout (sdk/rocketnet_test_vectors.h)
 ipv4_address="\xcb\x00\x71\x0a\x40\x9c"
 
 # rocketnet_dev_server_public_key (sdk/rocketnet_connect_token.cpp)

@@ -64,8 +64,8 @@ static int standard_key_schedule_verify_signatures( uint8_t * out, int capacity 
     rocketnet_unit_check( rn_standard_hex_decode( "c1feb7cd2979a67e446dce907b856166f65c876623531d5e51ae737beea27912ac726e0cb3c82097a02437741cf735fbcc8e1e4ac06cd43efe22ae2dd4460608", signatures[1], 64 ) == 64 );
     rocketnet_unit_check( rn_standard_hex_decode( "3662e81b25c927a6da6b39d111d968ca06fec8ec3edccb94767ac50f2570114020fa43d342dc0e77e28040161cce28040b1f70b8b7d4a56f33f82bbf4b8a931e", signatures[2], 64 ) == 64 );
 
-    uint8_t token[ROCKETNET_SIGNED_CONNECT_DATA_BYTES + 64];
-    for ( int i = 0; i < ROCKETNET_SIGNED_CONNECT_DATA_BYTES; i++ )
+    uint8_t token[ROCKETNET_CONNECT_DATA_BYTES + 64];
+    for ( int i = 0; i < ROCKETNET_CONNECT_DATA_BYTES; i++ )
     {
         token[i] = (uint8_t) i;
     }
@@ -80,7 +80,7 @@ static int standard_key_schedule_verify_signatures( uint8_t * out, int capacity 
     uint8_t identifiers[2][ROCKETNET_TOKEN_IDENTIFIER_BYTES];
     for ( int i = 0; i < 2; i++ )
     {
-        memcpy( token + ROCKETNET_SIGNED_CONNECT_DATA_BYTES, signatures[i], 64 );
+        memcpy( token + ROCKETNET_CONNECT_DATA_BYTES, signatures[i], 64 );
         rocketnet_connect_token_identifier( identifiers[i], token );
     }
     out[4] = (uint8_t) ( memcmp( identifiers[0], identifiers[1], ROCKETNET_TOKEN_IDENTIFIER_BYTES ) == 0 );

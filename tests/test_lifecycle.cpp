@@ -743,47 +743,47 @@ static void check_component_create_sweeps( allocator_state & state )
 
 static void write_valid_token( uint8_t * token, uint64_t create, uint64_t expire, bool both_families = false )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
+    memset( &token_fields, 0, sizeof( token_fields ) );
     memset( &private_fields, 0, sizeof( private_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = 1;
-    signed_fields.create_timestamp = create;
-    signed_fields.expire_timestamp = expire;
-    signed_fields.timeout_seconds = 60;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
-    signed_fields.ipv4_address[0] = 127;
-    signed_fields.ipv4_address[1] = 0;
-    signed_fields.ipv4_address[2] = 0;
-    signed_fields.ipv4_address[3] = 1;
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = 1;
+    token_fields.create_timestamp = create;
+    token_fields.expire_timestamp = expire;
+    token_fields.timeout_seconds = 60;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    token_fields.ipv4_address[0] = 127;
+    token_fields.ipv4_address[1] = 0;
+    token_fields.ipv4_address[2] = 0;
+    token_fields.ipv4_address[3] = 1;
 
     // a real port, little-endian 40000: the client connects its socket to the
     // server the token names, and darwin refuses a connect to port 0
 
-    signed_fields.ipv4_address[4] = 0x40;
-    signed_fields.ipv4_address[5] = 0x9c;
+    token_fields.ipv4_address[4] = 0x40;
+    token_fields.ipv4_address[5] = 0x9c;
 
     // and [::1]:40000 beside it: the client races the two families
 
     if ( both_families )
     {
-        signed_fields.address_flags |= ROCKETNET_ADDRESS_FLAG_IPV6;
-        signed_fields.ipv6_address[14] = 1;
-        signed_fields.ipv6_address[16] = 0x40;
-        signed_fields.ipv6_address[17] = 0x9c;
+        token_fields.address_flags |= ROCKETNET_ADDRESS_FLAG_IPV6;
+        token_fields.ipv6_address[14] = 1;
+        token_fields.ipv6_address[16] = 0x40;
+        token_fields.ipv6_address[17] = 0x9c;
     }
 
     // not the published development server key, which a production build
     // (ROCKETNET_DEV=0) refuses at connect
 
-    memset( signed_fields.server_public_key, 0x43, 32 );
+    memset( token_fields.server_public_key, 0x43, 32 );
     private_fields.client_id = 1;
     private_fields.protocol_id = 1;
     private_fields.expire_timestamp = expire;
     memset( private_fields.client_to_server_key, 0x11, 32 );
     memset( private_fields.server_to_client_key, 0x22, 32 );
-    check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token ) );
+    check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token ) );
 }
 
 static void make_valid_token( uint8_t * token )

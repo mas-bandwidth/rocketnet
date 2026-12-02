@@ -2119,18 +2119,17 @@ void rocketnet_test_client_ipv4_without_ipv6_stack()
     const char * token_addresses[] = { ipv4_address, ipv6_address };
     const uint64_t create_timestamp = rocketnet_functional_token_timestamp( server_config.token_epoch_unix_seconds, rocketnet_platform_time() );
 
-    rocketnet_check( rocketnet_write_production_connect_token( rocketnet_dev_backend_secret_key,
-                                                               rocketnet_dev_server_public_key, ROCKETNET_DEV_PROTOCOL_ID, token_addresses, 2,
+    rocketnet_check( rocketnet_write_production_connect_token( rocketnet_dev_server_key, ROCKETNET_DEV_PROTOCOL_ID, token_addresses, 2,
                                                                rocketnet_random_uint64(), create_timestamp,
                                                                create_timestamp + ROCKETNET_DEV_CONNECT_TOKEN_EXPIRE_SECONDS,
                                                                ROCKETNET_DEV_CONNECT_TOKEN_TIMEOUT_SECONDS, NULL,
                                                                connect_token, sizeof( connect_token ) ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_connect_token_t parsed_token;
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     rocketnet_read_connect_token( &parsed_token, connect_token );
-    rocketnet_read_signed_connect_data( &signed_fields, parsed_token.signed_connect_data );
-    rocketnet_check( signed_fields.address_flags == ( ROCKETNET_ADDRESS_FLAG_IPV4 | ROCKETNET_ADDRESS_FLAG_IPV6 ) );
+    rocketnet_read_connect_data( &token_fields, parsed_token.connect_data );
+    rocketnet_check( token_fields.address_flags == ( ROCKETNET_ADDRESS_FLAG_IPV4 | ROCKETNET_ADDRESS_FLAG_IPV6 ) );
 
     rocketnet_platform_set_ipv6_socket_available_for_testing( false );
 
@@ -4692,7 +4691,7 @@ void rocketnet_test_public_client_server_queries()
     struct rocketnet_server_config_t server_config;
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    memcpy( server_config.backend_public_key, rocketnet_dev_backend_public_key, 32 );
+    memcpy( server_config.server_key, rocketnet_dev_server_key, 32 );
     server_config.max_clients = 5;
     server_config.transport = "portable";
 
@@ -6025,7 +6024,7 @@ void rocketnet_test_server_rio_lanes_through_the_server()
     struct rocketnet_server_config_t server_config;
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    memcpy( server_config.backend_public_key, rocketnet_dev_backend_public_key, 32 );
+    memcpy( server_config.server_key, rocketnet_dev_server_key, 32 );
     server_config.max_clients = num_clients;
     server_config.transport = "rio";
 
@@ -15638,7 +15637,7 @@ static void rocketnet_test_public_client_reads_server_disconnected()
     struct rocketnet_server_config_t server_config;
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    memcpy( server_config.backend_public_key, rocketnet_dev_backend_public_key, 32 );
+    memcpy( server_config.server_key, rocketnet_dev_server_key, 32 );
     server_config.max_clients = 2;
     server_config.transport = "portable";
 
@@ -15742,7 +15741,7 @@ static void rocketnet_test_server_stop_disconnects_every_client( const char * tr
     struct rocketnet_server_config_t server_config;
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    memcpy( server_config.backend_public_key, rocketnet_dev_backend_public_key, 32 );
+    memcpy( server_config.server_key, rocketnet_dev_server_key, 32 );
     server_config.max_clients = num_clients;
     server_config.transport = transport;
     // the hub is read only when a pin names loopback, as the CI transport
@@ -15888,7 +15887,7 @@ static void rocketnet_test_two_address_token_connects_over_ipv4()
     struct rocketnet_server_config_t server_config;
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    memcpy( server_config.backend_public_key, rocketnet_dev_backend_public_key, 32 );
+    memcpy( server_config.server_key, rocketnet_dev_server_key, 32 );
     server_config.max_clients = 2;
     server_config.transport = "portable";
 
@@ -16035,7 +16034,7 @@ static void rocketnet_test_family_race_frees_on_caller_thread()
     struct rocketnet_server_config_t server_config;
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    memcpy( server_config.backend_public_key, rocketnet_dev_backend_public_key, 32 );
+    memcpy( server_config.server_key, rocketnet_dev_server_key, 32 );
     server_config.max_clients = 2;
     server_config.transport = "portable";
     enum rocketnet_status_t create_status = ROCKETNET_STATUS_OK;
@@ -16187,7 +16186,7 @@ static void rocketnet_test_unroutable_ipv6_falls_back_to_ipv4()
     struct rocketnet_server_config_t server_config;
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    memcpy( server_config.backend_public_key, rocketnet_dev_backend_public_key, 32 );
+    memcpy( server_config.server_key, rocketnet_dev_server_key, 32 );
     server_config.max_clients = 2;
     server_config.transport = "portable";
     enum rocketnet_status_t create_status = ROCKETNET_STATUS_OK;
@@ -16309,7 +16308,7 @@ static void rocketnet_test_public_dev_connect_token_round_trip()
     }
 
     server_config.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    memcpy( server_config.backend_public_key, rocketnet_dev_backend_public_key, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, rocketnet_dev_server_key, 32 );
     server_config.max_clients = 2;
     server_config.transport = "portable";
 
@@ -17440,19 +17439,19 @@ extern void rocketnet_test_session_reconnect_isolation_rio();
 
 static int rocketnet_test_token_time_wall_clock_create( uint64_t create, uint64_t expire )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields.create_timestamp = create;
-    signed_fields.expire_timestamp = expire;
-    signed_fields.timeout_seconds = ROCKETNET_TEST_TIMEOUT;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    struct rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields.create_timestamp = create;
+    token_fields.expire_timestamp = expire;
+    token_fields.timeout_seconds = ROCKETNET_TEST_TIMEOUT;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
     const uint8_t server_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };
-    memcpy( signed_fields.ipv4_address, server_address, 6 );
+    memcpy( token_fields.ipv4_address, server_address, 6 );
     // a server key of its own: a production build refuses a token sealed to
     // the published development server key before it reads the token's times
-    memset( signed_fields.server_public_key, 0x42, sizeof( signed_fields.server_public_key ) );
+    memset( token_fields.server_public_key, 0x42, sizeof( token_fields.server_public_key ) );
 
     struct rocketnet_connect_token_private_t private_fields;
     memset( &private_fields, 0, sizeof( private_fields ) );
@@ -17463,7 +17462,7 @@ static int rocketnet_test_token_time_wall_clock_create( uint64_t create, uint64_
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 
     uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
-    rocketnet_check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+    rocketnet_check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 
     struct rocketnet_client_transport_config_t config;
     rocketnet_client_transport_default_config_current( &config );
@@ -17567,7 +17566,7 @@ static void rocketnet_latency_pair_server( struct rocketnet_latency_pair_t * pai
     struct rocketnet_server_config_t server_config;
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    memcpy( server_config.backend_public_key, rocketnet_dev_backend_public_key, 32 );
+    memcpy( server_config.server_key, rocketnet_dev_server_key, 32 );
     server_config.transport = "portable";
     // the hub is read only when a pin names loopback, as the CI transport
     // matrix's loopback cell does

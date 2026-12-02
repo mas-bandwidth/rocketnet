@@ -56,9 +56,8 @@ static void request_checks_server_setup( struct request_checks_server_t * test )
 
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     memcpy( server->packet_filter, tag, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( server->backend_public_key, rocketnet_test_backend_public_key, 32 );
-    memcpy( server->server_public_key, rocketnet_test_server_public_key, 32 );
-    memcpy( server->server_secret_key, rocketnet_test_server_secret_key, 32 );
+    memcpy( server->server_key, rocketnet_test_server_key, 32 );
+    memcpy( server->server_key_id, rocketnet_test_server_key_id, 8 );
     check( rocketnet_address_parse( &server->advertised_ipv4, "203.0.113.10:40000" ) );
 
     memcpy( server->cookie_key, rocketnet_test_cookie_key, 32 );
@@ -87,20 +86,19 @@ static void request_checks_server_teardown( struct request_checks_server_t * tes
 
 static void request_checks_build_request( uint8_t * request, const uint8_t * salt )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
 
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields.create_timestamp = ROCKETNET_TEST_CREATE_TS;
-    signed_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
-    signed_fields.timeout_seconds = ROCKETNET_TEST_TIMEOUT;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields.create_timestamp = ROCKETNET_TEST_CREATE_TS;
+    token_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
+    token_fields.timeout_seconds = ROCKETNET_TEST_TIMEOUT;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
 
     const uint8_t server_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };
-    memcpy( signed_fields.ipv4_address, server_address, 6 );
-    memcpy( signed_fields.server_public_key, rocketnet_test_server_public_key, 32 );
+    memcpy( token_fields.ipv4_address, server_address, 6 );
 
     memset( &private_fields, 0, sizeof( private_fields ) );
     private_fields.client_id = ROCKETNET_TEST_CLIENT_ID;
@@ -110,7 +108,7 @@ static void request_checks_build_request( uint8_t * request, const uint8_t * sal
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 
     uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+    check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 
     struct rocketnet_connect_token_t token;
     rocketnet_read_connect_token( &token, token_data );
@@ -118,7 +116,7 @@ static void request_checks_build_request( uint8_t * request, const uint8_t * sal
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, NULL, salt,
                                                rocketnet_test_client_eph_public,
-                                               token.signed_connect_data, token.signature );
+                                               token.connect_data, token.signature );
 }
 
 static int request_checks_process( struct request_checks_server_t * test, const uint8_t * request,
@@ -200,7 +198,7 @@ static void test_request_checks_two_rung_failure_counts_first_rung()
     // expired (current timestamp at the expire timestamp) and sealed to another server key
 
     request_checks_build_request( request, rocketnet_test_salt );
-    request[signed_offset + ROCKETNET_SIGNED_OFFSET_SERVER_KEY] ^= 1;
+    request[signed_offset + ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID] ^= 1;
     check( request_checks_process( &test, request, ROCKETNET_TEST_EXPIRE_TS, 1000.0, response, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
     check( response_bytes == 0 );
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_EXPIRED] == 1 );
@@ -209,7 +207,7 @@ static void test_request_checks_two_rung_failure_counts_first_rung()
     // a wrong version and expired
 
     request_checks_build_request( request, rocketnet_test_salt );
-    request[signed_offset + ROCKETNET_SIGNED_OFFSET_VERSION] ^= 1;
+    request[signed_offset + ROCKETNET_CONNECT_DATA_OFFSET_VERSION] ^= 1;
     check( request_checks_process( &test, request, ROCKETNET_TEST_EXPIRE_TS, 1000.0, response, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_VERSION] == 1 );
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_EXPIRED] == 1 );
@@ -233,8 +231,8 @@ static void test_request_checks_pad_and_server_key_compare_every_byte()
 
     const int signed_offset = ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES +
                               ROCKETNET_CONNECTION_SALT_BYTES + ROCKETNET_KEY_BYTES;
-    const int pad_offset = ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES;
-    const int pad_bytes = ROCKETNET_SIGNED_CONNECT_DATA_BYTES - pad_offset;
+    const int pad_offset = ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES;
+    const int pad_bytes = ROCKETNET_CONNECT_DATA_BYTES - pad_offset;
     check( pad_bytes > 0 );
 
     struct rocketnet_counters_t before;
@@ -252,7 +250,7 @@ static void test_request_checks_pad_and_server_key_compare_every_byte()
     for ( int i = 0; i < ROCKETNET_KEY_BYTES; i++ )
     {
         request_checks_build_request( request, rocketnet_test_salt );
-        request[signed_offset + ROCKETNET_SIGNED_OFFSET_SERVER_KEY + i] ^= 0x01;
+        request[signed_offset + ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID + i] ^= 0x01;
         response_bytes = -1;
         check( request_checks_process( &test, request, ROCKETNET_TEST_CREATE_TS, 1000.0, response, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
         check( response_bytes == 0 );
@@ -262,7 +260,7 @@ static void test_request_checks_pad_and_server_key_compare_every_byte()
 
     request_checks_build_request( request, rocketnet_test_salt );
     request[signed_offset + pad_offset + pad_bytes - 1] = 0x01;
-    request[signed_offset + ROCKETNET_SIGNED_OFFSET_SERVER_KEY + ROCKETNET_KEY_BYTES - 1] ^= 0x01;
+    request[signed_offset + ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID + ROCKETNET_KEY_BYTES - 1] ^= 0x01;
     check( request_checks_process( &test, request, ROCKETNET_TEST_CREATE_TS, 1000.0, response, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
 
     const uint64_t * after = test.counters.values;

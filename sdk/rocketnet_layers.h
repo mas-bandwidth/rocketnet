@@ -33,7 +33,6 @@ extern "C"
 #define ROCKETNET_SERVER_CONFIG_BYTES_2 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_config_t, handshakes_per_update ) + sizeof( int ), sizeof( void * ) )
 #define ROCKETNET_SERVER_CONFIG_BYTES_3 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_config_t, loopback_hub ) + sizeof( void * ), sizeof( void * ) )
 #define ROCKETNET_CLIENT_CONFIG_BYTES_3 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_client_config_t, step_driven ) + sizeof( bool ), sizeof( void * ) )
-#define ROCKETNET_SERVER_CONFIG_BYTES_4 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_config_t, server_secret_key ) + ROCKETNET_SERVER_SECRET_KEY_BYTES, sizeof( void * ) )
 #define ROCKETNET_CLIENT_CONFIG_BYTES_4 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_client_config_t, token_epoch_unix_seconds ) + sizeof( uint64_t ), sizeof( void * ) )
 #define ROCKETNET_SERVER_CONFIG_BYTES_5 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_config_t, token_epoch_unix_seconds ) + sizeof( uint64_t ), sizeof( void * ) )
 #define ROCKETNET_SERVER_CONFIG_BYTES_6 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_config_t, bind_ipv6_address ) + sizeof( const char * ), sizeof( void * ) )
@@ -795,12 +794,8 @@ struct rocketnet_server_transport_config_t
     int max_clients;                                // 1 .. ROCKETNET_MAX_CLIENTS; default 1000
     /** @brief Per-title 4-byte packet filter; clients with a different value cannot connect. */
     uint8_t packet_filter[4];
-    /** @brief 32-byte key used to verify connect-token signatures. */
-    uint8_t backend_public_key[32];
-    /** @brief 32-byte public key used to seal server-bound token data. */
-    uint8_t server_public_key[32];
-    /** @brief 32-byte server secret key; override logs redact it. */
-    uint8_t server_secret_key[32];                  // secret: logged redacted
+    /** @brief 32-byte server key the server's connect tokens are sealed under; override logs redact it. */
+    uint8_t server_key[32];                         // secret: logged redacted
     /** @brief XDP threads, one per NIC queue; zero selects ROCKETNET_XDP_DEFAULT_THREADS, otherwise 1 through 1024. */
     int num_xdp_threads;                            // 1 .. 1024; 0 is the default (sdk/rocketnet_network_threads.h)
     /** @brief Cpus left for the operating system on Linux, from cpu 0: the xdp, gso, io_uring and portable network threads start at cpu num_os_cpus; zero reads as 1, otherwise 1 through 256. */

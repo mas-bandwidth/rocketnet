@@ -27,15 +27,14 @@ int main( void )
     CHECK( output.expire_timestamp == input.expire_timestamp );
     CHECK( memcmp( output.user_data, input.user_data, sizeof( input.user_data ) ) == 0 );
 
-    struct rocketnet_signed_connect_data_t signed_input = { 0 };
-    struct rocketnet_signed_connect_data_t signed_output = { 0 };
-    uint8_t signed_bytes[ROCKETNET_SIGNED_CONNECT_DATA_BYTES];
+    struct rocketnet_connect_data_t signed_input = { 0 };
+    struct rocketnet_connect_data_t signed_output = { 0 };
+    uint8_t signed_bytes[ROCKETNET_CONNECT_DATA_BYTES];
     signed_input.version = ROCKETNET_WIRE_VERSION;
     signed_input.create_timestamp = 1000;
     signed_input.expire_timestamp = 1030;
-    memcpy( signed_input.server_public_key, rocketnet_dev_server_public_key, ROCKETNET_KEY_BYTES );
-    rocketnet_write_signed_connect_data( &signed_input, signed_bytes );
-    rocketnet_read_signed_connect_data( &signed_output, signed_bytes );
+    rocketnet_write_connect_data( &signed_input, signed_bytes );
+    rocketnet_read_connect_data( &signed_output, signed_bytes );
     CHECK( signed_output.version == ROCKETNET_WIRE_VERSION );
     CHECK( signed_output.create_timestamp == 1000 );
     CHECK( signed_output.expire_timestamp == 1030 );

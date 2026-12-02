@@ -152,19 +152,18 @@ static const struct ctv_input_t ctv_inputs[] = {
 static const int ctv_input_count = (int) ( sizeof( ctv_inputs ) / sizeof( ctv_inputs[0] ) );
 
 static void ctv_fields( const struct ctv_input_t * input,
-                        struct rocketnet_signed_connect_data_t * signed_fields,
+                        struct rocketnet_connect_data_t * token_fields,
                         struct rocketnet_connect_token_private_t * private_fields )
 {
-    memset( signed_fields, 0, sizeof( *signed_fields ) );
-    signed_fields->version = ROCKETNET_WIRE_VERSION;
-    signed_fields->protocol_id = input->protocol_id;
-    signed_fields->create_timestamp = input->create_timestamp;
-    signed_fields->expire_timestamp = input->expire_timestamp;
-    signed_fields->timeout_seconds = input->timeout_seconds;
-    signed_fields->address_flags = input->address_flags;
-    memcpy( signed_fields->ipv4_address, input->ipv4_address, 6 );
-    memcpy( signed_fields->ipv6_address, input->ipv6_address, 18 );
-    memcpy( signed_fields->server_public_key, rocketnet_test_server_public_key, ROCKETNET_KEY_BYTES );
+    memset( token_fields, 0, sizeof( *token_fields ) );
+    token_fields->version = ROCKETNET_WIRE_VERSION;
+    token_fields->protocol_id = input->protocol_id;
+    token_fields->create_timestamp = input->create_timestamp;
+    token_fields->expire_timestamp = input->expire_timestamp;
+    token_fields->timeout_seconds = input->timeout_seconds;
+    token_fields->address_flags = input->address_flags;
+    memcpy( token_fields->ipv4_address, input->ipv4_address, 6 );
+    memcpy( token_fields->ipv6_address, input->ipv6_address, 18 );
 
     memset( private_fields, 0, sizeof( *private_fields ) );
     private_fields->client_id = input->client_id;
@@ -177,10 +176,10 @@ static void ctv_fields( const struct ctv_input_t * input,
 
 static int ctv_mint( const struct ctv_input_t * input, uint8_t * token )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    ctv_fields( input, &signed_fields, &private_fields );
-    return rocketnet_write_connect_token_deterministic( &signed_fields, &private_fields,
+    ctv_fields( input, &token_fields, &private_fields );
+    return rocketnet_write_connect_token_deterministic( &token_fields, &private_fields,
                                                         rocketnet_test_backend_secret_key,
                                                         input->ephemeral_secret, token );
 }

@@ -121,7 +121,7 @@ static const int strict_num_key_vectors = (int) ( sizeof( strict_key_vectors ) /
 
 static void strict_message( uint8_t * message, int counter )
 {
-    for ( int i = 0; i < ROCKETNET_SIGNED_CONNECT_DATA_BYTES; i++ )
+    for ( int i = 0; i < ROCKETNET_CONNECT_DATA_BYTES; i++ )
     {
         message[i] = (uint8_t) i;
     }
@@ -130,7 +130,7 @@ static void strict_message( uint8_t * message, int counter )
 
 static int strict_verify( int counter, const char * signature_hex, const uint8_t * public_key )
 {
-    uint8_t message[ROCKETNET_SIGNED_CONNECT_DATA_BYTES];
+    uint8_t message[ROCKETNET_CONNECT_DATA_BYTES];
     strict_message( message, counter );
     uint8_t signature[ROCKETNET_SIGNATURE_BYTES];
     check( rn_standard_hex_decode( signature_hex, signature, ROCKETNET_SIGNATURE_BYTES ) == ROCKETNET_SIGNATURE_BYTES );
@@ -240,16 +240,16 @@ static void test_strict_ed25519_forged_token_under_small_order_backend_key_refus
             struct signed_token_spec_t spec;
             signed_token_spec_default( &spec, (uint64_t) ( 0x7000 + i ) );
 
-            uint8_t signed_connect_data[ROCKETNET_SIGNED_CONNECT_DATA_BYTES];
+            uint8_t connect_data[ROCKETNET_CONNECT_DATA_BYTES];
             uint8_t signature[ROCKETNET_SIGNATURE_BYTES];
-            signed_token_mint( &spec, signed_connect_data, signature );
+            signed_token_mint( &spec, connect_data, signature );
 
             struct rocketnet_address_t address;
             char address_string[64];
             snprintf( address_string, sizeof( address_string ), "10.9.%d.%d:56789", k + 1, i + 1 );
             check( rocketnet_address_parse( &address, address_string ) );
 
-            if ( signed_token_send( &test, &address, signed_connect_data, forged_signature ) != ROCKETNET_SERVER_PROCESS_IGNORED )
+            if ( signed_token_send( &test, &address, connect_data, forged_signature ) != ROCKETNET_SERVER_PROCESS_IGNORED )
             {
                 admitted_here++;
             }

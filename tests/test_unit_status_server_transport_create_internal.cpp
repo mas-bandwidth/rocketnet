@@ -221,8 +221,7 @@ static void test_server_transport_create_ex_reports_every_status()
     {
         struct rocketnet_server_transport_config_t config;
         production_config( &config );
-        memcpy( config.backend_public_key, rocketnet_dev_backend_public_key, 32 );
-        memcpy( config.server_public_key, rocketnet_dev_server_public_key, 32 );
+        memcpy( config.server_key, rocketnet_dev_server_key, 32 );
         status = -1;
         check( rocketnet_server_transport_create_internal( &state, "127.0.0.1:12345", &config, 1000.0, &status ) == NULL );
         check( status == ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION );

@@ -43,22 +43,21 @@ struct handshake_server_t
     struct rocketnet_address_t client_address;
 };
 
-static void handshake_server_fill_token( struct rocketnet_signed_connect_data_t * signed_fields,
+static void handshake_server_fill_token( struct rocketnet_connect_data_t * token_fields,
                                          struct rocketnet_connect_token_private_t * private_fields,
                                          uint64_t create_timestamp,
                                          uint64_t expire_timestamp )
 {
-    memset( signed_fields, 0, sizeof( *signed_fields ) );
-    signed_fields->version = ROCKETNET_WIRE_VERSION;
-    signed_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields->create_timestamp = create_timestamp;
-    signed_fields->expire_timestamp = expire_timestamp;
-    signed_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
-    signed_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    memset( token_fields, 0, sizeof( *token_fields ) );
+    token_fields->version = ROCKETNET_WIRE_VERSION;
+    token_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields->create_timestamp = create_timestamp;
+    token_fields->expire_timestamp = expire_timestamp;
+    token_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
+    token_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
 
     const uint8_t advertised[6] = { 203, 0, 113, 10, 0x40, 0x9c };
-    memcpy( signed_fields->ipv4_address, advertised, 6 );
-    memcpy( signed_fields->server_public_key, rocketnet_test_server_public_key, ROCKETNET_KEY_BYTES );
+    memcpy( token_fields->ipv4_address, advertised, 6 );
 
     memset( private_fields, 0, sizeof( *private_fields ) );
     private_fields->client_id = ROCKETNET_TEST_CLIENT_ID;
@@ -74,13 +73,13 @@ static void handshake_server_build_request( uint8_t * request,
                                             uint64_t expire_timestamp,
                                             int64_t cookie_expire_offset )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    handshake_server_fill_token( &signed_fields, &private_fields, create_timestamp, expire_timestamp );
+    handshake_server_fill_token( &token_fields, &private_fields, create_timestamp, expire_timestamp );
 
     uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
 #if ROCKETNET_DEV
-    check( rocketnet_write_connect_token_deterministic( &signed_fields, &private_fields,
+    check( rocketnet_write_connect_token_deterministic( &token_fields, &private_fields,
                                                         rocketnet_test_backend_secret_key,
                                                         rocketnet_test_token_vector_ephemeral_secret[0], token_data ) );
 #else
@@ -90,8 +89,7 @@ static void handshake_server_build_request( uint8_t * request,
     }
     else
     {
-        check( rocketnet_write_connect_token( &signed_fields, &private_fields,
-                                              rocketnet_test_backend_secret_key, token_data ) );
+        check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
     }
 #endif // #if ROCKETNET_DEV
 
@@ -100,7 +98,7 @@ static void handshake_server_build_request( uint8_t * request,
 
     rocketnet_write_connection_request_packet( request, rocketnet_test_filter_value, NULL, rocketnet_test_salt,
                                                rocketnet_test_client_eph_public,
-                                               token.signed_connect_data, token.signature );
+                                               token.connect_data, token.signature );
 
     struct rocketnet_address_t address;
     check( rocketnet_address_parse( &address, address_text ) );
@@ -121,9 +119,8 @@ static void handshake_server_setup( struct handshake_server_t * test )
     struct rocketnet_server_protocol_t * server = &test->server;
     server->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
     memcpy( server->packet_filter, rocketnet_test_filter_value, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( server->backend_public_key, rocketnet_test_backend_public_key, ROCKETNET_KEY_BYTES );
-    memcpy( server->server_public_key, rocketnet_test_server_public_key, ROCKETNET_KEY_BYTES );
-    memcpy( server->server_secret_key, rocketnet_test_server_secret_key, ROCKETNET_KEY_BYTES );
+    memcpy( server->server_key, rocketnet_test_server_key, 32 );
+    memcpy( server->server_key_id, rocketnet_test_server_key_id, 8 );
     check( rocketnet_address_parse( &server->advertised_ipv4, "203.0.113.10:40000" ) );
 
     memcpy( server->cookie_key, rocketnet_test_cookie_key, ROCKETNET_COOKIE_KEY_BYTES );
@@ -919,9 +916,9 @@ static void test_request_rungs_budget_before_claim()
     check( rocketnet_used_token_history_claim_record( test.server.used_token_history, identifier,
                                                       &other_address, 2000.0, 1000.0 ) );
 
-    for ( int i = 0; i < ROCKETNET_SIGNATURE_VERIFY_FAILURE_BUDGET; ++i )
+    for ( int i = 0; i < ROCKETNET_TOKEN_VERIFY_FAILURE_BUDGET; ++i )
     {
-        rocketnet_signature_verify_budget_record_failure( &test.server.signature_verify_budget,
+        rocketnet_token_verify_budget_record_failure( &test.server.token_verify_budget,
                                                           &test.client_address, ROCKETNET_TEST_CREATE_TS );
     }
 
@@ -929,7 +926,7 @@ static void test_request_rungs_budget_before_claim()
     int response_bytes = 0;
     check( handshake_server_process( &test, request, response, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
     check( response_bytes == 0 );
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == 1 );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == 1 );
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_ALREADY_USED] == 0 );
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_ADD_MAPPING] == 0 );
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_CLAIM_TABLE_FULL] == 0 );

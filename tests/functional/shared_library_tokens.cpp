@@ -154,11 +154,11 @@ void test_dev_connect_token_timeout_is_the_named_constant()
 
     struct rocketnet_connect_token_t read_token;
     rocketnet_read_connect_token( &read_token, token );
-    rocketnet_check( rocketnet_verify_signed_connect_data( read_token.signed_connect_data, read_token.signature,
+    rocketnet_check( rocketnet_verify_signed_connect_data( read_token.connect_data, read_token.signature,
                                                            rocketnet_dev_backend_public_key ) );
 
-    struct rocketnet_signed_connect_data_t parsed;
-    rocketnet_read_signed_connect_data( &parsed, read_token.signed_connect_data );
+    struct rocketnet_connect_data_t parsed;
+    rocketnet_read_connect_data( &parsed, read_token.connect_data );
     rocketnet_check( parsed.create_timestamp == now );
     rocketnet_check( parsed.protocol_id == ROCKETNET_DEV_PROTOCOL_ID );
     rocketnet_check( parsed.timeout_seconds == ROCKETNET_DEV_CONNECT_TOKEN_TIMEOUT_SECONDS );

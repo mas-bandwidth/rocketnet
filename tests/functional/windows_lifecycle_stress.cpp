@@ -1412,7 +1412,7 @@ static void windows_server_restart_1000( const char * server_transport )
     struct rocketnet_server_config_t config;
     windows_lifecycle_check( rocketnet_server_default_config( &config ) == ROCKETNET_STATUS_OK );
     config.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    memcpy( config.backend_public_key, rocketnet_dev_backend_public_key, sizeof( config.backend_public_key ) );
+    memcpy( config.server_key, rocketnet_dev_server_key, 32 );
     config.max_clients = 4;
     config.transport = cell->server_transport;
 

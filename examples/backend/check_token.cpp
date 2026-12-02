@@ -60,19 +60,19 @@ int main( int argc, char ** argv )
 
     struct rocketnet_connect_token_t parts;
     rocketnet_read_connect_token( &parts, token );
-    CHECK( rocketnet_verify_signed_connect_data( parts.signed_connect_data, parts.signature, backend_public_key ) );
+    CHECK( rocketnet_verify_signed_connect_data( parts.connect_data, parts.signature, backend_public_key ) );
 
-    struct rocketnet_signed_connect_data_t signed_fields;
-    rocketnet_read_signed_connect_data( &signed_fields, parts.signed_connect_data );
-    CHECK( signed_fields.version == ROCKETNET_WIRE_VERSION );
-    CHECK( signed_fields.protocol_id == expected_protocol_id );
-    CHECK( signed_fields.expire_timestamp > signed_fields.create_timestamp );
-    CHECK( signed_fields.timeout_seconds > 0 );
-    CHECK( memcmp( signed_fields.server_public_key, rocketnet_dev_server_public_key, ROCKETNET_KEY_BYTES ) == 0 );
+    struct rocketnet_connect_data_t token_fields;
+    rocketnet_read_connect_data( &token_fields, parts.connect_data );
+    CHECK( token_fields.version == ROCKETNET_WIRE_VERSION );
+    CHECK( token_fields.protocol_id == expected_protocol_id );
+    CHECK( token_fields.expire_timestamp > token_fields.create_timestamp );
+    CHECK( token_fields.timeout_seconds > 0 );
+    CHECK( memcmp( token_fields.server_public_key, rocketnet_dev_server_public_key, ROCKETNET_KEY_BYTES ) == 0 );
 
     struct rocketnet_connect_token_private_t private_fields;
-    CHECK( rocketnet_open_connect_token_private( &private_fields, parts.signed_connect_data, rocketnet_dev_server_public_key, rocketnet_dev_server_secret_key ) );
-    CHECK( rocketnet_connect_token_private_consistent( &private_fields, parts.signed_connect_data ) );
+    CHECK( rocketnet_open_connect_token_private( &private_fields, parts.connect_data, rocketnet_dev_server_public_key, rocketnet_dev_server_secret_key ) );
+    CHECK( rocketnet_connect_token_private_consistent( &private_fields, parts.connect_data ) );
     CHECK( private_fields.client_id == expected_client_id );
     CHECK( memcmp( private_fields.client_to_server_key, parts.client_to_server_key, ROCKETNET_KEY_BYTES ) == 0 );
     CHECK( memcmp( private_fields.server_to_client_key, parts.server_to_client_key, ROCKETNET_KEY_BYTES ) == 0 );
@@ -117,8 +117,8 @@ int main( int argc, char ** argv )
     CHECK( term_status == ROCKETNET_STATUS_OK );
 
     printf( "token for client %llx, protocol id 0x%llx, address flags %d, expires %llu s after create, timeout %d s\n",
-            (unsigned long long) private_fields.client_id, (unsigned long long) signed_fields.protocol_id, signed_fields.address_flags,
-            (unsigned long long) ( signed_fields.expire_timestamp - signed_fields.create_timestamp ), signed_fields.timeout_seconds );
+            (unsigned long long) private_fields.client_id, (unsigned long long) token_fields.protocol_id, token_fields.address_flags,
+            (unsigned long long) ( token_fields.expire_timestamp - token_fields.create_timestamp ), token_fields.timeout_seconds );
     printf( "PASS\n" );
 
     return 0;

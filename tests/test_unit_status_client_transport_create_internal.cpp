@@ -208,52 +208,51 @@ static void test_client_transport_create_ex_reports_every_status()
     // signed fields directly at connect (no signature check until the server),
     // so the signed data is enough to reach C8 and C9.
 
-    struct rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    signed_fields.create_timestamp = 1;
-    signed_fields.expire_timestamp = 1ULL << 40;
-    signed_fields.timeout_seconds = 300;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
-    signed_fields.ipv4_address[0] = 127;
-    signed_fields.ipv4_address[1] = 0;
-    signed_fields.ipv4_address[2] = 0;
-    signed_fields.ipv4_address[3] = 1;
-    signed_fields.ipv4_address[4] = 0x40;
-    signed_fields.ipv4_address[5] = 0x9c;
-    memcpy( signed_fields.server_public_key, rocketnet_dev_server_public_key, ROCKETNET_KEY_BYTES );
+    struct rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
+    token_fields.create_timestamp = 1;
+    token_fields.expire_timestamp = 1ULL << 40;
+    token_fields.timeout_seconds = 300;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    token_fields.ipv4_address[0] = 127;
+    token_fields.ipv4_address[1] = 0;
+    token_fields.ipv4_address[2] = 0;
+    token_fields.ipv4_address[3] = 1;
+    token_fields.ipv4_address[4] = 0x40;
+    token_fields.ipv4_address[5] = 0x9c;
 
     {
         uint8_t good[ROCKETNET_CONNECT_TOKEN_BYTES];
         memset( good, 0, sizeof( good ) );
-        rocketnet_write_signed_connect_data( &signed_fields, good );
+        rocketnet_write_connect_data( &token_fields, good );
         memcpy( token, good, sizeof( good ) );
     }
 
     // C8: address_flags zero is an invalid connect token
     {
-        signed_fields.address_flags = 0;
+        token_fields.address_flags = 0;
 
         uint8_t bad[ROCKETNET_CONNECT_TOKEN_BYTES];
         memset( bad, 0, sizeof( bad ) );
-        rocketnet_write_signed_connect_data( &signed_fields, bad );
+        rocketnet_write_connect_data( &token_fields, bad );
         check_create_status( ROCKETNET_STATUS_INVALID_CONNECT_TOKEN, bad, &production, &state, &status );
-        signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+        token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
     }
 
     // C9: an expired token (create < expire <= current timestamp, so the token
     // passes the pre-checks and hits the expiry branch)
     {
-        signed_fields.create_timestamp = 1;
-        signed_fields.expire_timestamp = 2;
+        token_fields.create_timestamp = 1;
+        token_fields.expire_timestamp = 2;
 
         uint8_t expired[ROCKETNET_CONNECT_TOKEN_BYTES];
         memset( expired, 0, sizeof( expired ) );
-        rocketnet_write_signed_connect_data( &signed_fields, expired );
+        rocketnet_write_connect_data( &token_fields, expired );
         check_create_status( ROCKETNET_STATUS_CONNECT_TOKEN_EXPIRED, expired, &production, &state, &status );
-        signed_fields.create_timestamp = 1;
-        signed_fields.expire_timestamp = 1ULL << 40;
+        token_fields.create_timestamp = 1;
+        token_fields.expire_timestamp = 1ULL << 40;
     }
 
 #if !ROCKETNET_DEV

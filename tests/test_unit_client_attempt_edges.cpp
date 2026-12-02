@@ -58,18 +58,17 @@ struct attempt_edges_pair_t
 
 static void attempt_edges_mint( uint8_t * token_data, uint64_t create, uint64_t expire, int32_t timeout )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields.create_timestamp = create;
-    signed_fields.expire_timestamp = expire;
-    signed_fields.timeout_seconds = timeout;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    struct rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields.create_timestamp = create;
+    token_fields.expire_timestamp = expire;
+    token_fields.timeout_seconds = timeout;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
 
     const uint8_t server_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };   // 203.0.113.10:40000
-    memcpy( signed_fields.ipv4_address, server_address, 6 );
-    memcpy( signed_fields.server_public_key, rocketnet_test_server_public_key, 32 );
+    memcpy( token_fields.ipv4_address, server_address, 6 );
 
     struct rocketnet_connect_token_private_t private_fields;
     memset( &private_fields, 0, sizeof( private_fields ) );
@@ -79,7 +78,7 @@ static void attempt_edges_mint( uint8_t * token_data, uint64_t create, uint64_t 
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 
-    check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+    check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 }
 
 static void attempt_edges_mint_valid( uint8_t * token_data )
@@ -102,9 +101,8 @@ static struct attempt_edges_pair_t * attempt_edges_pair_create_answered( const d
     struct rocketnet_server_protocol_t * server = &pair->server;
     server->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
     memcpy( server->packet_filter, rocketnet_test_filter_value, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( server->backend_public_key, rocketnet_test_backend_public_key, 32 );
-    memcpy( server->server_public_key, rocketnet_test_server_public_key, 32 );
-    memcpy( server->server_secret_key, rocketnet_test_server_secret_key, 32 );
+    memcpy( server->server_key, rocketnet_test_server_key, 32 );
+    memcpy( server->server_key_id, rocketnet_test_server_key_id, 8 );
     check( rocketnet_address_parse( &server->advertised_ipv4, "203.0.113.10:40000" ) );
     memcpy( server->cookie_key, rocketnet_test_cookie_key, 32 );
     server->cookie_lifetime_seconds = 3;
@@ -284,12 +282,12 @@ REGISTER_UNIT_TEST( test_client_token_with_create_equal_to_expire_is_valid );
 
 static void test_client_token_zero_pad_refused_with_zero()
 {
-    const int outer_pad_offset = ROCKETNET_SIGNED_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES + 2 * ROCKETNET_KEY_BYTES;
-    const int signed_pad_offset = ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES;
+    const int outer_pad_offset = ROCKETNET_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES + 2 * ROCKETNET_KEY_BYTES;
+    const int signed_pad_offset = ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES;
     check( outer_pad_offset < ROCKETNET_CONNECT_TOKEN_BYTES );
-    check( signed_pad_offset < ROCKETNET_SIGNED_CONNECT_DATA_BYTES );
+    check( signed_pad_offset < ROCKETNET_CONNECT_DATA_BYTES );
 
-    const int offsets[2] = { ROCKETNET_CONNECT_TOKEN_BYTES - 1, ROCKETNET_SIGNED_CONNECT_DATA_BYTES - 1 };
+    const int offsets[2] = { ROCKETNET_CONNECT_TOKEN_BYTES - 1, ROCKETNET_CONNECT_DATA_BYTES - 1 };
 
     for ( int i = 0; i < 2; i++ )
     {
@@ -323,7 +321,7 @@ static void test_client_failed_reconnect_wipes_the_token()
         check( rocketnet_client_protocol_connect( &c->client, token_data, 1000.0 + i, ROCKETNET_TEST_CREATE_TS ) == 0 );
         check( c->client.state == ROCKETNET_CLIENT_TRANSPORT_STATE_INVALID_CONNECT_TOKEN );
         check( sodium_is_zero( (const unsigned char *) &c->client.token, sizeof( c->client.token ) ) == 1 );
-        check( sodium_is_zero( (const unsigned char *) &c->client.signed_fields, sizeof( c->client.signed_fields ) ) == 1 );
+        check( sodium_is_zero( (const unsigned char *) &c->client.token_fields, sizeof( c->client.token_fields ) ) == 1 );
     }
 
     // the same for an expired token, read and then refused

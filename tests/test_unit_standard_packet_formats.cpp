@@ -73,7 +73,7 @@ static int standard_packet_formats_generate( const char * id, uint8_t * out, int
     uint8_t handshake_s2c[ROCKETNET_KEY_BYTES];
     uint8_t session_c2s[ROCKETNET_KEY_BYTES];
     uint8_t session_s2c[ROCKETNET_KEY_BYTES];
-    uint8_t signed_data[ROCKETNET_SIGNED_CONNECT_DATA_BYTES];
+    uint8_t signed_data[ROCKETNET_CONNECT_DATA_BYTES];
     uint8_t signature[ROCKETNET_SIGNATURE_BYTES];
     uint8_t cookie_mac[ROCKETNET_COOKIE_MAC_BYTES];
 
@@ -93,7 +93,7 @@ static int standard_packet_formats_generate( const char * id, uint8_t * out, int
         session_s2c[i] = (uint8_t) ( 0xc0 + i );
     }
 
-    for ( int i = 0; i < ROCKETNET_SIGNED_CONNECT_DATA_BYTES; i++ )
+    for ( int i = 0; i < ROCKETNET_CONNECT_DATA_BYTES; i++ )
     {
         signed_data[i] = (uint8_t) i;
     }

@@ -64,7 +64,7 @@ static void test_dev_keys_refused_in_production()
     {
         struct rocketnet_server_transport_config_t config;
         production_config( &config );
-        memcpy( config.backend_public_key, rocketnet_dev_backend_public_key, 32 );
+        memcpy( config.server_key, rocketnet_dev_server_key, 32 );
         int status = -1;
         check( dev_keys_refused( rocketnet_server_transport_create_current_internal( NULL, "127.0.0.1:12345", &config, 1000.0, &status ) ) );
         check( status == ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION );
@@ -75,7 +75,6 @@ static void test_dev_keys_refused_in_production()
     {
         struct rocketnet_server_transport_config_t config;
         production_config( &config );
-        memcpy( config.server_public_key, rocketnet_dev_server_public_key, 32 );
         int status = -1;
         check( dev_keys_refused( rocketnet_server_transport_create_current_internal( NULL, "127.0.0.1:12345", &config, 1000.0, &status ) ) );
         check( status == ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION );
@@ -139,11 +138,10 @@ static void test_dev_keys_refusal_leaves_nothing_live()
             production_config( &config );
             if ( keys & 1 )
             {
-                memcpy( config.backend_public_key, rocketnet_dev_backend_public_key, 32 );
+                memcpy( config.server_key, rocketnet_dev_server_key, 32 );
             }
             if ( keys & 2 )
             {
-                memcpy( config.server_public_key, rocketnet_dev_server_public_key, 32 );
             }
 
             const int live = state.live;

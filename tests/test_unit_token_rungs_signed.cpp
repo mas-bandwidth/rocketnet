@@ -32,7 +32,7 @@ static void test_token_rung_address_flags_signed_tokens()
     for ( int i = 0; i < 4; i++ )
     {
         signed_token_spec_default( &spec, 1 );
-        spec.signed_fields.address_flags = flags[i];
+        spec.token_fields.address_flags = flags[i];
         signed_token_expect_refused( &spec, ROCKETNET_COUNTER_CONNECTION_REQUEST_BAD_ADDRESS_FLAGS );
     }
 }
@@ -81,12 +81,12 @@ static void test_token_rung_server_key_signed_tokens()
 
     struct signed_token_spec_t spec;
     signed_token_spec_default( &spec, 3 );
-    memcpy( spec.signed_fields.server_public_key, other_public, 32 );
+    memcpy( spec.token_fields.server_public_key, other_public, 32 );
     signed_token_expect_refused( &spec, ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_SERVER_KEY );
     signed_token_expect_refused_unworked( &spec, ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_SERVER_KEY );
 
     signed_token_spec_default( &spec, 3 );
-    memcpy( spec.signed_fields.server_public_key, other_public, 32 );
+    memcpy( spec.token_fields.server_public_key, other_public, 32 );
     spec.seal_key = rocketnet_test_server_public_key;
     signed_token_expect_refused( &spec, ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_SERVER_KEY );
     signed_token_expect_refused_unworked( &spec, ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_SERVER_KEY );
@@ -105,23 +105,23 @@ static void test_token_rung_private_pad_signed_token()
     struct signed_token_spec_t spec;
     signed_token_spec_default( &spec, 4 );
 
-    uint8_t signed_connect_data[ROCKETNET_SIGNED_CONNECT_DATA_BYTES];
+    uint8_t connect_data[ROCKETNET_CONNECT_DATA_BYTES];
     uint8_t signature[ROCKETNET_SIGNATURE_BYTES];
-    signed_token_mint( &spec, signed_connect_data, signature );
+    signed_token_mint( &spec, connect_data, signature );
 
     struct rocketnet_connect_token_private_t opened;
     memset( &opened, 0, sizeof( opened ) );
-    check( rocketnet_open_connect_token_private( &opened, signed_connect_data, rocketnet_test_server_public_key, rocketnet_test_server_secret_key ) == 1 );
+    check( rocketnet_open_connect_token_private( &opened, connect_data, rocketnet_test_server_public_key, rocketnet_test_server_secret_key ) == 1 );
     check( opened.client_id == 4 );
     check( opened.expire_timestamp == ROCKETNET_TEST_EXPIRE_TS );
 
     spec.private_pad_index = SIGNED_TOKEN_PRIVATE_PAD_BYTES / 2;
     spec.private_pad_value = 0x80;
-    signed_token_mint( &spec, signed_connect_data, signature );
-    check( rocketnet_verify_signed_connect_data( signed_connect_data, signature, rocketnet_test_backend_public_key ) == 1 );
+    signed_token_mint( &spec, connect_data, signature );
+    check( rocketnet_verify_signed_connect_data( connect_data, signature, rocketnet_test_backend_public_key ) == 1 );
 
     memset( &opened, 0x5a, sizeof( opened ) );
-    check( rocketnet_open_connect_token_private( &opened, signed_connect_data, rocketnet_test_server_public_key, rocketnet_test_server_secret_key ) == 0 );
+    check( rocketnet_open_connect_token_private( &opened, connect_data, rocketnet_test_server_public_key, rocketnet_test_server_secret_key ) == 0 );
     check( opened.client_id == 0x5a5a5a5a5a5a5a5aULL );
 
     signed_token_expect_refused( &spec, ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK );
@@ -139,18 +139,18 @@ static void test_token_rung_sealed_expire_signed_tokens()
     struct signed_token_spec_t spec;
     signed_token_spec_default( &spec, 5 );
 
-    uint8_t signed_connect_data[ROCKETNET_SIGNED_CONNECT_DATA_BYTES];
+    uint8_t connect_data[ROCKETNET_CONNECT_DATA_BYTES];
     uint8_t signature[ROCKETNET_SIGNATURE_BYTES];
-    signed_token_mint( &spec, signed_connect_data, signature );
+    signed_token_mint( &spec, connect_data, signature );
 
     struct rocketnet_connect_token_private_t fields = spec.private_fields;
-    check( rocketnet_connect_token_private_consistent( &fields, signed_connect_data ) == 1 );
+    check( rocketnet_connect_token_private_consistent( &fields, connect_data ) == 1 );
 
     const uint64_t sealed_expire[3] = { ROCKETNET_TEST_EXPIRE_TS + 1, ROCKETNET_TEST_EXPIRE_TS - 1, ROCKETNET_TEST_EXPIRE_TS ^ ( 1ULL << 63 ) };
     for ( int i = 0; i < 3; i++ )
     {
         fields.expire_timestamp = sealed_expire[i];
-        check( rocketnet_connect_token_private_consistent( &fields, signed_connect_data ) == 0 );
+        check( rocketnet_connect_token_private_consistent( &fields, connect_data ) == 0 );
     }
 
     signed_token_spec_default( &spec, 5 );

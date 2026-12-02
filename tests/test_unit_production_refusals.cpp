@@ -37,21 +37,21 @@ static const uint8_t production_filter[ROCKETNET_PACKET_FILTER_BYTES] = { 0x5A, 
 
 static void production_token( uint8_t * token, const uint8_t * server_key )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = 1;
-    signed_fields.create_timestamp = 1000;
-    signed_fields.expire_timestamp = 1ULL << 40;
-    signed_fields.timeout_seconds = 300;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
-    signed_fields.ipv4_address[0] = 127;
-    signed_fields.ipv4_address[3] = 1;
-    signed_fields.ipv4_address[4] = 0x40;
-    signed_fields.ipv4_address[5] = 0x9c;
-    memcpy( signed_fields.server_public_key, server_key, ROCKETNET_KEY_BYTES );
+    struct rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = 1;
+    token_fields.create_timestamp = 1000;
+    token_fields.expire_timestamp = 1ULL << 40;
+    token_fields.timeout_seconds = 300;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    token_fields.ipv4_address[0] = 127;
+    token_fields.ipv4_address[3] = 1;
+    token_fields.ipv4_address[4] = 0x40;
+    token_fields.ipv4_address[5] = 0x9c;
+    memcpy( token_fields.server_public_key, server_key, ROCKETNET_KEY_BYTES );
     memset( token, 0, ROCKETNET_CONNECT_TOKEN_BYTES );
-    rocketnet_write_signed_connect_data( &signed_fields, token );
+    rocketnet_write_connect_data( &token_fields, token );
 }
 
 // Public connect with a complete token string. Every caller here expects the

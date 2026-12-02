@@ -99,7 +99,7 @@ replaying `tf` is the on-path attacker of STANDARD.md's replay paragraph.
   (the server config's `handshakes_per_update`, 1 through 1024, default
   16, checked in the request path before any asymmetric work) and the
   failed-verify budget with its 64 table slots
-  (`ROCKETNET_SIGNATURE_VERIFY_TABLE_SLOTS`).
+  (`ROCKETNET_TOKEN_VERIFY_TABLE_SLOTS`).
 
 ## Invariants
 
@@ -175,8 +175,8 @@ replaying `tf` is the on-path attacker of STANDARD.md's replay paragraph.
 
 ## The failed-signature budget under a flood (FloodSpec)
 
-`FloodSpec` models `rocketnet_signature_verify_budget_allow`,
-`rocketnet_signature_verify_budget_record_failure` and the window decay
+`FloodSpec` models `rocketnet_token_verify_budget_allow`,
+`rocketnet_token_verify_budget_record_failure` and the window decay
 they both run first (`sdk/rocketnet_server_protocol.cpp`): two forgers
 against one table slot and a budget of two spend the budget and fill
 the table while one honest client connects. The flood clock `fclock`

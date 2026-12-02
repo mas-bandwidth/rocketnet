@@ -88,25 +88,24 @@ static int rocketnet_fuzz_connect_generate_seed_dir( const char * directory );
 // [0,448) is covered by the signature (signed data then the signature itself),
 // [448,576) is the clear session keys and the pad, outside it
 
-#define FUZZ_TOKEN_COVERED_BYTES  ( ROCKETNET_SIGNED_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES )
+#define FUZZ_TOKEN_COVERED_BYTES  ( ROCKETNET_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES )
 
 static void rocketnet_fuzz_build_base_token()
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
+    memset( &token_fields, 0, sizeof( token_fields ) );
     memset( &private_fields, 0, sizeof( private_fields ) );
 
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    signed_fields.create_timestamp = ROCKETNET_TEST_CREATE_TS;
-    signed_fields.expire_timestamp = ROCKETNET_TEST_CREATE_TS + 300;
-    signed_fields.timeout_seconds = 10;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
+    token_fields.create_timestamp = ROCKETNET_TEST_CREATE_TS;
+    token_fields.expire_timestamp = ROCKETNET_TEST_CREATE_TS + 300;
+    token_fields.timeout_seconds = 10;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
 
     const uint8_t server_address_bytes[6] = { 203, 0, 113, 10, 0x40, 0x9c };
-    memcpy( signed_fields.ipv4_address, server_address_bytes, 6 );
-    memcpy( signed_fields.server_public_key, rocketnet_dev_server_public_key, 32 );
+    memcpy( token_fields.ipv4_address, server_address_bytes, 6 );
 
     private_fields.client_id = 1;
 
@@ -121,8 +120,7 @@ static void rocketnet_fuzz_build_base_token()
         private_fields.user_data[i] = (uint8_t) i;
     }
 
-    if ( !rocketnet_write_connect_token( &signed_fields, &private_fields,
-                                         rocketnet_dev_backend_secret_key,
+    if ( !rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_dev_server_key,
                                          rocketnet_fuzz_base_token ) )
     {
         abort();
@@ -138,7 +136,7 @@ static void rocketnet_fuzz_token_checks( const uint8_t * token_data, int touched
     struct rocketnet_connect_token_t token;
     rocketnet_read_connect_token( &token, token_data );
 
-    const int verified = rocketnet_verify_signed_connect_data( token.signed_connect_data,
+    const int verified = rocketnet_verify_signed_connect_data( token.connect_data,
                                                                token.signature,
                                                                rocketnet_dev_backend_public_key );
 
@@ -174,7 +172,7 @@ static void rocketnet_fuzz_token_checks( const uint8_t * token_data, int touched
     {
         struct rocketnet_connect_token_private_t private_fields;
         const int opened = rocketnet_open_connect_token_private( &private_fields,
-                                                                 token.signed_connect_data,
+                                                                 token.connect_data,
                                                                  rocketnet_dev_server_public_key,
                                                                  rocketnet_dev_server_secret_key );
 
@@ -194,14 +192,14 @@ static void rocketnet_fuzz_token_checks( const uint8_t * token_data, int touched
                 abort();
             }
 
-            if ( !rocketnet_connect_token_private_consistent( &private_fields, token.signed_connect_data ) )
+            if ( !rocketnet_connect_token_private_consistent( &private_fields, token.connect_data ) )
             {
                 abort();
             }
         }
         else if ( opened )
         {
-            if ( !rocketnet_connect_token_private_consistent( &private_fields, token.signed_connect_data ) )
+            if ( !rocketnet_connect_token_private_consistent( &private_fields, token.connect_data ) )
             {
                 abort();
             }
@@ -212,13 +210,13 @@ static void rocketnet_fuzz_token_checks( const uint8_t * token_data, int touched
     // computable for any buffer
 
     uint8_t identifier[ROCKETNET_TOKEN_IDENTIFIER_BYTES];
-    rocketnet_connect_token_identifier( identifier, token.signed_connect_data );
+    rocketnet_connect_token_identifier( identifier, token.connect_data );
 
     // the layout readers on their own: pure offset arithmetic over fixed
     // buffers, obliged to survive anything
 
-    struct rocketnet_signed_connect_data_t signed_out;
-    rocketnet_read_signed_connect_data( &signed_out, token.signed_connect_data );
+    struct rocketnet_connect_data_t signed_out;
+    rocketnet_read_connect_data( &signed_out, token.connect_data );
 
     struct rocketnet_connect_token_private_t private_out;
     rocketnet_read_connect_token_private( &private_out, token_data );
@@ -247,48 +245,48 @@ static void rocketnet_fuzz_client_connect( const uint8_t * token_data, uint64_t 
     // the fields the client's pre-send checks branch on, read the same way the
     // protocol reads them, so the type bits track the branches the parser takes
 
-    struct rocketnet_signed_connect_data_t signed_fields;
-    rocketnet_read_signed_connect_data( &signed_fields, token_data );
+    struct rocketnet_connect_data_t token_fields;
+    rocketnet_read_connect_data( &token_fields, token_data );
 
-    const uint8_t flags = signed_fields.address_flags;
+    const uint8_t flags = token_fields.address_flags;
     if ( flags == 0 || ( flags & ~( ROCKETNET_ADDRESS_FLAG_IPV4 | ROCKETNET_ADDRESS_FLAG_IPV6 ) ) != 0 )
     {
         rocketnet_fuzz_connect_coverage |= ROCKETNET_FUZZ_CONNECT_CLIENT_FLAGS;
     }
 
-    if ( signed_fields.create_timestamp > signed_fields.expire_timestamp )
+    if ( token_fields.create_timestamp > token_fields.expire_timestamp )
     {
         rocketnet_fuzz_connect_coverage |= ROCKETNET_FUZZ_CONNECT_CLIENT_WINDOW;
     }
 
-    if ( signed_fields.version != ROCKETNET_WIRE_VERSION )
+    if ( token_fields.version != ROCKETNET_WIRE_VERSION )
     {
         rocketnet_fuzz_connect_coverage |= ROCKETNET_FUZZ_CONNECT_CLIENT_VERSION;
     }
 
     const int connected = rocketnet_client_protocol_connect( &client, token_data, 100.0, current_timestamp );
 
-    const int outer_pad_offset = ROCKETNET_SIGNED_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES + 2 * ROCKETNET_KEY_BYTES;
-    const int signed_pad_offset = ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES;
+    const int outer_pad_offset = ROCKETNET_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES + 2 * ROCKETNET_KEY_BYTES;
+    const int signed_pad_offset = ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES;
     bool pads_zero = true;
     for ( int i = outer_pad_offset; i < ROCKETNET_CONNECT_TOKEN_BYTES; i++ )
     {
         pads_zero = pads_zero && token_data[i] == 0;
     }
-    for ( int i = signed_pad_offset; i < ROCKETNET_SIGNED_CONNECT_DATA_BYTES; i++ )
+    for ( int i = signed_pad_offset; i < ROCKETNET_CONNECT_DATA_BYTES; i++ )
     {
         pads_zero = pads_zero && token_data[i] == 0;
     }
     const bool fields_valid = flags != 0 && ( flags & ~( ROCKETNET_ADDRESS_FLAG_IPV4 | ROCKETNET_ADDRESS_FLAG_IPV6 ) ) == 0 &&
-                              signed_fields.create_timestamp <= signed_fields.expire_timestamp &&
-                              signed_fields.timeout_seconds > 0 &&
-                              signed_fields.version == ROCKETNET_WIRE_VERSION;
+                              token_fields.create_timestamp <= token_fields.expire_timestamp &&
+                              token_fields.timeout_seconds > 0 &&
+                              token_fields.version == ROCKETNET_WIRE_VERSION;
     int expected = ROCKETNET_CLIENT_TRANSPORT_STATE_REQUESTING_COOKIE;
     if ( !pads_zero || !fields_valid )
     {
         expected = ROCKETNET_CLIENT_TRANSPORT_STATE_INVALID_CONNECT_TOKEN;
     }
-    else if ( signed_fields.expire_timestamp <= current_timestamp )
+    else if ( token_fields.expire_timestamp <= current_timestamp )
     {
         expected = ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECT_TOKEN_EXPIRED;
     }
@@ -503,17 +501,17 @@ static void rocketnet_fuzz_connect_write_u64( uint8_t * output, uint64_t value )
 
 static void rocketnet_fuzz_connect_fill_header( uint8_t * token, uint32_t version, uint8_t flags, uint64_t create, uint64_t expire, uint32_t timeout )
 {
-    rocketnet_fuzz_connect_write_u32( token + ROCKETNET_SIGNED_OFFSET_VERSION, version );
-    rocketnet_fuzz_connect_write_u64( token + ROCKETNET_SIGNED_OFFSET_PROTOCOL_ID, ROCKETNET_DEV_PROTOCOL_ID );
-    rocketnet_fuzz_connect_write_u64( token + ROCKETNET_SIGNED_OFFSET_CREATE, create );
-    rocketnet_fuzz_connect_write_u64( token + ROCKETNET_SIGNED_OFFSET_EXPIRE, expire );
-    rocketnet_fuzz_connect_write_u32( token + ROCKETNET_SIGNED_OFFSET_TIMEOUT, timeout );
-    token[ROCKETNET_SIGNED_OFFSET_ADDRESS_FLAGS] = flags;
+    rocketnet_fuzz_connect_write_u32( token + ROCKETNET_CONNECT_DATA_OFFSET_VERSION, version );
+    rocketnet_fuzz_connect_write_u64( token + ROCKETNET_CONNECT_DATA_OFFSET_PROTOCOL_ID, ROCKETNET_DEV_PROTOCOL_ID );
+    rocketnet_fuzz_connect_write_u64( token + ROCKETNET_CONNECT_DATA_OFFSET_CREATE, create );
+    rocketnet_fuzz_connect_write_u64( token + ROCKETNET_CONNECT_DATA_OFFSET_EXPIRE, expire );
+    rocketnet_fuzz_connect_write_u32( token + ROCKETNET_CONNECT_DATA_OFFSET_TIMEOUT, timeout );
+    token[ROCKETNET_CONNECT_DATA_OFFSET_ADDRESS_FLAGS] = flags;
 }
 
 static void rocketnet_fuzz_connect_mint_token( uint8_t address_flags, int ipv6, uint8_t * out )
 {
-    struct rocketnet_signed_connect_data_t sf;
+    struct rocketnet_connect_data_t sf;
     struct rocketnet_connect_token_private_t pf;
     memset( &sf, 0, sizeof( sf ) );
     memset( &pf, 0, sizeof( pf ) );
@@ -535,7 +533,6 @@ static void rocketnet_fuzz_connect_mint_token( uint8_t address_flags, int ipv6, 
         memcpy( sf.ipv4_address, v4, 6 );
     }
 
-    memcpy( sf.server_public_key, rocketnet_dev_server_public_key, ROCKETNET_KEY_BYTES );
     pf.client_id = 1;
 
     for ( int i = 0; i < ROCKETNET_KEY_BYTES; i++ )

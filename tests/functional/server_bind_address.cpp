@@ -419,7 +419,7 @@ static enum rocketnet_status_t bind_dual_stack_start( const char * transport, un
 #if ROCKETNET_DEV
     // the both-families case connects with development tokens
     config.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    memcpy( config.backend_public_key, rocketnet_dev_backend_public_key, sizeof( config.backend_public_key ) );
+    memcpy( config.server_key, rocketnet_dev_server_key, 32 );
 #else // #if ROCKETNET_DEV
     // a production library refuses the published development keys
     uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];

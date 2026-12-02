@@ -15,7 +15,7 @@
 //   0 = the decrypted private block (ROCKETNET_PRIVATE_BLOCK_BYTES): read,
 //       then checked for consistency against a signed-data layout taken
 //       from the bytes after it
-//   1 = the signed connect data layout (ROCKETNET_SIGNED_CONNECT_DATA_BYTES):
+//   1 = the signed connect data layout (ROCKETNET_CONNECT_DATA_BYTES):
 //       read
 //   2 = a token MINTED with the published development keys from fuzz-chosen
 //       signed and private fields, carried in a real connection request
@@ -80,10 +80,10 @@ static void rocketnet_fuzz_require( bool condition, const char * property )
 // its zero padding
 #define FUZZ_PRIVATE_FIELD_BYTES ( 3 * 8 + 2 * ROCKETNET_KEY_BYTES + ROCKETNET_USER_DATA_BYTES )
 // and the signed writer's
-#define FUZZ_SIGNED_FIELD_BYTES ( ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES )
+#define FUZZ_SIGNED_FIELD_BYTES ( ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES )
 
 static_assert( FUZZ_PRIVATE_FIELD_BYTES <= ROCKETNET_PRIVATE_BLOCK_BYTES, "the private fields fit the block" );
-static_assert( FUZZ_SIGNED_FIELD_BYTES <= ROCKETNET_SIGNED_CONNECT_DATA_BYTES, "the signed fields fit the region" );
+static_assert( FUZZ_SIGNED_FIELD_BYTES <= ROCKETNET_CONNECT_DATA_BYTES, "the signed fields fit the region" );
 
 #define FUZZ_NOW ( ROCKETNET_TEST_CREATE_TS + 100 )
 
@@ -125,7 +125,7 @@ static void fuzz_private_layout( const uint8_t * data, size_t size )
 {
     size_t pos = 0;
     static uint8_t block[ROCKETNET_PRIVATE_BLOCK_BYTES];
-    static uint8_t signed_data[ROCKETNET_SIGNED_CONNECT_DATA_BYTES];
+    static uint8_t signed_data[ROCKETNET_CONNECT_DATA_BYTES];
     fuzz_take( data, size, &pos, block, sizeof( block ) );
     fuzz_take( data, size, &pos, signed_data, sizeof( signed_data ) );
 
@@ -139,11 +139,11 @@ static void fuzz_private_layout( const uint8_t * data, size_t size )
     rocketnet_fuzz_require( fuzz_all_zero( rewritten + FUZZ_PRIVATE_FIELD_BYTES, ROCKETNET_PRIVATE_BLOCK_BYTES - FUZZ_PRIVATE_FIELD_BYTES ),
                             "private block writer zero-fills its padding" );
 
-    struct rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    rocketnet_read_signed_connect_data( &signed_fields, signed_data );
+    struct rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    rocketnet_read_connect_data( &token_fields, signed_data );
 
-    const bool expected = fields.protocol_id == signed_fields.protocol_id && fields.expire_timestamp == signed_fields.expire_timestamp;
+    const bool expected = fields.protocol_id == token_fields.protocol_id && fields.expire_timestamp == token_fields.expire_timestamp;
     rocketnet_fuzz_require( ( rocketnet_connect_token_private_consistent( &fields, signed_data ) != 0 ) == expected,
                             "consistency is exactly protocol id and expire equal" );
 }
@@ -151,17 +151,17 @@ static void fuzz_private_layout( const uint8_t * data, size_t size )
 static void fuzz_signed_layout( const uint8_t * data, size_t size )
 {
     size_t pos = 0;
-    static uint8_t signed_data[ROCKETNET_SIGNED_CONNECT_DATA_BYTES];
+    static uint8_t signed_data[ROCKETNET_CONNECT_DATA_BYTES];
     fuzz_take( data, size, &pos, signed_data, sizeof( signed_data ) );
 
-    struct rocketnet_signed_connect_data_t fields;
+    struct rocketnet_connect_data_t fields;
     memset( &fields, 0, sizeof( fields ) );
-    rocketnet_read_signed_connect_data( &fields, signed_data );
+    rocketnet_read_connect_data( &fields, signed_data );
 
-    static uint8_t rewritten[ROCKETNET_SIGNED_CONNECT_DATA_BYTES];
-    rocketnet_write_signed_connect_data( &fields, rewritten );
+    static uint8_t rewritten[ROCKETNET_CONNECT_DATA_BYTES];
+    rocketnet_write_connect_data( &fields, rewritten );
     rocketnet_fuzz_require( memcmp( rewritten, signed_data, FUZZ_SIGNED_FIELD_BYTES ) == 0, "signed data write(read) reproduces its fields" );
-    rocketnet_fuzz_require( fuzz_all_zero( rewritten + FUZZ_SIGNED_FIELD_BYTES, ROCKETNET_SIGNED_CONNECT_DATA_BYTES - FUZZ_SIGNED_FIELD_BYTES ),
+    rocketnet_fuzz_require( fuzz_all_zero( rewritten + FUZZ_SIGNED_FIELD_BYTES, ROCKETNET_CONNECT_DATA_BYTES - FUZZ_SIGNED_FIELD_BYTES ),
                             "signed data writer zero-fills its padding" );
 }
 
@@ -185,9 +185,7 @@ static void fuzz_server_create( struct fuzz_server_t * server )
     p->protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
     p->send_rate = 10.0;
     memcpy( p->packet_filter, fuzz_filter, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( p->backend_public_key, rocketnet_dev_backend_public_key, ROCKETNET_KEY_BYTES );
-    memcpy( p->server_public_key, rocketnet_dev_server_public_key, ROCKETNET_KEY_BYTES );
-    memcpy( p->server_secret_key, rocketnet_dev_server_secret_key, ROCKETNET_KEY_BYTES );
+    memcpy( p->server_key, rocketnet_dev_server_key, 32 );
     rocketnet_address_parse( &p->advertised_ipv4, "203.0.113.10:40000" );
 
     for ( int i = 0; i < ROCKETNET_COOKIE_KEY_BYTES; i++ )
@@ -272,9 +270,9 @@ static int fuzz_checks( struct fuzz_server_t * server, const uint8_t * signed_da
 
 static void fuzz_acceptance_implies( const uint8_t * signed_data, const struct fuzz_server_t * server )
 {
-    struct rocketnet_signed_connect_data_t f;
+    struct rocketnet_connect_data_t f;
     memset( &f, 0, sizeof( f ) );
-    rocketnet_read_signed_connect_data( &f, signed_data );
+    rocketnet_read_connect_data( &f, signed_data );
     rocketnet_fuzz_require( f.version == ROCKETNET_WIRE_VERSION, "an accepted token carries the wire version" );
     rocketnet_fuzz_require( f.protocol_id == server->protocol.protocol_id, "an accepted token names this protocol" );
     rocketnet_fuzz_require( f.expire_timestamp > FUZZ_NOW, "an accepted token has not expired" );
@@ -308,7 +306,7 @@ static void fuzz_minted( const uint8_t * data, size_t size )
 
     r += 32;
 
-    struct rocketnet_signed_connect_data_t sf;
+    struct rocketnet_connect_data_t sf;
     struct rocketnet_connect_token_private_t pf;
     memset( &sf, 0, sizeof( sf ) );
     memset( &pf, 0, sizeof( pf ) );
@@ -331,7 +329,6 @@ static void fuzz_minted( const uint8_t * data, size_t size )
         sf.ipv6_address[i] = r[7 + i];
     }
 
-    memcpy( sf.server_public_key, rocketnet_dev_server_public_key, ROCKETNET_KEY_BYTES );
     sf.server_public_key[0] ^= (uint8_t) ( r[25] & r[26] & 1 );     // rarely, another server's token
     pf.client_id = x[0] ^ x[1];
 
@@ -358,9 +355,9 @@ static void fuzz_minted( const uint8_t * data, size_t size )
 
     struct fuzz_server_t server;
     fuzz_server_create( &server );
-    if ( fuzz_checks( &server, ct.signed_connect_data, ct.signature ) == ROCKETNET_SERVER_PROCESS_SEND_CHALLENGE )
+    if ( fuzz_checks( &server, ct.connect_data, ct.signature ) == ROCKETNET_SERVER_PROCESS_SEND_CHALLENGE )
     {
-        fuzz_acceptance_implies( ct.signed_connect_data, &server );
+        fuzz_acceptance_implies( ct.connect_data, &server );
     }
 
     fuzz_server_destroy( &server );
@@ -370,7 +367,7 @@ static void fuzz_minted( const uint8_t * data, size_t size )
 static void fuzz_raw_signed( const uint8_t * data, size_t size )
 {
     size_t pos = 0;
-    static uint8_t signed_data[ROCKETNET_SIGNED_CONNECT_DATA_BYTES];
+    static uint8_t signed_data[ROCKETNET_CONNECT_DATA_BYTES];
     static uint8_t block[ROCKETNET_PRIVATE_BLOCK_BYTES];
     fuzz_take( data, size, &pos, signed_data, sizeof( signed_data ) );
     fuzz_take( data, size, &pos, block, sizeof( block ) );
@@ -378,14 +375,14 @@ static void fuzz_raw_signed( const uint8_t * data, size_t size )
     // the server key the box seals to is the one the signed data names, so a
     // token for another key is still sealed consistently with itself
 
-    const uint8_t * seal_key = signed_data + ROCKETNET_SIGNED_OFFSET_SERVER_KEY;
-    if ( crypto_box_seal( signed_data + ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK, block, ROCKETNET_PRIVATE_BLOCK_BYTES, seal_key ) != 0 )
+    const uint8_t * seal_key = signed_data + ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID;
+    if ( crypto_box_seal( signed_data + ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK, block, ROCKETNET_PRIVATE_BLOCK_BYTES, seal_key ) != 0 )
     {
         return;
     }
 
     uint8_t signature[ROCKETNET_SIGNATURE_BYTES];
-    if ( crypto_sign_detached( signature, NULL, signed_data, ROCKETNET_SIGNED_CONNECT_DATA_BYTES, rocketnet_dev_backend_secret_key ) != 0 )
+    if ( crypto_sign_detached( signature, NULL, signed_data, ROCKETNET_CONNECT_DATA_BYTES, rocketnet_dev_backend_secret_key ) != 0 )
     {
         abort();
     }
@@ -446,7 +443,7 @@ static void fuzz_write_seed( const char * dir, const char * name, uint8_t select
 
 static void fuzz_write_seeds( const char * dir )
 {
-    struct rocketnet_signed_connect_data_t sf;
+    struct rocketnet_connect_data_t sf;
     struct rocketnet_connect_token_private_t pf;
     memset( &sf, 0, sizeof( sf ) );
     memset( &pf, 0, sizeof( pf ) );
@@ -459,7 +456,6 @@ static void fuzz_write_seeds( const char * dir )
 
     const uint8_t advertised[6] = { 203, 0, 113, 10, 0x40, 0x9c };
     memcpy( sf.ipv4_address, advertised, 6 );
-    memcpy( sf.server_public_key, rocketnet_dev_server_public_key, ROCKETNET_KEY_BYTES );
     pf.client_id = 7;
     pf.protocol_id = sf.protocol_id;
     pf.expire_timestamp = sf.expire_timestamp;
@@ -485,10 +481,10 @@ static void fuzz_write_seeds( const char * dir )
     uint8_t block[ROCKETNET_PRIVATE_BLOCK_BYTES];
     rocketnet_write_connect_token_private( &pf, block );
 
-    fuzz_write_seed( dir, "private_minted_block", 0, block, sizeof( block ), token, ROCKETNET_SIGNED_CONNECT_DATA_BYTES );
-    fuzz_write_seed( dir, "signed_minted_data", 1, token, ROCKETNET_SIGNED_CONNECT_DATA_BYTES, NULL, 0 );
+    fuzz_write_seed( dir, "private_minted_block", 0, block, sizeof( block ), token, ROCKETNET_CONNECT_DATA_BYTES );
+    fuzz_write_seed( dir, "signed_minted_data", 1, token, ROCKETNET_CONNECT_DATA_BYTES, NULL, 0 );
     fuzz_write_seed( dir, "minted_accepted_defaults", 2, NULL, 0, NULL, 0 );
-    fuzz_write_seed( dir, "raw_signed_minted", 3, token, ROCKETNET_SIGNED_CONNECT_DATA_BYTES, block, sizeof( block ) );
+    fuzz_write_seed( dir, "raw_signed_minted", 3, token, ROCKETNET_CONNECT_DATA_BYTES, block, sizeof( block ) );
 }
 
 extern "C" int LLVMFuzzerInitialize( int * argc, char *** argv )

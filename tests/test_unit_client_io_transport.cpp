@@ -44,23 +44,22 @@ static double client_io_transport_time( void * context )
 
 static void client_io_transport_token( uint8_t * token )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    signed_fields.create_timestamp = 1;
-    signed_fields.expire_timestamp = 1ULL << 40;
-    signed_fields.timeout_seconds = 300;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
-    signed_fields.ipv4_address[0] = 127;
-    signed_fields.ipv4_address[1] = 0;
-    signed_fields.ipv4_address[2] = 0;
-    signed_fields.ipv4_address[3] = 1;
-    signed_fields.ipv4_address[4] = 0x40;
-    signed_fields.ipv4_address[5] = 0x9c;
-    memcpy( signed_fields.server_public_key, rocketnet_dev_server_public_key, ROCKETNET_KEY_BYTES );
+    struct rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
+    token_fields.create_timestamp = 1;
+    token_fields.expire_timestamp = 1ULL << 40;
+    token_fields.timeout_seconds = 300;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    token_fields.ipv4_address[0] = 127;
+    token_fields.ipv4_address[1] = 0;
+    token_fields.ipv4_address[2] = 0;
+    token_fields.ipv4_address[3] = 1;
+    token_fields.ipv4_address[4] = 0x40;
+    token_fields.ipv4_address[5] = 0x9c;
     memset( token, 0, ROCKETNET_CONNECT_TOKEN_BYTES );
-    rocketnet_write_signed_connect_data( &signed_fields, token );
+    rocketnet_write_connect_data( &token_fields, token );
 }
 
 static rocketnet_client_transport_t * client_io_transport_create( rocketnet_fake_client_transport_io_t * fake,
@@ -410,10 +409,10 @@ static void client_io_transport_deferred_then_ended( bool disconnect )
 
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
     client_io_transport_token( token );
-    struct rocketnet_signed_connect_data_t signed_fields;
-    rocketnet_read_signed_connect_data( &signed_fields, token );
-    signed_fields.timeout_seconds = 1;
-    rocketnet_write_signed_connect_data( &signed_fields, token );
+    struct rocketnet_connect_data_t token_fields;
+    rocketnet_read_connect_data( &token_fields, token );
+    token_fields.timeout_seconds = 1;
+    rocketnet_write_connect_data( &token_fields, token );
 
     struct rocketnet_client_transport_config_t config;
     rocketnet_client_transport_default_config( &config );

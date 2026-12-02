@@ -211,7 +211,7 @@ static void loopback_hub_server_config( struct rocketnet_server_config_t * confi
     check( rocketnet_server_default_config( config ) == ROCKETNET_STATUS_OK );
     config->protocol_id = LOOPBACK_HUB_PROTOCOL;
     config->max_clients = 2;
-    memcpy( config->backend_public_key, rocketnet_dev_backend_public_key, sizeof( config->backend_public_key ) );
+    memcpy( config->server_key, rocketnet_dev_server_key, 32 );
     memset( config->packet_filter, 0x5A, sizeof( config->packet_filter ) );    // not the published test filter, which a production build refuses first
     config->transport = "loopback";
     config->loopback_hub = hub;
@@ -388,7 +388,7 @@ static void test_loopback_hub_mismatch_refused()
 // a token naming 127.0.0.1:40000, [::1]:40000, or both
 static void loopback_hub_family_token( uint8_t * token, bool ipv4, bool ipv6 )
 {
-    struct rocketnet_signed_connect_data_t fields;
+    struct rocketnet_connect_data_t fields;
     memset( &fields, 0, sizeof( fields ) );
     fields.version = ROCKETNET_WIRE_VERSION;
     fields.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
@@ -403,9 +403,8 @@ static void loopback_hub_family_token( uint8_t * token, bool ipv4, bool ipv6 )
     fields.ipv6_address[14] = 1;
     fields.ipv6_address[16] = 0x40;
     fields.ipv6_address[17] = 0x9c;
-    memcpy( fields.server_public_key, rocketnet_dev_server_public_key, ROCKETNET_KEY_BYTES );
     memset( token, 0, ROCKETNET_CONNECT_TOKEN_BYTES );
-    rocketnet_write_signed_connect_data( &fields, token );
+    rocketnet_write_connect_data( &fields, token );
 }
 
 static rocketnet_client_transport_t * loopback_hub_family_client( rocketnet_loopback_hub_t * hub, bool ipv4, bool ipv6, int * status )

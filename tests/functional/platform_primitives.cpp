@@ -344,20 +344,19 @@ void rocketnet_test_sodium_crit_leave_unlocks_only_on_the_owner()
 
 #endif // #if !defined( _WIN32 ) && !defined( ROCKETNET_USE_SYSTEM_SODIUM ) && !defined( ROCKETNET_PLATFORM_PRIMITIVES_STANDALONE )
 
-static void rocketnet_test_fill_vector_fields( struct rocketnet_signed_connect_data_t * signed_fields,
+static void rocketnet_test_fill_vector_fields( struct rocketnet_connect_data_t * token_fields,
                                                struct rocketnet_connect_token_private_t * private_fields )
 {
-    memset( signed_fields, 0, sizeof( *signed_fields ) );
-    signed_fields->version = ROCKETNET_WIRE_VERSION;
-    signed_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields->create_timestamp = ROCKETNET_TEST_CREATE_TS;
-    signed_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
-    signed_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
-    signed_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    memset( token_fields, 0, sizeof( *token_fields ) );
+    token_fields->version = ROCKETNET_WIRE_VERSION;
+    token_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields->create_timestamp = ROCKETNET_TEST_CREATE_TS;
+    token_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
+    token_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
+    token_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
 
     const uint8_t server_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };   // 203.0.113.10:40000
-    memcpy( signed_fields->ipv4_address, server_address, 6 );
-    memcpy( signed_fields->server_public_key, rocketnet_test_server_public_key, 32 );
+    memcpy( token_fields->ipv4_address, server_address, 6 );
 
     memset( private_fields, 0, sizeof( *private_fields ) );
     private_fields->client_id = ROCKETNET_TEST_CLIENT_ID;
@@ -375,7 +374,7 @@ struct rocketnet_mint_thread_result_t
 
 // one thread's independent run: mint into its own buffer, then verify and open
 // every token against the test keys and its own private fields
-static void rocketnet_test_connect_token_mint_thread( struct rocketnet_signed_connect_data_t signed_fields,
+static void rocketnet_test_connect_token_mint_thread( struct rocketnet_connect_data_t token_fields,
                                                       struct rocketnet_connect_token_private_t private_fields,
                                                       uint64_t base_client_id,
                                                       int iterations,
@@ -390,7 +389,7 @@ static void rocketnet_test_connect_token_mint_thread( struct rocketnet_signed_co
         fields.client_id = base_client_id + (uint64_t) i;
 
         uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
-        if ( !rocketnet_write_connect_token( &signed_fields, &fields, rocketnet_test_backend_secret_key, token_data ) )
+        if ( !rocketnet_write_connect_token( &token_fields, &fields, rocketnet_test_server_key, token_data ) )
         {
             result->ok = false;
             return;
@@ -398,14 +397,14 @@ static void rocketnet_test_connect_token_mint_thread( struct rocketnet_signed_co
 
         struct rocketnet_connect_token_t token;
         rocketnet_read_connect_token( &token, token_data );
-        if ( !rocketnet_verify_signed_connect_data( token.signed_connect_data, token.signature, rocketnet_test_backend_public_key ) )
+        if ( !rocketnet_verify_signed_connect_data( token.connect_data, token.signature, rocketnet_test_backend_public_key ) )
         {
             result->ok = false;
             return;
         }
 
         struct rocketnet_connect_token_private_t opened;
-        if ( !rocketnet_open_connect_token_private( &opened, token.signed_connect_data, rocketnet_test_server_public_key, rocketnet_test_server_secret_key ) )
+        if ( !rocketnet_open_connect_token_private( &opened, token.connect_data, rocketnet_test_server_public_key, rocketnet_test_server_secret_key ) )
         {
             result->ok = false;
             return;
@@ -434,16 +433,16 @@ void rocketnet_test_connect_token_mint_concurrent()
     // ids and output buffer, and each opens only its own tokens: minting must
     // touch no state outside its own call
 
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    rocketnet_test_fill_vector_fields( &signed_fields, &private_fields );
+    rocketnet_test_fill_vector_fields( &token_fields, &private_fields );
 
     const int iterations = 300;
     struct rocketnet_mint_thread_result_t results[2];
 
-    std::thread thread_a( rocketnet_test_connect_token_mint_thread, signed_fields, private_fields,
+    std::thread thread_a( rocketnet_test_connect_token_mint_thread, token_fields, private_fields,
                           ROCKETNET_TEST_CLIENT_ID + 1, iterations, &results[0] );
-    std::thread thread_b( rocketnet_test_connect_token_mint_thread, signed_fields, private_fields,
+    std::thread thread_b( rocketnet_test_connect_token_mint_thread, token_fields, private_fields,
                           ROCKETNET_TEST_CLIENT_ID + 0x100000, iterations, &results[1] );
     thread_a.join();
     thread_b.join();
@@ -949,23 +948,23 @@ static void rocketnet_platform_primitives_production_simulator_environment()
     const rocketnet_config_field_t * client_table = rocketnet_client_transport_config_fields( &client_fields );
     int server_fields = 0;
     const rocketnet_config_field_t * server_table = rocketnet_server_transport_config_fields( &server_fields );
-    rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = 1;
-    signed_fields.create_timestamp = 1;
-    signed_fields.expire_timestamp = UINT64_C( 1 ) << 40;
-    signed_fields.timeout_seconds = 300;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
-    signed_fields.ipv4_address[0] = 127;
-    signed_fields.ipv4_address[3] = 1;
-    signed_fields.ipv4_address[4] = 0x40;
-    signed_fields.ipv4_address[5] = 0x9c;
-    memset( signed_fields.server_public_key, 0x43, sizeof( signed_fields.server_public_key ) );
+    rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = 1;
+    token_fields.create_timestamp = 1;
+    token_fields.expire_timestamp = UINT64_C( 1 ) << 40;
+    token_fields.timeout_seconds = 300;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    token_fields.ipv4_address[0] = 127;
+    token_fields.ipv4_address[3] = 1;
+    token_fields.ipv4_address[4] = 0x40;
+    token_fields.ipv4_address[5] = 0x9c;
+    memset( token_fields.server_public_key, 0x43, sizeof( token_fields.server_public_key ) );
 
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
     memset( token, 0, sizeof( token ) );
-    rocketnet_write_signed_connect_data( &signed_fields, token );
+    rocketnet_write_connect_data( &token_fields, token );
     rocketnet_check( rocketnet_platform_primitives_setenv( "ROCKETNET_CLIENT_SIMULATED_DROP_EVERY_NTH", "7" ) == 0 );
 
     int status = ROCKETNET_STATUS_OK;

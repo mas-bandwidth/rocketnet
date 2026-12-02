@@ -250,32 +250,32 @@ static void test_each_vector_verifies_and_opens()
 
         struct rocketnet_connect_token_t token;
         rocketnet_read_connect_token( &token, v.token );
-        rocketnet_unit_check( rocketnet_verify_signed_connect_data( token.signed_connect_data, token.signature, backend_public_key ) );
+        rocketnet_unit_check( rocketnet_verify_signed_connect_data( token.connect_data, token.signature, backend_public_key ) );
 
-        struct rocketnet_signed_connect_data_t signed_fields;
-        rocketnet_read_signed_connect_data( &signed_fields, token.signed_connect_data );
-        rocketnet_unit_check( signed_fields.version == ROCKETNET_WIRE_VERSION );
-        rocketnet_unit_check( signed_fields.protocol_id == v.protocol_id );
-        rocketnet_unit_check( signed_fields.create_timestamp == v.create_timestamp );
-        rocketnet_unit_check( signed_fields.expire_timestamp == v.expire_timestamp );
-        rocketnet_unit_check( signed_fields.timeout_seconds == v.timeout_seconds );
-        rocketnet_unit_check( signed_fields.address_flags == v.address_flags );
-        rocketnet_unit_check( memcmp( signed_fields.ipv4_address, v.ipv4_address, 6 ) == 0 );
-        rocketnet_unit_check( memcmp( signed_fields.ipv6_address, v.ipv6_address, 18 ) == 0 );
-        rocketnet_unit_check( memcmp( signed_fields.server_public_key, v.server_public_key, 32 ) == 0 );
+        struct rocketnet_connect_data_t token_fields;
+        rocketnet_read_connect_data( &token_fields, token.connect_data );
+        rocketnet_unit_check( token_fields.version == ROCKETNET_WIRE_VERSION );
+        rocketnet_unit_check( token_fields.protocol_id == v.protocol_id );
+        rocketnet_unit_check( token_fields.create_timestamp == v.create_timestamp );
+        rocketnet_unit_check( token_fields.expire_timestamp == v.expire_timestamp );
+        rocketnet_unit_check( token_fields.timeout_seconds == v.timeout_seconds );
+        rocketnet_unit_check( token_fields.address_flags == v.address_flags );
+        rocketnet_unit_check( memcmp( token_fields.ipv4_address, v.ipv4_address, 6 ) == 0 );
+        rocketnet_unit_check( memcmp( token_fields.ipv6_address, v.ipv6_address, 18 ) == 0 );
+        rocketnet_unit_check( memcmp( token_fields.server_public_key, v.server_public_key, 32 ) == 0 );
 
         // the sealed box's first 32 bytes are the ephemeral public key the
         // stated ephemeral secret derives
 
         uint8_t epk[32];
         rocketnet_unit_check( crypto_scalarmult_base( epk, v.ephemeral_secret ) == 0 );
-        rocketnet_unit_check( memcmp( signed_fields.sealed_private_block, epk, 32 ) == 0 );
+        rocketnet_unit_check( memcmp( token_fields.sealed_private_block, epk, 32 ) == 0 );
 
         struct rocketnet_connect_token_private_t private_fields;
-        rocketnet_unit_check( rocketnet_open_connect_token_private( &private_fields, token.signed_connect_data,
+        rocketnet_unit_check( rocketnet_open_connect_token_private( &private_fields, token.connect_data,
                                                                     rocketnet_test_server_public_key,
                                                                     rocketnet_test_server_secret_key ) );
-        rocketnet_unit_check( rocketnet_connect_token_private_consistent( &private_fields, token.signed_connect_data ) );
+        rocketnet_unit_check( rocketnet_connect_token_private_consistent( &private_fields, token.connect_data ) );
         rocketnet_unit_check( private_fields.client_id == v.client_id );
         rocketnet_unit_check( private_fields.protocol_id == v.protocol_id );
         rocketnet_unit_check( private_fields.expire_timestamp == v.expire_timestamp );
@@ -287,14 +287,14 @@ static void test_each_vector_verifies_and_opens()
 
         rocketnet_unit_check( memcmp( token.client_to_server_key, v.client_to_server_key, 32 ) == 0 );
         rocketnet_unit_check( memcmp( token.server_to_client_key, v.server_to_client_key, 32 ) == 0 );
-        for ( int b = ROCKETNET_SIGNED_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES + 64; b < ROCKETNET_CONNECT_TOKEN_BYTES; b++ )
+        for ( int b = ROCKETNET_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES + 64; b < ROCKETNET_CONNECT_TOKEN_BYTES; b++ )
         {
             rocketnet_unit_check( v.token[b] == 0 );
         }
 
         // and the zero padding after the sealed block inside the signed data
 
-        for ( int b = ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES; b < ROCKETNET_SIGNED_CONNECT_DATA_BYTES; b++ )
+        for ( int b = ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES; b < ROCKETNET_CONNECT_DATA_BYTES; b++ )
         {
             rocketnet_unit_check( v.token[b] == 0 );
         }
@@ -319,14 +319,14 @@ static void test_deterministic_seal_matches_libsodium_open()
         rocketnet_unit_check( ctv_mint( input, token_b ) == 1 );
         rocketnet_unit_check( memcmp( token_a, token_b, ROCKETNET_CONNECT_TOKEN_BYTES ) == 0 );
 
-        struct rocketnet_signed_connect_data_t signed_fields;
+        struct rocketnet_connect_data_t token_fields;
         struct rocketnet_connect_token_private_t private_fields;
-        ctv_fields( input, &signed_fields, &private_fields );
+        ctv_fields( input, &token_fields, &private_fields );
 
         uint8_t expected_private_block[ROCKETNET_PRIVATE_BLOCK_BYTES];
         rocketnet_write_connect_token_private( &private_fields, expected_private_block );
 
-        const uint8_t * sealed = token_a + ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK;
+        const uint8_t * sealed = token_a + ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK;
 
         uint8_t epk[32];
         rocketnet_unit_check( crypto_scalarmult_base( epk, input->ephemeral_secret ) == 0 );
@@ -361,15 +361,14 @@ static void test_deterministic_seal_matches_libsodium_open()
         // the signature over it
 
         uint8_t token_random[ROCKETNET_CONNECT_TOKEN_BYTES];
-        rocketnet_unit_check( rocketnet_write_connect_token( &signed_fields, &private_fields,
-                                                             rocketnet_test_backend_secret_key, token_random ) == 1 );
+        rocketnet_unit_check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_random ) == 1 );
 
-        const int sealed_end = ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES;
-        const int signature_end = ROCKETNET_SIGNED_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES;
-        rocketnet_unit_check( memcmp( token_random, token_a, ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK ) == 0 );
-        rocketnet_unit_check( memcmp( token_random + sealed_end, token_a + sealed_end, ROCKETNET_SIGNED_CONNECT_DATA_BYTES - sealed_end ) == 0 );
+        const int sealed_end = ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES;
+        const int signature_end = ROCKETNET_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES;
+        rocketnet_unit_check( memcmp( token_random, token_a, ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK ) == 0 );
+        rocketnet_unit_check( memcmp( token_random + sealed_end, token_a + sealed_end, ROCKETNET_CONNECT_DATA_BYTES - sealed_end ) == 0 );
         rocketnet_unit_check( memcmp( token_random + signature_end, token_a + signature_end, ROCKETNET_CONNECT_TOKEN_BYTES - signature_end ) == 0 );
-        rocketnet_unit_check( memcmp( token_random + ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK, sealed, 32 ) != 0 );
+        rocketnet_unit_check( memcmp( token_random + ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK, sealed, 32 ) != 0 );
     }
 }
 
@@ -389,14 +388,14 @@ static void test_tampered_vector_refused()
         uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
 
         memcpy( token, v.token, sizeof( token ) );
-        rocketnet_unit_check( rocketnet_verify_signed_connect_data( token, token + ROCKETNET_SIGNED_CONNECT_DATA_BYTES,
+        rocketnet_unit_check( rocketnet_verify_signed_connect_data( token, token + ROCKETNET_CONNECT_DATA_BYTES,
                                                                     rocketnet_test_backend_public_key ) );
 
-        for ( int b = 0; b < ROCKETNET_SIGNED_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES; b++ )
+        for ( int b = 0; b < ROCKETNET_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES; b++ )
         {
             memcpy( token, v.token, sizeof( token ) );
             token[b] ^= 0x01;
-            rocketnet_unit_check( !rocketnet_verify_signed_connect_data( token, token + ROCKETNET_SIGNED_CONNECT_DATA_BYTES,
+            rocketnet_unit_check( !rocketnet_verify_signed_connect_data( token, token + ROCKETNET_CONNECT_DATA_BYTES,
                                                                          rocketnet_test_backend_public_key ) );
         }
 
@@ -406,10 +405,10 @@ static void test_tampered_vector_refused()
         for ( size_t p = 0; p < sizeof( positions ) / sizeof( positions[0] ); p++ )
         {
             memcpy( token, v.token, sizeof( token ) );
-            token[ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK + positions[p]] ^= 0x01;
-            rocketnet_unit_check( crypto_sign_detached( token + ROCKETNET_SIGNED_CONNECT_DATA_BYTES, NULL, token,
-                                                        ROCKETNET_SIGNED_CONNECT_DATA_BYTES, rocketnet_test_backend_secret_key ) == 0 );
-            rocketnet_unit_check( rocketnet_verify_signed_connect_data( token, token + ROCKETNET_SIGNED_CONNECT_DATA_BYTES,
+            token[ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK + positions[p]] ^= 0x01;
+            rocketnet_unit_check( crypto_sign_detached( token + ROCKETNET_CONNECT_DATA_BYTES, NULL, token,
+                                                        ROCKETNET_CONNECT_DATA_BYTES, rocketnet_test_backend_secret_key ) == 0 );
+            rocketnet_unit_check( rocketnet_verify_signed_connect_data( token, token + ROCKETNET_CONNECT_DATA_BYTES,
                                                                         rocketnet_test_backend_public_key ) );
 
             struct rocketnet_connect_token_private_t private_fields;
@@ -567,7 +566,7 @@ static int wp_ed25519_run( bool accept_all, wp_ed25519_tally_t * tally,
 // Pins the vendored crypto_sign_verify_detached, which
 // sdk/rocketnet_connect_token.cpp rocketnet_verify_signed_connect_data calls,
 // against all 151 Ed25519 vectors: the sweep calls it directly, since the
-// vectors' messages are not ROCKETNET_SIGNED_CONNECT_DATA_BYTES long. Then the
+// vectors' messages are not ROCKETNET_CONNECT_DATA_BYTES long. Then the
 // hand-built cases below drive the SDK wrapper itself: a valid signature is
 // accepted, and S replaced by S + L (RFC 8032 section 5.1.7), a flipped R bit,
 // flipped data and the identity public key encoding are all refused.
@@ -580,14 +579,14 @@ static void test_wycheproof_ed25519_vectors()
     rocketnet_unit_check( tally.refused_verify == 51 );
     rocketnet_unit_check( tally.sig_size == 12 );
 
-    uint8_t data[ROCKETNET_SIGNED_CONNECT_DATA_BYTES];
-    for ( int i = 0; i < ROCKETNET_SIGNED_CONNECT_DATA_BYTES; i++ )
+    uint8_t data[ROCKETNET_CONNECT_DATA_BYTES];
+    for ( int i = 0; i < ROCKETNET_CONNECT_DATA_BYTES; i++ )
     {
         data[i] = (uint8_t) ( i & 0xff );
     }
 
     uint8_t signature[ROCKETNET_SIGNATURE_BYTES];
-    rocketnet_unit_check( crypto_sign_detached( signature, NULL, data, ROCKETNET_SIGNED_CONNECT_DATA_BYTES,
+    rocketnet_unit_check( crypto_sign_detached( signature, NULL, data, ROCKETNET_CONNECT_DATA_BYTES,
                                                 rocketnet_test_backend_secret_key ) == 0 );
     rocketnet_unit_check( rocketnet_verify_signed_connect_data( data, signature,
                                                                 rocketnet_test_backend_public_key ) == 1 );
@@ -623,7 +622,7 @@ static void test_wycheproof_ed25519_vectors()
     rocketnet_unit_check( !rocketnet_verify_signed_connect_data( data, flipped_r,
                                                                  rocketnet_test_backend_public_key ) );
 
-    uint8_t flipped_data[ROCKETNET_SIGNED_CONNECT_DATA_BYTES];
+    uint8_t flipped_data[ROCKETNET_CONNECT_DATA_BYTES];
     memcpy( flipped_data, data, sizeof( flipped_data ) );
     flipped_data[100] ^= 0x01;
     rocketnet_unit_check( !rocketnet_verify_signed_connect_data( flipped_data, signature,

@@ -252,20 +252,20 @@ static pcapng_outcome_t pcapng_connect_request( const uint8_t * packet, int byte
     // after the prefilter header: return cookie (24), salt (8), client
     // ephemeral public key (32), signed connect data (384), signature (64)
 
-    const uint8_t * signed_connect_data = packet + ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES +
+    const uint8_t * connect_data = packet + ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES +
                                           ROCKETNET_CONNECTION_SALT_BYTES + ROCKETNET_KEY_BYTES;
 
-    const uint8_t * signature = signed_connect_data + ROCKETNET_SIGNED_CONNECT_DATA_BYTES;
+    const uint8_t * signature = connect_data + ROCKETNET_CONNECT_DATA_BYTES;
 
     {
-        const uint8_t * p = signed_connect_data + ROCKETNET_SIGNED_OFFSET_VERSION;
+        const uint8_t * p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_VERSION;
         if ( rocketnet_read_uint32( &p ) != ROCKETNET_WIRE_VERSION )
         {
             return pcapng_refused( ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_VERSION );
         }
     }
     {
-        const uint8_t * p = signed_connect_data + ROCKETNET_SIGNED_OFFSET_PROTOCOL_ID;
+        const uint8_t * p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_PROTOCOL_ID;
         if ( rocketnet_read_uint64( &p ) != ROCKETNET_TEST_PROTOCOL_ID )
         {
             return pcapng_refused( ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_PROTOCOL_ID );
@@ -277,22 +277,22 @@ static pcapng_outcome_t pcapng_connect_request( const uint8_t * packet, int byte
 
     uint8_t token_bytes[ROCKETNET_CONNECT_TOKEN_BYTES];
     memset( token_bytes, 0, sizeof( token_bytes ) );
-    memcpy( token_bytes, signed_connect_data, ROCKETNET_SIGNED_CONNECT_DATA_BYTES );
-    memcpy( token_bytes + ROCKETNET_SIGNED_CONNECT_DATA_BYTES, signature, ROCKETNET_SIGNATURE_BYTES );
+    memcpy( token_bytes, connect_data, ROCKETNET_CONNECT_DATA_BYTES );
+    memcpy( token_bytes + ROCKETNET_CONNECT_DATA_BYTES, signature, ROCKETNET_SIGNATURE_BYTES );
 
     struct rocketnet_connect_token_t token;
     rocketnet_read_connect_token( &token, token_bytes );
-    check( memcmp( token.signed_connect_data, signed_connect_data, ROCKETNET_SIGNED_CONNECT_DATA_BYTES ) == 0 );
+    check( memcmp( token.connect_data, connect_data, ROCKETNET_CONNECT_DATA_BYTES ) == 0 );
 
-    if ( !rocketnet_verify_signed_connect_data( token.signed_connect_data, token.signature, rocketnet_test_backend_public_key ) )
+    if ( !rocketnet_verify_signed_connect_data( token.connect_data, token.signature, rocketnet_test_backend_public_key ) )
     {
         return pcapng_refused( ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY );
     }
 
     struct rocketnet_connect_token_private_t private_fields;
-    const int opened = rocketnet_open_connect_token_private( &private_fields, token.signed_connect_data,
+    const int opened = rocketnet_open_connect_token_private( &private_fields, token.connect_data,
                                                              rocketnet_test_server_public_key, rocketnet_test_server_secret_key );
-    const int consistent = opened && rocketnet_connect_token_private_consistent( &private_fields, token.signed_connect_data );
+    const int consistent = opened && rocketnet_connect_token_private_consistent( &private_fields, token.connect_data );
     volatile uint8_t * wipe = (volatile uint8_t *) &private_fields;
 
     for ( size_t i = 0; i < sizeof( private_fields ); i++ )

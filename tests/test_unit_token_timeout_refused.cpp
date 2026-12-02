@@ -35,21 +35,20 @@
 
 static const int32_t token_timeout_refused_values[] = { 0, -1, INT32_MIN };
 
-static void token_timeout_fields( struct rocketnet_signed_connect_data_t * signed_fields,
+static void token_timeout_fields( struct rocketnet_connect_data_t * token_fields,
                                   struct rocketnet_connect_token_private_t * private_fields,
                                   int32_t timeout_seconds )
 {
-    memset( signed_fields, 0, sizeof( *signed_fields ) );
-    signed_fields->version = ROCKETNET_WIRE_VERSION;
-    signed_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields->create_timestamp = ROCKETNET_TEST_CREATE_TS;
-    signed_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
-    signed_fields->timeout_seconds = timeout_seconds;
-    signed_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    memset( token_fields, 0, sizeof( *token_fields ) );
+    token_fields->version = ROCKETNET_WIRE_VERSION;
+    token_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields->create_timestamp = ROCKETNET_TEST_CREATE_TS;
+    token_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
+    token_fields->timeout_seconds = timeout_seconds;
+    token_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
 
     const uint8_t server_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };   // 203.0.113.10:40000
-    memcpy( signed_fields->ipv4_address, server_address, 6 );
-    memcpy( signed_fields->server_public_key, rocketnet_test_server_public_key, 32 );
+    memcpy( token_fields->ipv4_address, server_address, 6 );
 
     memset( private_fields, 0, sizeof( *private_fields ) );
     private_fields->client_id = ROCKETNET_TEST_CLIENT_ID;
@@ -61,10 +60,10 @@ static void token_timeout_fields( struct rocketnet_signed_connect_data_t * signe
 
 static void token_timeout_mint( uint8_t * token_data, int32_t timeout_seconds )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    token_timeout_fields( &signed_fields, &private_fields, timeout_seconds );
-    check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+    token_timeout_fields( &token_fields, &private_fields, timeout_seconds );
+    check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 }
 
 static void test_client_refuses_token_timeout_zero_or_negative()
@@ -124,9 +123,8 @@ static void test_server_refuses_token_timeout_zero_or_negative()
 
         const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
         memcpy( server.packet_filter, tag, ROCKETNET_FILTER_VALUE_BYTES );
-        memcpy( server.backend_public_key, rocketnet_test_backend_public_key, 32 );
-        memcpy( server.server_public_key, rocketnet_test_server_public_key, 32 );
-        memcpy( server.server_secret_key, rocketnet_test_server_secret_key, 32 );
+        memcpy( server.server_key, rocketnet_test_server_key, 32 );
+        memcpy( server.server_key_id, rocketnet_test_server_key_id, 8 );
         check( rocketnet_address_parse( &server.advertised_ipv4, "203.0.113.10:40000" ) );
 
         memcpy( server.cookie_key, rocketnet_test_cookie_key, 32 );
@@ -145,12 +143,12 @@ static void test_server_refuses_token_timeout_zero_or_negative()
         struct rocketnet_address_t client_address;
         check( rocketnet_address_parse( &client_address, "198.51.100.7:56789" ) );
 
-        struct rocketnet_signed_connect_data_t signed_fields;
+        struct rocketnet_connect_data_t token_fields;
         struct rocketnet_connect_token_private_t private_fields;
-        token_timeout_fields( &signed_fields, &private_fields, token_timeout_refused_values[i] );
+        token_timeout_fields( &token_fields, &private_fields, token_timeout_refused_values[i] );
 
         uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
-        check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+        check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 
         struct rocketnet_connect_token_t token;
         rocketnet_read_connect_token( &token, token_data );
@@ -158,7 +156,7 @@ static void test_server_refuses_token_timeout_zero_or_negative()
         uint8_t request[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
         rocketnet_write_connection_request_packet( request, tag, NULL, rocketnet_test_salt,
                                                    rocketnet_test_client_eph_public,
-                                                   token.signed_connect_data, token.signature );
+                                                   token.connect_data, token.signature );
 
         const uint64_t cookie_expire = ROCKETNET_TEST_CREATE_TS + 3;
         uint8_t cookie_mac[ROCKETNET_COOKIE_MAC_BYTES];

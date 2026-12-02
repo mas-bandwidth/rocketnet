@@ -69,11 +69,11 @@ void test_backend_keypair_from_seed_round_trip()
 
     struct rocketnet_connect_token_t parsed;
     rocketnet_read_connect_token( &parsed, token );
-    rocketnet_unit_check( rocketnet_verify_signed_connect_data( parsed.signed_connect_data, parsed.signature,
+    rocketnet_unit_check( rocketnet_verify_signed_connect_data( parsed.connect_data, parsed.signature,
                                                                 backend_public_key ) == 1 );
 
     struct rocketnet_connect_token_private_t opened;
-    rocketnet_unit_check( rocketnet_open_connect_token_private( &opened, parsed.signed_connect_data,
+    rocketnet_unit_check( rocketnet_open_connect_token_private( &opened, parsed.connect_data,
                                                                 server_public_key, server_secret_key ) == 1 );
     rocketnet_unit_check( opened.client_id == backend_seed_client_id );
     rocketnet_unit_check( opened.protocol_id == backend_seed_protocol_id );

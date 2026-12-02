@@ -2421,19 +2421,14 @@ void rocketnet_server_transport_dev_config( struct rocketnet_server_transport_co
     rocketnet_assert( config );
     rocketnet_server_transport_default_config_current( config );
     config->protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    memcpy( config->backend_public_key, rocketnet_dev_backend_public_key, 32 );
-    memcpy( config->server_public_key, rocketnet_dev_server_public_key, 32 );
-    memcpy( config->server_secret_key, rocketnet_dev_server_secret_key, 32 );
+    memcpy( config->server_key, rocketnet_dev_server_key, sizeof( config->server_key ) );
 }
 #endif // #if ROCKETNET_DEV
 
 static int rocketnet_server_config_has_keys( const struct rocketnet_server_transport_config_t * config )
 {
-    uint8_t zero[32];
-    memset( zero, 0, sizeof( zero ) );
-    return memcmp( config->server_secret_key, zero, 32 ) != 0 &&
-           memcmp( config->server_public_key, zero, 32 ) != 0 &&
-           memcmp( config->backend_public_key, zero, 32 ) != 0;
+    // t6.6 rule 5: a server refuses to start with an all-zero server key
+    return !sodium_is_zero( config->server_key, sizeof( config->server_key ) );
 }
 
 // The stack a transport thread is created with. rocketnet_platform_thread_create
@@ -2792,7 +2787,7 @@ static struct rocketnet_server_transport_t * rocketnet_server_transport_create_i
                                                                                      struct rocketnet_server_transport_t ** retained = NULL );
 
 // The config staging seam, compiled into the development library only: each
-// stack copy of a server config, which carries server_secret_key, is wiped on
+// stack copy of a server config, which carries server_key, is wiped on
 // every exit of the function that holds it, and is then handed to the hook so
 // a unit case reads what the copy still holds (test_unit_secrets_wiped.cpp).
 
@@ -3287,7 +3282,7 @@ static bool rocketnet_server_transport_resolve_staged( const char * public_addre
     return true;
 }
 
-// effective_config carries the caller's server_secret_key: it is wiped on
+// effective_config carries the caller's server_key: it is wiped on
 // every exit of the resolve, refused or resolved
 
 static bool rocketnet_server_transport_resolve( const char * public_address_string,
@@ -3299,7 +3294,7 @@ static bool rocketnet_server_transport_resolve( const char * public_address_stri
     struct rocketnet_server_transport_config_t effective_config;
     const bool resolved = rocketnet_server_transport_resolve_staged( public_address_string, config, resolved_memory_budget, out, status, effective_config );
     sodium_memzero( &effective_config, sizeof( effective_config ) );
-    ROCKETNET_SERVER_TRANSPORT_CONFIG_STAGING_SEEN( effective_config.server_secret_key, ROCKETNET_SERVER_TRANSPORT_CONFIG_STAGING_RESOLVE );
+    ROCKETNET_SERVER_TRANSPORT_CONFIG_STAGING_SEEN( effective_config.server_key, ROCKETNET_SERVER_TRANSPORT_CONFIG_STAGING_RESOLVE );
     return resolved;
 }
 
@@ -3666,18 +3661,24 @@ static struct rocketnet_server_transport_t * rocketnet_server_transport_create_s
     rocketnet_server_test_create_send_capacity = 0;
 #endif // #if ROCKETNET_DEV
 
-    const int development_keys = memcmp( config->server_public_key, rocketnet_dev_server_public_key, 32 ) == 0 ||
-                                 memcmp( config->backend_public_key, rocketnet_dev_backend_public_key, 32 ) == 0;
+    // the server key id, compared at t6.4 check 3; it also names the
+    // published development server key in a production build, which holds
+    // its id but not the key
+
+    uint8_t server_key_id[ROCKETNET_SERVER_KEY_ID_BYTES];
+    rocketnet_server_key_id( server_key_id, config->server_key );
+
+    const bool development_keys = rocketnet_server_key_id_is_dev( server_key_id );
     if ( development_keys )
     {
-        // The published development keys are public and not for production: an
-        // implementation must warn on every start that uses them.
+        // The published development key is public and not for production: an
+        // implementation must warn on every start that uses it (t19.2 rule 3).
         rocketnet_warn( "development keys are public and not for production" );
 #if ROCKETNET_DEV
 // clang-format off
 #else // !ROCKETNET_DEV
 // clang-format on
-        // A production build (ROCKETNET_DEV=0) must refuse the published development keys outright.
+        // A production build (ROCKETNET_DEV=0) must refuse the published development key outright.
         if ( status )
         {
             *status = ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION;
@@ -3788,9 +3789,8 @@ static struct rocketnet_server_transport_t * rocketnet_server_transport_create_s
     memcpy( protocol->link_mtus, config->link_mtus, sizeof( protocol->link_mtus ) );       // checked at the resolve (rocketnet_config_link_mtus_status)
     protocol->num_link_mtus = config->num_link_mtus;
     memcpy( protocol->packet_filter, config->packet_filter, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( protocol->backend_public_key, config->backend_public_key, 32 );
-    memcpy( protocol->server_public_key, config->server_public_key, 32 );
-    memcpy( protocol->server_secret_key, config->server_secret_key, 32 );
+    memcpy( protocol->server_key, config->server_key, sizeof( protocol->server_key ) );
+    memcpy( protocol->server_key_id, server_key_id, sizeof( protocol->server_key_id ) );
 
     if ( serves_both )
     {
@@ -3927,7 +3927,7 @@ static struct rocketnet_server_transport_t * rocketnet_server_transport_create_s
     return server_transport;
 }
 
-// resolved.config carries the server_secret_key the protocol copies: it is
+// resolved.config carries the server_key the protocol copies: it is
 // wiped on every exit of the create, failed or created
 
 static struct rocketnet_server_transport_t * rocketnet_server_transport_create_impl( void * context,
@@ -3940,7 +3940,7 @@ static struct rocketnet_server_transport_t * rocketnet_server_transport_create_i
     struct rocketnet_server_transport_resolved_t resolved;
     struct rocketnet_server_transport_t * server_transport = rocketnet_server_transport_create_staged( context, public_address_string, config, time, status, resolved_memory_budget, resolved, retained );
     sodium_memzero( &resolved, sizeof( resolved ) );
-    ROCKETNET_SERVER_TRANSPORT_CONFIG_STAGING_SEEN( resolved.config.server_secret_key, ROCKETNET_SERVER_TRANSPORT_CONFIG_STAGING_CREATE );
+    ROCKETNET_SERVER_TRANSPORT_CONFIG_STAGING_SEEN( resolved.config.server_key, ROCKETNET_SERVER_TRANSPORT_CONFIG_STAGING_CREATE );
     return server_transport;
 }
 
@@ -3954,7 +3954,7 @@ int rocketnet_server_transport_secret_spans_for_test( const void * object, size_
     }
     const size_t protocol = offsetof( rocketnet_server_transport_t, protocol );
     const size_t spans[4][2] = {
-        { protocol + offsetof( rocketnet_server_protocol_t, server_secret_key ), ROCKETNET_KEY_BYTES },
+        { protocol + offsetof( rocketnet_server_protocol_t, server_key ), ROCKETNET_KEY_BYTES },
         { protocol + offsetof( rocketnet_server_protocol_t, cookie_key ), ROCKETNET_COOKIE_KEY_BYTES },
         { protocol + offsetof( rocketnet_server_protocol_t, previous_cookie_key ), ROCKETNET_COOKIE_KEY_BYTES },
         { (size_t) ( (const uint8_t *) transport->disconnect_burst_keys - (const uint8_t *) transport ), (size_t) transport->disconnect_burst_capacity * ROCKETNET_KEY_BYTES },
@@ -3990,7 +3990,7 @@ void rocketnet_server_transport_destroy( struct rocketnet_server_transport_t * s
     // keys are wiped with the encryption map below; nothing else here is a
     // secret, and the OS zero-fills every page before another process gets it
 
-    sodium_memzero( server_transport->protocol.server_secret_key, sizeof( server_transport->protocol.server_secret_key ) );
+    sodium_memzero( server_transport->protocol.server_key, sizeof( server_transport->protocol.server_key ) );
     sodium_memzero( server_transport->protocol.cookie_key, sizeof( server_transport->protocol.cookie_key ) );
     sodium_memzero( server_transport->protocol.previous_cookie_key, sizeof( server_transport->protocol.previous_cookie_key ) );
     if ( server_transport->disconnect_burst_keys )
@@ -4288,7 +4288,7 @@ static void rocketnet_server_transport_abort_create( struct rocketnet_server_tra
             // the I/O worker never reads the protocol: its keys are wiped
             // now, so a transport whose worker never exits does not keep
             // them; the owner's destroy wipes them again
-            sodium_memzero( transport->protocol.server_secret_key, sizeof( transport->protocol.server_secret_key ) );
+            sodium_memzero( transport->protocol.server_key, sizeof( transport->protocol.server_key ) );
             sodium_memzero( transport->protocol.cookie_key, sizeof( transport->protocol.cookie_key ) );
             sodium_memzero( transport->protocol.previous_cookie_key, sizeof( transport->protocol.previous_cookie_key ) );
             rocketnet_assert( *retained == NULL );

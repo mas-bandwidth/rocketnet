@@ -753,7 +753,7 @@ static inline void rocketnet_channel_endpoint_update( void * transport, double t
              ( h->client.state == ROCKETNET_CLIENT_TRANSPORT_STATE_SENDING_CONNECTION_RESPONSE ||
                h->client.state == ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECTED ) )
         {
-            rocketnet_channel_capture_session( time, "client", packet, bytes, h->client.signed_fields.protocol_id, h->client.connection_salt,
+            rocketnet_channel_capture_session( time, "client", packet, bytes, h->client.token_fields.protocol_id, h->client.connection_salt,
                                                h->client.keys.session_server_to_client, h->client.replay_session.highest_opened );
         }
         const int accepted = rocketnet_client_protocol_process_packet( &h->client, packet, bytes, time,
@@ -1179,9 +1179,8 @@ static inline int rocketnet_channel_harness_create_with_config( rocketnet_channe
     server = &h->server;
     server->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
     memcpy( server->packet_filter, rocketnet_test_filter_value, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( server->backend_public_key, rocketnet_test_backend_public_key, 32 );
-    memcpy( server->server_public_key, rocketnet_test_server_public_key, 32 );
-    memcpy( server->server_secret_key, rocketnet_test_server_secret_key, 32 );
+    memcpy( server->server_key, rocketnet_test_server_key, 32 );
+    memcpy( server->server_key_id, rocketnet_test_server_key_id, 8 );
     memcpy( server->cookie_key, rocketnet_test_cookie_key, ROCKETNET_COOKIE_KEY_BYTES );
     server->advertised_ipv4 = h->server_addr;
     server->cookie_lifetime_seconds = 3;

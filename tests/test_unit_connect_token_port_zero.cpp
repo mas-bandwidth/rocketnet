@@ -43,24 +43,24 @@
 
 static void port_zero_token( uint8_t * token, uint8_t flags, uint16_t ipv4_port, uint16_t ipv6_port )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = 1;
-    signed_fields.create_timestamp = 1000;
-    signed_fields.expire_timestamp = 1ULL << 40;
-    signed_fields.timeout_seconds = 300;
-    signed_fields.address_flags = flags;
-    signed_fields.ipv4_address[0] = 127;
-    signed_fields.ipv4_address[3] = 1;
-    signed_fields.ipv4_address[4] = (uint8_t) ( ipv4_port & 0xFF );
-    signed_fields.ipv4_address[5] = (uint8_t) ( ipv4_port >> 8 );
-    signed_fields.ipv6_address[14] = 1;
-    signed_fields.ipv6_address[16] = (uint8_t) ( ipv6_port & 0xFF );
-    signed_fields.ipv6_address[17] = (uint8_t) ( ipv6_port >> 8 );
-    memset( signed_fields.server_public_key, 0x52, ROCKETNET_KEY_BYTES );
+    struct rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = 1;
+    token_fields.create_timestamp = 1000;
+    token_fields.expire_timestamp = 1ULL << 40;
+    token_fields.timeout_seconds = 300;
+    token_fields.address_flags = flags;
+    token_fields.ipv4_address[0] = 127;
+    token_fields.ipv4_address[3] = 1;
+    token_fields.ipv4_address[4] = (uint8_t) ( ipv4_port & 0xFF );
+    token_fields.ipv4_address[5] = (uint8_t) ( ipv4_port >> 8 );
+    token_fields.ipv6_address[14] = 1;
+    token_fields.ipv6_address[16] = (uint8_t) ( ipv6_port & 0xFF );
+    token_fields.ipv6_address[17] = (uint8_t) ( ipv6_port >> 8 );
+    memset( token_fields.server_public_key, 0x52, ROCKETNET_KEY_BYTES );
     memset( token, 0, ROCKETNET_CONNECT_TOKEN_BYTES );
-    rocketnet_write_signed_connect_data( &signed_fields, token );
+    rocketnet_write_connect_data( &token_fields, token );
 }
 
 // the step-driven client transport create on the fake driver; returns the

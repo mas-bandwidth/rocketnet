@@ -86,28 +86,27 @@ struct tc_server_t
 
 static void tc_mint_token( uint8_t * token_data, uint64_t client_id )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields.create_timestamp = ROCKETNET_TEST_CREATE_TS;
-    signed_fields.expire_timestamp = ROCKETNET_TEST_CREATE_TS + TC_TOKEN_LIFETIME;
-    signed_fields.timeout_seconds = ROCKETNET_DEV_CONNECT_TOKEN_TIMEOUT_SECONDS;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    struct rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields.create_timestamp = ROCKETNET_TEST_CREATE_TS;
+    token_fields.expire_timestamp = ROCKETNET_TEST_CREATE_TS + TC_TOKEN_LIFETIME;
+    token_fields.timeout_seconds = ROCKETNET_DEV_CONNECT_TOKEN_TIMEOUT_SECONDS;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
 
     const uint8_t server_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };   // 203.0.113.10:40000
-    memcpy( signed_fields.ipv4_address, server_address, 6 );
-    memcpy( signed_fields.server_public_key, rocketnet_test_server_public_key, 32 );
+    memcpy( token_fields.ipv4_address, server_address, 6 );
 
     struct rocketnet_connect_token_private_t private_fields;
     memset( &private_fields, 0, sizeof( private_fields ) );
     private_fields.client_id = client_id;
     private_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields.expire_timestamp = signed_fields.expire_timestamp;
+    private_fields.expire_timestamp = token_fields.expire_timestamp;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 
-    check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+    check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 }
 
 // a server protocol for max_clients slots, with a used-token history of
@@ -119,9 +118,8 @@ static void tc_server_setup( struct tc_server_t * t, int max_clients, int histor
     struct rocketnet_server_protocol_t * server = &t->server;
     server->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
     memcpy( server->packet_filter, rocketnet_test_filter_value, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( server->backend_public_key, rocketnet_test_backend_public_key, 32 );
-    memcpy( server->server_public_key, rocketnet_test_server_public_key, 32 );
-    memcpy( server->server_secret_key, rocketnet_test_server_secret_key, 32 );
+    memcpy( server->server_key, rocketnet_test_server_key, 32 );
+    memcpy( server->server_key_id, rocketnet_test_server_key_id, 8 );
     check( rocketnet_address_parse( &server->advertised_ipv4, "203.0.113.10:40000" ) );
 
     memcpy( server->cookie_key, rocketnet_test_cookie_key, 32 );
@@ -336,7 +334,7 @@ static void test_server_refuses_a_token_connected_now()
                                      { ROCKETNET_COUNTER_CONNECTION_REQUEST_NO_COOKIE, 1 },
                                      { ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_ALREADY_USED, requests - 1 } } );
         check( rocketnet_crypto_tally_get().signature_verify == tally_before.signature_verify );
-        check( rocketnet_crypto_tally_get().seal_open == tally_before.seal_open );
+        check( rocketnet_crypto_tally_get().token_open == tally_before.token_open );
         check( rocketnet_client_slots_num_connected( t.server.client_slots ) == 1 );
 
         tc_client_destroy( &b );
@@ -422,7 +420,7 @@ static void test_server_rejects_an_expired_token_before_any_crypto()
     check( t.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_EXPIRED] == 1 );
     check( t.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_NO_COOKIE] == 0 );
     check( rocketnet_crypto_tally_get().signature_verify == tally_before.signature_verify );
-    check( rocketnet_crypto_tally_get().seal_open == tally_before.seal_open );
+    check( rocketnet_crypto_tally_get().token_open == tally_before.token_open );
     check( rocketnet_crypto_tally_get().aead_open == tally_before.aead_open );
     check( rocketnet_encryption_map_num_mappings( t.server.encryption_map ) == 0 );
 

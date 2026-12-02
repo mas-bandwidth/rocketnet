@@ -139,34 +139,34 @@ void test_public_connect_token_round_trip()
     struct rocketnet_connect_token_t parsed;
     rocketnet_read_connect_token( &parsed, token );
 
-    rocketnet_unit_check( rocketnet_verify_signed_connect_data( parsed.signed_connect_data, parsed.signature,
+    rocketnet_unit_check( rocketnet_verify_signed_connect_data( parsed.connect_data, parsed.signature,
                                                                 backend_public_key ) == 1 );
 
-    struct rocketnet_signed_connect_data_t signed_fields;
-    rocketnet_read_signed_connect_data( &signed_fields, parsed.signed_connect_data );
-    rocketnet_unit_check( signed_fields.version == ROCKETNET_WIRE_VERSION );
-    rocketnet_unit_check( signed_fields.protocol_id == public_token_protocol_id );
-    rocketnet_unit_check( signed_fields.create_timestamp == public_token_create_timestamp );
-    rocketnet_unit_check( signed_fields.expire_timestamp == public_token_expire_timestamp );
-    rocketnet_unit_check( signed_fields.timeout_seconds == public_token_timeout_seconds );
-    rocketnet_unit_check( signed_fields.address_flags ==
+    struct rocketnet_connect_data_t token_fields;
+    rocketnet_read_connect_data( &token_fields, parsed.connect_data );
+    rocketnet_unit_check( token_fields.version == ROCKETNET_WIRE_VERSION );
+    rocketnet_unit_check( token_fields.protocol_id == public_token_protocol_id );
+    rocketnet_unit_check( token_fields.create_timestamp == public_token_create_timestamp );
+    rocketnet_unit_check( token_fields.expire_timestamp == public_token_expire_timestamp );
+    rocketnet_unit_check( token_fields.timeout_seconds == public_token_timeout_seconds );
+    rocketnet_unit_check( token_fields.address_flags ==
                           ( ROCKETNET_ADDRESS_FLAG_IPV4 | ROCKETNET_ADDRESS_FLAG_IPV6 ) );
-    rocketnet_unit_check( memcmp( signed_fields.server_public_key, server_public_key, ROCKETNET_KEY_BYTES ) == 0 );
+    rocketnet_unit_check( memcmp( token_fields.server_public_key, server_public_key, ROCKETNET_KEY_BYTES ) == 0 );
 
     static const uint8_t expected_ipv4[6] = { 203, 0, 113, 10, 0x40, 0x9c };
     static const uint8_t expected_ipv6[18] = {
         0x01, 0x20, 0xb8, 0x0d, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0xff, 0xff
     };
-    rocketnet_unit_check( memcmp( signed_fields.ipv4_address, expected_ipv4, sizeof( expected_ipv4 ) ) == 0 );
-    rocketnet_unit_check( memcmp( signed_fields.ipv6_address, expected_ipv6, sizeof( expected_ipv6 ) ) == 0 );
+    rocketnet_unit_check( memcmp( token_fields.ipv4_address, expected_ipv4, sizeof( expected_ipv4 ) ) == 0 );
+    rocketnet_unit_check( memcmp( token_fields.ipv6_address, expected_ipv6, sizeof( expected_ipv6 ) ) == 0 );
 
     struct rocketnet_connect_token_private_t opened;
-    rocketnet_unit_check( rocketnet_open_connect_token_private( &opened, parsed.signed_connect_data,
+    rocketnet_unit_check( rocketnet_open_connect_token_private( &opened, parsed.connect_data,
                                                                 server_public_key, server_secret_key ) == 1 );
     rocketnet_unit_check( opened.client_id == public_token_client_id );
     rocketnet_unit_check( opened.protocol_id == public_token_protocol_id );
     rocketnet_unit_check( opened.expire_timestamp == public_token_expire_timestamp );
-    rocketnet_unit_check( rocketnet_connect_token_private_consistent( &opened, parsed.signed_connect_data ) == 1 );
+    rocketnet_unit_check( rocketnet_connect_token_private_consistent( &opened, parsed.connect_data ) == 1 );
     rocketnet_unit_check( memcmp( opened.client_to_server_key, parsed.client_to_server_key, ROCKETNET_KEY_BYTES ) == 0 );
     rocketnet_unit_check( memcmp( opened.server_to_client_key, parsed.server_to_client_key, ROCKETNET_KEY_BYTES ) == 0 );
 
@@ -193,13 +193,13 @@ void test_public_connect_token_wrong_server_key_refused()
 
     struct rocketnet_connect_token_t parsed;
     rocketnet_read_connect_token( &parsed, token );
-    rocketnet_unit_check( rocketnet_verify_signed_connect_data( parsed.signed_connect_data, parsed.signature,
+    rocketnet_unit_check( rocketnet_verify_signed_connect_data( parsed.connect_data, parsed.signature,
                                                                 backend_public_key ) == 1 );
 
     struct rocketnet_connect_token_private_t opened;
-    rocketnet_unit_check( rocketnet_open_connect_token_private( &opened, parsed.signed_connect_data,
+    rocketnet_unit_check( rocketnet_open_connect_token_private( &opened, parsed.connect_data,
                                                                 server_public_key, server_secret_key ) == 1 );
-    rocketnet_unit_check( rocketnet_open_connect_token_private( &opened, parsed.signed_connect_data,
+    rocketnet_unit_check( rocketnet_open_connect_token_private( &opened, parsed.connect_data,
                                                                 other_server_public_key, other_server_secret_key ) == 0 );
 }
 
@@ -357,10 +357,10 @@ void test_public_connect_token_sealed_block_varies()
     rocketnet_read_connect_token( &parsed_a, token_a );
     rocketnet_read_connect_token( &parsed_b, token_b );
 
-    struct rocketnet_signed_connect_data_t fields_a;
-    struct rocketnet_signed_connect_data_t fields_b;
-    rocketnet_read_signed_connect_data( &fields_a, parsed_a.signed_connect_data );
-    rocketnet_read_signed_connect_data( &fields_b, parsed_b.signed_connect_data );
+    struct rocketnet_connect_data_t fields_a;
+    struct rocketnet_connect_data_t fields_b;
+    rocketnet_read_connect_data( &fields_a, parsed_a.connect_data );
+    rocketnet_read_connect_data( &fields_b, parsed_b.connect_data );
 
     rocketnet_unit_check( memcmp( fields_a.sealed_private_block, fields_b.sealed_private_block,
                                   ROCKETNET_SEALED_BLOCK_BYTES ) != 0 );

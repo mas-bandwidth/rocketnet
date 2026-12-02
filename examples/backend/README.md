@@ -22,11 +22,11 @@ connected, follow [Bans and whitelists](../../docs/BANS-AND-WHITELISTS.md#run-it
 Both backends implement the 576-byte connect-token format specified in [STANDARD.md](../../docs/STANDARD.md) and implemented in
 [`sdk/rocketnet_connect_token.cpp`](../../sdk/rocketnet_connect_token.cpp):
 
-- The backend signs the 384-byte `signed_connect_data` prefix (`offsets 0..383`)
+- The backend signs the 384-byte `connect_data` prefix (`offsets 0..383`)
   with its 64-byte Ed25519 secret key (`signature` at `offsets 384..447`), so
   any server holding the matching 32-byte Ed25519 `backend_public_key` can
   verify that the backend issued the token.
-- Inside `signed_connect_data`, the backend seals a 192-byte private block into
+- Inside `connect_data`, the backend seals a 192-byte private block into
   the 240-byte `sealed_private_block` (`offsets 89..328`) using
   `crypto_box_seal` with the selected server's 32-byte X25519
   `server_public_key` (`offsets 57..88`), so only that server instance can open

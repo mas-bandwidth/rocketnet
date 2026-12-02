@@ -98,7 +98,7 @@ static void api_polish_dev_server_config( struct rocketnet_server_config_t * con
 {
     check( rocketnet_server_default_config( config ) == ROCKETNET_STATUS_OK );
     config->protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    memcpy( config->backend_public_key, rocketnet_dev_backend_public_key, 32 );
+    memcpy( config->server_key, rocketnet_dev_server_key, 32 );
 }
 
 static void * api_polish_malloc( void * context, size_t bytes )
@@ -688,9 +688,8 @@ static void test_api_polish_client_index_at_build_max_clients()
     memset( &server, 0, sizeof( server ) );
     server.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
     memcpy( server.packet_filter, rocketnet_test_filter_value, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( server.backend_public_key, rocketnet_test_backend_public_key, 32 );
-    memcpy( server.server_public_key, rocketnet_test_server_public_key, 32 );
-    memcpy( server.server_secret_key, rocketnet_test_server_secret_key, 32 );
+    memcpy( server.server_key, rocketnet_test_server_key, 32 );
+    memcpy( server.server_key_id, rocketnet_test_server_key_id, 8 );
     check( rocketnet_address_parse( &server.advertised_ipv4, "203.0.113.10:40000" ) );
     memcpy( server.cookie_key, rocketnet_test_cookie_key, 32 );
     server.cookie_lifetime_seconds = 3;
@@ -714,17 +713,16 @@ static void test_api_polish_client_index_at_build_max_clients()
         check( rocketnet_client_slots_assign( server.client_slots, dummy_id, -1, dummy_id, user_data ) == i );
     }
 
-    struct rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields.create_timestamp = 1000;
-    signed_fields.expire_timestamp = 4600;
-    signed_fields.timeout_seconds = 300;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    struct rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields.create_timestamp = 1000;
+    token_fields.expire_timestamp = 4600;
+    token_fields.timeout_seconds = 300;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
     const uint8_t token_server_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };   // 203.0.113.10:40000
-    memcpy( signed_fields.ipv4_address, token_server_address, 6 );
-    memcpy( signed_fields.server_public_key, rocketnet_test_server_public_key, 32 );
+    memcpy( token_fields.ipv4_address, token_server_address, 6 );
 
     struct rocketnet_connect_token_private_t private_fields;
     memset( &private_fields, 0, sizeof( private_fields ) );
@@ -735,7 +733,7 @@ static void test_api_polish_client_index_at_build_max_clients()
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token ) );
+    check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token ) );
 
     struct rocketnet_fake_client_transport_io_t * fake = new rocketnet_fake_client_transport_io_t();
 

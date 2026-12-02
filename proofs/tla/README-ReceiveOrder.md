@@ -27,7 +27,7 @@ STANDARD step in _Processing Connection Requests_:
 | compares | cheap | address flags, advertised address, server key compares, in that order | t12 rule 6: address flags; advertised address; server public key |
 | cookie | cheap | cookie MAC | recompute the cookie MAC |
 | used | cheap | used-token history lookup | token identifier in used-token history (t12 rule 9 step 1) |
-| verifybudget | cheap | rocketnet_signature_verify_budget_allow in sdk/rocketnet_server_protocol.cpp | the failed-signature budget refuses a source with a recorded failure in the spent window (t12 rule 9 step 2) |
+| verifybudget | cheap | rocketnet_token_verify_budget_allow in sdk/rocketnet_server_protocol.cpp | the failed-signature budget refuses a source with a recorded failure in the spent window (t12 rule 9 step 2) |
 | claim | cheap | ClaimCheck: rocketnet_used_token_history_claim_check in sdk/rocketnet_token_tables.cpp; ClaimWrite: rocketnet_used_token_history_claim_record, run only after the signature verifies | the first request whose signature verifies claims its token for its source address until the handshake deadline; a second address is refused (t12 rule 9 step 3) |
 | capacity | cheap | rocketnet_encryption_map_full in sdk/rocketnet_server_protocol.cpp | a full encryption mapping table refuses before any signature, seal or keypair work (t12 rule 9 step 4) |
 | claimfull | cheap | the read-only rocketnet_used_token_history_claim_can_record in sdk/rocketnet_token_tables.cpp, run after the mapping-capacity rung | a request-claim table with no free or expired slot refuses with its own counter, CONNECTION_REQUEST_CLAIM_TABLE_FULL, and not as a mapping failure (t12 rule 9 step 5) |
@@ -87,7 +87,7 @@ Replayed by hand: in WorkBudgetAtCookie a request with fault `budget` (a
 source past its failed-signature budget) passes the workbudget rung at 51 and
 is refused at the verifybudget rung at 61, so `WorkBudgetOnlyForVerify` fails;
 this is the BASE code charging `handshakes_processed_this_update` before
-`rocketnet_signature_verify_budget_allow` refuses.
+`rocketnet_token_verify_budget_allow` refuses.
 test_handshake_refused_source_spends_no_work_budget pins it in the code: a
 flood from such a source leaves the budget unspent and an honest request in
 the same update is challenged.

@@ -96,20 +96,19 @@ static bool secrets_wiped_all_zero( const uint8_t * bytes, int count )
 
 static void secrets_wiped_mint_vector_token( uint8_t * token_data )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
 
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields.create_timestamp = ROCKETNET_TEST_CREATE_TS;
-    signed_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
-    signed_fields.timeout_seconds = ROCKETNET_TEST_TIMEOUT;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields.create_timestamp = ROCKETNET_TEST_CREATE_TS;
+    token_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
+    token_fields.timeout_seconds = ROCKETNET_TEST_TIMEOUT;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
 
     const uint8_t server_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };
-    memcpy( signed_fields.ipv4_address, server_address, 6 );
-    memcpy( signed_fields.server_public_key, rocketnet_test_server_public_key, ROCKETNET_KEY_BYTES );
+    memcpy( token_fields.ipv4_address, server_address, 6 );
 
     memset( &private_fields, 0, sizeof( private_fields ) );
     private_fields.client_id = 0x5EC12E7ULL;
@@ -118,7 +117,7 @@ static void secrets_wiped_mint_vector_token( uint8_t * token_data )
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, ROCKETNET_KEY_BYTES );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, ROCKETNET_KEY_BYTES );
 
-    check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+    check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 }
 
 // a client in sending-connection-request: the token parsed, the ephemeral
@@ -184,7 +183,7 @@ static void test_secrets_wiped_ephemeral_on_integrity_limit_from_connection_requ
     uint8_t denied[ROCKETNET_RECEIVE_CEILING];
     const int denied_bytes = rocketnet_write_sealed_packet( denied, ROCKETNET_CONNECTION_DENIED_PACKET,
                                                             client.packet_filter, 1, session_nonce, NULL, 0,
-                                                            client.signed_fields.protocol_id, client.connection_salt,
+                                                            client.token_fields.protocol_id, client.connection_salt,
                                                             NULL, wrong_key );
     check( denied_bytes == ROCKETNET_CONNECTION_DENIED_WIRE_BYTES );
 
@@ -1273,7 +1272,7 @@ static int secrets_wiped_open( const uint8_t * server_public, const uint8_t * se
     secrets_wiped_block_exits = 0;
     rocketnet_token_private_block_hook = secrets_wiped_block_seen;
 
-    const int result = rocketnet_open_connect_token_private( &opened, token.signed_connect_data, server_public, server_secret );
+    const int result = rocketnet_open_connect_token_private( &opened, token.connect_data, server_public, server_secret );
     rocketnet_token_private_block_hook = NULL;
     sodium_memzero( &opened, sizeof( opened ) );
     sodium_memzero( &token, sizeof( token ) );

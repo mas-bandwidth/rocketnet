@@ -436,7 +436,7 @@ static void standard_client_setup( struct standard_client_t * fixture, int state
     memset( &fixture->counters, 0, sizeof( fixture->counters ) );
     rocketnet_client_protocol_init( &fixture->client, &fixture->counters );
     fixture->client.state = state;
-    fixture->client.signed_fields.protocol_id = standard_protocol_id;
+    fixture->client.token_fields.protocol_id = standard_protocol_id;
     memcpy( fixture->client.connection_salt, standard_salt, ROCKETNET_CONNECTION_SALT_BYTES );
     memcpy( fixture->client.keys.session_server_to_client, standard_server_to_client_key, ROCKETNET_KEY_BYTES );
     fixture->client.send_sequence_session = 1;

@@ -270,7 +270,7 @@ static void max_clients_server_config( rocketnet_server_config_t * config )
 {
     check( rocketnet_server_default_config( config ) == ROCKETNET_STATUS_OK );
     config->protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    memcpy( config->backend_public_key, rocketnet_dev_backend_public_key, 32 );
+    memcpy( config->server_key, rocketnet_dev_server_key, 32 );
     config->transport = "loopback";
     config->max_clients = ROCKETNET_MAX_CLIENTS;
     config->per_client_send_kbps = 256;

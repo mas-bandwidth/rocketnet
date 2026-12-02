@@ -394,15 +394,13 @@ void rocketnet_write_connection_request_packet( uint8_t * packet_data,
                                                 const uint8_t * return_cookie,
                                                 const uint8_t * connection_salt,
                                                 const uint8_t * client_ephemeral_public_key,
-                                                const uint8_t * signed_connect_data,
-                                                const uint8_t * signature )
+                                                const uint8_t * connect_data )
 {
     rocketnet_assert( packet_data );
     rocketnet_assert( packet_filter );
     rocketnet_assert( connection_salt );
     rocketnet_assert( client_ephemeral_public_key );
-    rocketnet_assert( signed_connect_data );
-    rocketnet_assert( signature );
+    rocketnet_assert( connect_data );
 
     uint8_t * p = packet_data;
     rocketnet_write_prefilter_header( &p, ROCKETNET_CONNECTION_REQUEST_PACKET, packet_filter );
@@ -416,8 +414,7 @@ void rocketnet_write_connection_request_packet( uint8_t * packet_data,
     }
     rocketnet_write_bytes( &p, connection_salt, ROCKETNET_CONNECTION_SALT_BYTES );
     rocketnet_write_bytes( &p, client_ephemeral_public_key, ROCKETNET_KEY_BYTES );
-    rocketnet_write_bytes( &p, signed_connect_data, ROCKETNET_SIGNED_CONNECT_DATA_BYTES );
-    rocketnet_write_bytes( &p, signature, ROCKETNET_SIGNATURE_BYTES );
+    rocketnet_write_bytes( &p, connect_data, ROCKETNET_CONNECT_DATA_BYTES );
     rocketnet_assert( p - packet_data == ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES );
 }
 

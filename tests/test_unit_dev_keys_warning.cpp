@@ -88,26 +88,26 @@ static void stop_capture()
 #if ROCKETNET_DEV
 static void token_with_server_key( uint8_t * token, const uint8_t * server_key )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    signed_fields.create_timestamp = 1;
-    signed_fields.expire_timestamp = 1ULL << 40;
-    signed_fields.timeout_seconds = 300;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
-    signed_fields.ipv4_address[0] = 127;
-    signed_fields.ipv4_address[1] = 0;
-    signed_fields.ipv4_address[2] = 0;
-    signed_fields.ipv4_address[3] = 1;
-    signed_fields.ipv4_address[4] = 0x40;
-    signed_fields.ipv4_address[5] = 0x9c;
+    struct rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
+    token_fields.create_timestamp = 1;
+    token_fields.expire_timestamp = 1ULL << 40;
+    token_fields.timeout_seconds = 300;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    token_fields.ipv4_address[0] = 127;
+    token_fields.ipv4_address[1] = 0;
+    token_fields.ipv4_address[2] = 0;
+    token_fields.ipv4_address[3] = 1;
+    token_fields.ipv4_address[4] = 0x40;
+    token_fields.ipv4_address[5] = 0x9c;
     if ( server_key )
     {
-        memcpy( signed_fields.server_public_key, server_key, ROCKETNET_KEY_BYTES );
+        memcpy( token_fields.server_public_key, server_key, ROCKETNET_KEY_BYTES );
     }
     memset( token, 0, ROCKETNET_CONNECT_TOKEN_BYTES );
-    rocketnet_write_signed_connect_data( &signed_fields, token );
+    rocketnet_write_connect_data( &token_fields, token );
 }
 
 static void client_create_and_expect_warn( const uint8_t * server_key, int expect_dev_warn )
@@ -152,8 +152,7 @@ static void dev_warning_server_config( rocketnet_server_transport_config_t * con
 #else
     rocketnet_server_transport_default_config_current( config );
     memset( config->packet_filter, 0x5A, sizeof( config->packet_filter ) );
-    memcpy( config->backend_public_key, rocketnet_dev_backend_public_key, sizeof( config->backend_public_key ) );
-    memcpy( config->server_public_key, rocketnet_dev_server_public_key, sizeof( config->server_public_key ) );
+    memcpy( config->server_key, rocketnet_dev_server_key, 32 );
     memset( config->server_secret_key, 0x44, sizeof( config->server_secret_key ) );
     config->protocol_id = 1;
 #endif // #if ROCKETNET_DEV

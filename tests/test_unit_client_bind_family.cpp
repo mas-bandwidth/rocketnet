@@ -37,7 +37,7 @@
 
 // sdk/rocketnet_client_protocol.cpp: the server address a token selects on a
 // host with or without IPv6
-void rocketnet_client_protocol_pick_server_address( const struct rocketnet_signed_connect_data_t * signed_fields,
+void rocketnet_client_protocol_pick_server_address( const struct rocketnet_connect_data_t * token_fields,
                                                     bool ipv6_available,
                                                     struct rocketnet_address_t * address );
 
@@ -87,7 +87,7 @@ static void test_client_bind_family_ipv6_server()
 
 static void test_client_pick_server_address_by_host_capability()
 {
-    struct rocketnet_signed_connect_data_t token;
+    struct rocketnet_connect_data_t token;
     memset( &token, 0, sizeof( token ) );
 
     const uint8_t loopback_ipv4[6] = { 127, 0, 0, 1, 0x40, 0x9c };
@@ -118,7 +118,7 @@ static void test_client_pick_server_address_by_host_capability()
     rocketnet_unit_check( picked.type == ROCKETNET_ADDRESS_IPV6 );
     rocketnet_unit_check( rocketnet_address_equal( &picked, &ipv6_expected ) );
 
-    struct rocketnet_signed_connect_data_t ipv4_only = token;
+    struct rocketnet_connect_data_t ipv4_only = token;
     ipv4_only.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
     rocketnet_client_protocol_pick_server_address( &ipv4_only, false, &picked );
     rocketnet_unit_check( rocketnet_address_equal( &picked, &ipv4_expected ) );
@@ -173,23 +173,22 @@ static const int32_t bind_family_timeout_seconds = 5;
 
 static void bind_family_mint_both( uint8_t * token_data )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields.create_timestamp = ROCKETNET_TEST_CREATE_TS;
-    signed_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
-    signed_fields.timeout_seconds = bind_family_timeout_seconds;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4 | ROCKETNET_ADDRESS_FLAG_IPV6;
+    struct rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields.create_timestamp = ROCKETNET_TEST_CREATE_TS;
+    token_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
+    token_fields.timeout_seconds = bind_family_timeout_seconds;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4 | ROCKETNET_ADDRESS_FLAG_IPV6;
 
     const uint8_t ipv4_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };
-    memcpy( signed_fields.ipv4_address, ipv4_address, 6 );
+    memcpy( token_fields.ipv4_address, ipv4_address, 6 );
 
     // eight little-endian groups and the port, as the token carries them
 
     const uint8_t ipv6_address[18] = { 0x01, 0x20, 0xb8, 0x0d, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x00, 0x40, 0x9c };
-    memcpy( signed_fields.ipv6_address, ipv6_address, 18 );
-    memcpy( signed_fields.server_public_key, rocketnet_test_server_public_key, 32 );
+    memcpy( token_fields.ipv6_address, ipv6_address, 18 );
 
     struct rocketnet_connect_token_private_t private_fields;
     memset( &private_fields, 0, sizeof( private_fields ) );
@@ -199,7 +198,7 @@ static void bind_family_mint_both( uint8_t * token_data )
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 
-    rocketnet_unit_check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+    rocketnet_unit_check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 }
 
 static void bind_family_server_setup( struct rocketnet_server_protocol_t * server, struct rocketnet_counters_t * counters )
@@ -208,9 +207,8 @@ static void bind_family_server_setup( struct rocketnet_server_protocol_t * serve
     memset( counters, 0, sizeof( *counters ) );
     server->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
     memcpy( server->packet_filter, rocketnet_test_filter_value, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( server->backend_public_key, rocketnet_test_backend_public_key, 32 );
-    memcpy( server->server_public_key, rocketnet_test_server_public_key, 32 );
-    memcpy( server->server_secret_key, rocketnet_test_server_secret_key, 32 );
+    memcpy( server->server_key, rocketnet_test_server_key, 32 );
+    memcpy( server->server_key_id, rocketnet_test_server_key_id, 8 );
     rocketnet_unit_check( rocketnet_address_parse( &server->advertised_ipv4, "203.0.113.10:40000" ) );
     memcpy( server->cookie_key, rocketnet_test_cookie_key, 32 );
     server->cookie_lifetime_seconds = 3;

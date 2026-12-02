@@ -160,20 +160,20 @@ static void test_standard_transport_appendices_vectors()
 
     // t6. Token authenticity: detached Ed25519 over the signed block, private block sealed to the server.
     rocketnet_unit_check( crypto_sign_BYTES == 64 );
-    rocketnet_unit_check( ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES <= ROCKETNET_SIGNED_CONNECT_DATA_BYTES );
+    rocketnet_unit_check( ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES <= ROCKETNET_CONNECT_DATA_BYTES );
 
     // t2. Token scope: one server, one optional IPv4 and one optional IPv6, contiguous, no server list.
     rocketnet_unit_check( ROCKETNET_ADDRESS_FLAG_IPV4 == 0x01 );
     rocketnet_unit_check( ROCKETNET_ADDRESS_FLAG_IPV6 == 0x02 );
     rocketnet_unit_check( ( ROCKETNET_ADDRESS_FLAG_IPV4 & ROCKETNET_ADDRESS_FLAG_IPV6 ) == 0 );
-    rocketnet_unit_check( ROCKETNET_SIGNED_OFFSET_ADDRESS_FLAGS == 32 );
-    rocketnet_unit_check( ROCKETNET_SIGNED_OFFSET_IPV4 == 33 );
-    rocketnet_unit_check( ROCKETNET_SIGNED_OFFSET_IPV6 == ROCKETNET_SIGNED_OFFSET_IPV4 + 6 );
-    rocketnet_unit_check( ROCKETNET_SIGNED_OFFSET_SERVER_KEY == ROCKETNET_SIGNED_OFFSET_IPV6 + 18 );
-    rocketnet_unit_check( ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK == ROCKETNET_SIGNED_OFFSET_SERVER_KEY + ROCKETNET_KEY_BYTES );
-    rocketnet_unit_check( sizeof( ( (struct rocketnet_signed_connect_data_t *) 0 )->ipv4_address ) == 6 );
-    rocketnet_unit_check( sizeof( ( (struct rocketnet_signed_connect_data_t *) 0 )->ipv6_address ) == 18 );
-    rocketnet_unit_check( sizeof( ( (struct rocketnet_signed_connect_data_t *) 0 )->server_public_key ) == 32 );
+    rocketnet_unit_check( ROCKETNET_CONNECT_DATA_OFFSET_ADDRESS_FLAGS == 32 );
+    rocketnet_unit_check( ROCKETNET_CONNECT_DATA_OFFSET_IPV4 == 33 );
+    rocketnet_unit_check( ROCKETNET_CONNECT_DATA_OFFSET_IPV6 == ROCKETNET_CONNECT_DATA_OFFSET_IPV4 + 6 );
+    rocketnet_unit_check( ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID == ROCKETNET_CONNECT_DATA_OFFSET_IPV6 + 18 );
+    rocketnet_unit_check( ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK == ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID + ROCKETNET_KEY_BYTES );
+    rocketnet_unit_check( sizeof( ( (struct rocketnet_connect_data_t *) 0 )->ipv4_address ) == 6 );
+    rocketnet_unit_check( sizeof( ( (struct rocketnet_connect_data_t *) 0 )->ipv6_address ) == 18 );
+    rocketnet_unit_check( sizeof( ( (struct rocketnet_connect_data_t *) 0 )->server_public_key ) == 32 );
 
     // t12. Token binding: the refusal of a token already in use is a refusal-class
     // counter. The constant only; the binding itself is run in test_unit_handshake_budgets.cpp
