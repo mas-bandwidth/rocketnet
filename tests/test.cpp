@@ -276,8 +276,8 @@ static int rocketnet_unit_worker( const char * name )
 #if defined( _WIN32 )
     // MSVC treats _IOLBF as full buffering and rejects a zero buffer size.
     // A full buffer flushes when it fills, wherever that falls in a line, so
-    // it is sized above any one worker's output (the ed25519 witness alone
-    // prints about 6 KB): the worker's lines reach the shared pipe in the one
+    // it is sized above any one worker's output (the largest witness prints
+    // a few KB): the worker's lines reach the shared pipe in the one
     // write of the fflush below, and parallel workers never tear a line. A
     // text-mode stream may split a flush into several writes as it converts
     // newlines, so stdout is binary: a flush is then a single write.

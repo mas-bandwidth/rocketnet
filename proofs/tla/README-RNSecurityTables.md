@@ -173,7 +173,7 @@ replaying `tf` is the on-path attacker of STANDARD.md's replay paragraph.
 | `RefuseUnremembered` (FloodSpec, a definition) | `FALSE` since 2026-10-20: only a source with a recorded failure is refused | reversed witness `TRUE`: a full table refused every source it could not remember |
 | `BackwardsRollover` (FloodSpec, a definition) | `TRUE` since 2026-10-24: the window also rolls over when the clock steps back before its start | reversed witness `FALSE`: the one-sided rollover keeps a spent window open for the length of a backwards correction |
 
-## The failed-signature budget under a flood (FloodSpec)
+## The failed-verification budget under a flood (FloodSpec)
 
 `FloodSpec` models `rocketnet_token_verify_budget_allow`,
 `rocketnet_token_verify_budget_record_failure` and the window decay
@@ -194,7 +194,7 @@ length of clock movement in either direction. Under the one-sided
 rollover (`BackwardsRollover = FALSE`, the code before 2026-10-24) a
 forger spends the budget in a window begun at clock 2 (6 states), the clock steps
 back to 0, and the source is still refused: the window would stay open
-for the correction plus its length. `test_signature_budget_window_restarts_on_backwards_clock`
+for the correction plus its length. `test_token_verify_budget_window_restarts_on_backwards_clock`
 pins the code: the budget spent at timestamp 1000 refuses the source,
 and the same source is allowed at 900.
 
@@ -217,7 +217,7 @@ send rate and the arrival order of one update provide in the code.
 over the budget is spread across updates and every client is admitted.
 
 `ChargeSpec` is the refusal past the verify that charges the
-failed-signature budget: one sender with a valid token whose sealed
+failed-verification budget: one sender with a valid token whose sealed
 block does not open, or whose key is small-order, inside one window
 (the clock is held). `ChargedRefusal` spends one unit of the work
 budget, as every verify does, and records a failure. Once the window's

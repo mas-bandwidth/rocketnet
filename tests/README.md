@@ -16,7 +16,7 @@ set. Commands below run from the repository root unless stated otherwise.
 ## Vendored test dependencies
 
 - `wycheproof/` — C2SP/wycheproof known-answer vectors for the primitives
-  rocketnet calls (ChaCha20-Poly1305, X25519, Ed25519), parsed by
+  rocketnet calls (ChaCha20-Poly1305, X25519), parsed by
   tests/wycheproof.h. See tests/wycheproof/README.md for the pin and hashes.
 
 ## Fixtures and where each case runs

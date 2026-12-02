@@ -1048,7 +1048,7 @@ static int rocketnet_server_transport_send_queue_of( const rocketnet_server_tran
 
 // The protocol reserve of each queue, in frames: the most protocol frames
 // one update can start in that queue, from the constants that bound them.
-//   - handshakes_per_update: each request taken to the signature verify is
+//   - handshakes_per_update: each request taken to the token open is
 //     answered by at most one challenge or denied, and no other request is.
 //     All of them may hash to one queue, so every queue keeps all of it.
 //   - disconnect_packets_per_update: the whole-server allowance of

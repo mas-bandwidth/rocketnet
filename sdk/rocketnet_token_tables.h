@@ -34,7 +34,7 @@
 // copying at most capacity live entries. The
 // one-live-connection rule needs no table of its own: the
 // claim and the history refuse a token from a second address before the
-// signature verify, a connected address is refused at the top of the request
+// token open, a connected address is refused at the top of the request
 // path, and the client-id check refuses a second live connection for a
 // token's client id (sdk/rocketnet_server_protocol.cpp).
 
@@ -75,8 +75,8 @@ int rocketnet_used_token_history_claim_check( const struct rocketnet_used_token_
                                               double current_time );
 
 // whether claim_record would succeed now, without writing anything: the
-// claim rung refuses on capacity with this, read-only, before the signature,
-// and the claim itself is written only once the signature verifies, so an
+// claim rung refuses on capacity with this, read-only, before the token open,
+// and the claim itself is written only once the sealed block opens, so an
 // unauthenticated request leaves nothing in the claim table.
 
 int rocketnet_used_token_history_claim_can_record( const struct rocketnet_used_token_history_t * history,
@@ -84,7 +84,7 @@ int rocketnet_used_token_history_claim_can_record( const struct rocketnet_used_t
                                                    double current_time );
 
 // records the request claim for this token until the handshake deadline,
-// after the signature verifies and before any seal or keypair work. returns 0
+// after the sealed block opens and before any keypair work. returns 0
 // when the claim table has no free or expired slot; a live claim is never
 // replaced or evicted.
 

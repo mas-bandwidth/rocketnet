@@ -544,8 +544,8 @@ int rocketnet_config_read_sized( const char * type, void * config, const void * 
 // and the key exchange. A request past it is dropped before any of that work
 // and counted; the client's next request, at its send rate, is processed in a
 // later update (proofs/tla/RNSecurityTables.tla HonestRequest). The cost of
-// one request is measured by benchmarks/handshake_cost.cpp; with the version 2
-// token (an Ed25519 verify and a sealed-box open per request) it was about 130
+// one request is measured by benchmarks/handshake_cost.cpp; with the earlier
+// public-key token (a verify and an open per request) it was about 130
 // to 190 us with a valid token on a Ryzen 7 255, so the old fixed budget of
 // 1024, now the ceiling, let one update run about 190 ms of handshakes. The
 // default of 16 bounded that to about 3 ms and still seats a 1000-client mass
