@@ -7,8 +7,9 @@
 // (standard/TRANSPORT.md, Connect token), regenerated through the
 // implementation. The frozen token and its identifier are the sdk's shipped
 // constants; the three negative vectors are minted with the published test
-// keys and the fixed ephemeral X25519 secrets, so their bytes are stable and
-// a conforming server must refuse each for the reason its vector names.
+// server keys and fixed token nonces, so their bytes are stable and a
+// conforming server must refuse each for the reason its vector names; the
+// server key derivation and key id vectors are the t6.6 formulas.
 
 #include "test_unit_standard.h"
 
@@ -30,12 +31,6 @@
 #else
 #include "../sodium/sodium.h"
 #endif // #if defined( ROCKETNET_USE_SYSTEM_SODIUM )
-
-static const uint8_t rn_test_wrong_server_public_key[32] = {
-    0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc,
-    0xdd, 0xee, 0xff, 0x00, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80,
-    0x90, 0xa0, 0xb0, 0xc0, 0xd0, 0xe0, 0xf0, 0x01
-};
 
 static void rn_test_fill_signed( struct rocketnet_connect_data_t * sf )
 {
@@ -63,45 +58,86 @@ static void rn_test_fill_private( struct rocketnet_connect_token_private_t * pf 
     memcpy( pf->server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 }
 
-#if ROCKETNET_DEV
+// the seal of t6.1 by hand, independent of the sdk's writer: the connect data
+// as written, then XChaCha20-Poly1305-IETF of the private block under key
+// with the token nonce at bytes 72 to 95 and bytes 0 to 71 as associated
+// data, then the clear keys. pad_index >= 0 sets that byte of the zero pad
+// before sealing, so the seal covers it and a refusal is the pad's alone.
+static void rn_test_seal_by_hand( uint8_t * token, const struct rocketnet_connect_data_t * sf,
+                                  const struct rocketnet_connect_token_private_t * pf,
+                                  const uint8_t * key, int pad_index )
+{
+    rocketnet_write_connect_data( sf, token );
+    if ( pad_index >= 0 )
+    {
+        token[ROCKETNET_CONNECT_DATA_OFFSET_PAD + pad_index] = 0x01;
+    }
+
+    uint8_t private_block[ROCKETNET_PRIVATE_BLOCK_BYTES];
+    rocketnet_write_connect_token_private( pf, private_block );
+
+    unsigned long long sealed_bytes = 0;
+    rocketnet_unit_check( crypto_aead_xchacha20poly1305_ietf_encrypt( token + ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK, &sealed_bytes,
+                                                                      private_block, ROCKETNET_PRIVATE_BLOCK_BYTES,
+                                                                      token, ROCKETNET_TOKEN_AD_BYTES, NULL,
+                                                                      token + ROCKETNET_CONNECT_DATA_OFFSET_NONCE, key ) == 0 );
+    rocketnet_unit_check( sealed_bytes == ROCKETNET_SEALED_BLOCK_BYTES );
+    sodium_memzero( private_block, sizeof( private_block ) );
+
+    memcpy( token + ROCKETNET_CONNECT_DATA_BYTES, pf->client_to_server_key, ROCKETNET_KEY_BYTES );
+    memcpy( token + ROCKETNET_CONNECT_DATA_BYTES + ROCKETNET_KEY_BYTES, pf->server_to_client_key, ROCKETNET_KEY_BYTES );
+}
+
+// the three negative vectors' tokens. bad address flags and the tampered
+// public field are sealed under the development key, the wrong server key
+// under rocketnet_test_other_server_key with that key's own id; each with
+// its own fixed nonce
+static void rn_test_negative_token( const char * id, uint8_t * token )
+{
+    struct rocketnet_connect_data_t sf;
+    struct rocketnet_connect_token_private_t pf;
+    rn_test_fill_signed( &sf );
+    rn_test_fill_private( &pf );
+
+    const uint8_t * key = rocketnet_test_server_key;
+
+    if ( strcmp( id, "t6.bad-address-flags" ) == 0 )
+    {
+        sf.address_flags = 0x05;
+        memcpy( sf.token_nonce, rocketnet_test_token_vector_nonce[1], ROCKETNET_TOKEN_NONCE_BYTES );
+    }
+    else if ( strcmp( id, "t6.wrong-server-key" ) == 0 )
+    {
+        key = rocketnet_test_other_server_key;
+        rocketnet_server_key_id( sf.server_key_id, key );
+        memcpy( sf.token_nonce, rocketnet_test_token_vector_nonce[2], ROCKETNET_TOKEN_NONCE_BYTES );
+    }
+    else
+    {
+        rocketnet_unit_check( strcmp( id, "t6.tampered-public-field" ) == 0 );
+        memcpy( sf.token_nonce, rocketnet_test_token_vector_nonce[3], ROCKETNET_TOKEN_NONCE_BYTES );
+    }
+
+    rn_test_seal_by_hand( token, &sf, &pf, key, -1 );
+
+    if ( strcmp( id, "t6.tampered-public-field" ) == 0 )
+    {
+        // the expire timestamp raised by one after sealing
+
+        uint8_t * p = token + ROCKETNET_CONNECT_DATA_OFFSET_EXPIRE;
+        rocketnet_write_uint64( &p, ROCKETNET_TEST_EXPIRE_TS + 1 );
+    }
+}
 
 static const rn_standard_vector_t standard_connect_token_table[] = {
-    RN_STANDARD_VECTOR( "t6.frozen-token", "d9145006887766554433221100f9ac68000000002cfaac68000000000a00000001cb00710a409c0000000000000000000000000000000000003d2490889d374c296fab1d5770cb71476a06f74ef2f2540cf2215f7614f4801cd622aaba9c50e763fee524359b346dad155bbcba8369e291f8a966c2338f2a04071c9df819c6f1ae0c3bacd7b6f5b1d0a8b7ca0489c01d03c1ea5c84738e35a2790595ed645aa7afbeea242277a7de07c83f9eefea8c2cbfc7bc2d298ff826a462c95fff2fa9d11ccc232b20990c5417e2b2674dfd871cf37c6e797aa7bc4d7cb417f690c5d0b1688f1f497f82860f705ebdf3a92376ea0fea507d18d73e4d7a21e10f88b9fcf8f981ea74a77d7531edca801bcb8e7684249c47400dcdbf5ca4ea6aaf3f4f97633db2b5d035315fde519f7852edb943e86ea2ca7152632fc02b481d0cfdb403adf23afe80e7989e635300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ee93da92a342ff6caa56c6db74124ae50c74b6dc23d3ce654a355906f81ded1b0498a6cc65761edcbb35b55c55dce7079cf6e22fa6f3b6763cd839abbeec0b090102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" ),
-    RN_STANDARD_VECTOR( "t6.token-identifier", "f10952a0db61d36130367589cbbc4061" ),
-    RN_STANDARD_VECTOR( "t6.bad-address-flags", "d9145006887766554433221100f9ac68000000002cfaac68000000000a000000057f000001409c0000000000000000000000000000000000003d2490889d374c296fab1d5770cb71476a06f74ef2f2540cf2215f7614f4801c392d174a38b3b1beafaf1fe824870841c5fa531bc6eafdb6402c124664488c1c2a99501390343bcc14fe86f6bff6760c186072cd71305c22e1e48455146f1b4d5303ab2f8c0cf00862b27bb946f0e68d7110d0d02c7d32a8325457e1984828353d13d884013499648a55d51f5dad4c374d1bd6c240e77007e155113cbda35738507b96401aa610cf2f5c42e84a929390bbafc5da0ea875d2613b47d3a06cd0e0178deeb75fad63dd866c56a50915ff448c3f2ff14dc2dbb060e5c5fc88565a00c42ae4a657a3387e5db997a9f962275733d029a8f6f1f3bb09a1e3e6ad155fcd02e46942c06ac87597ee1e14eedfa4b60000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000011c9be0673691bca89e21b4f043a753ecfbc106b35da4fbd0e75820618746e9e46f1a04ba02aa856687b556baf7858e1d9a34f7ea6db99015ae39fcece9c5a000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" ),
-    RN_STANDARD_VECTOR( "t6.wrong-server-key", "d9145006887766554433221100f9ac68000000002cfaac68000000000a000000017f000001409c000000000000000000000000000000000000112233445566778899aabbccddeeff00102030405060708090a0b0c0d0e0f00123b7bb8c91ae008711fb12846780bcdf1e065f821bdfec49f57e7c7dcd4c48233c1b73309627db4a0507190cf77e80ad351e3b77875ce2fa402077ece66829706fb8b49ced850c90cc84bce77d3e1cf75362ec49c0236a44bf637fbbcfaad7bbb1598363d28afb57c7d559f78edc84969546eb3f9e32388a4d3bf9a2bd23594c0b92afd5a95bf17b4eeec31440d358e6392052c3e2b0f2cc2dbea39fd148d78077579870ea94f3b5176ee62fc4ac79296bba3a67cda2c623572cf8bfec808b3c3e9ee443decf1431a7c6787c032fd91765d56342da1f0259b0313b73b55fbeb91f3aefc02d6f879131971176bf0337a9000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008aabe0846120792549db7a9ee8acfabce532386dcc28ac0d35762a39ce5b2b31b8ddf35182922be8338bf75e70f8f94f8008238d4cd5195ce48a7e461e92ce0f0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" ),
-    RN_STANDARD_VECTOR( "t6.sealed-mismatch", "d9145006887766554433221100f9ac68000000002cfaac68000000000a000000017f000001409c0000000000000000000000000000000000003d2490889d374c296fab1d5770cb71476a06f74ef2f2540cf2215f7614f4801c9fd7ad6dcff4298dd3f96d5b1b2af910a0535b1488d7f8fabb349a982880b615c5624f4619321018a2cf6104cb9310530b7b3a4aad40f42063e2ea1612d14e23e63458b6045c44325a1f38a0d6d0f4d0e3745b28e49a872f30e8b92cd2ec71a7f17cbe71ff641e76202c266e24303bd015bef903f57ceac4dd4d2d8fd68a8016d4fc43a20bf45d5cf7774230589f987b20fa7464ce1cd0f552f1eba7a287f9b9f2e141d9b65068747978ba608923c0136f24c957a2867c04aefd7870c1cf539316ef9a6f1fec93ab6a9ecf6645de7291e75847945ee91cf4f53c36de56d7cbb5175330115a67142085c47d795002b62900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fe967c27a18a0a273d7fee64d0261fc1ead17d08a28aa507e116f589b42ac840d9e320ec0a2a9ee746a551bea60273999d1cf4b2cbb6e30f8c47933b92ee6a0e0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" ),
+    RN_STANDARD_VECTOR( "t6.frozen-token", "9cbc3717887766554433221100f9ac68000000002cfaac68000000000a00000001cb00710a409c00000000000000000000000000000000000000000000000000e7fcffd463bff925303132333435363738393a3b3c3d3e3f4041424344454647d5424d637456175ed2a9402e1de5add916c6d4829e33be581f0a56a1fe04e720e2d4125bd65cbecbeb95d8591b9219695a118475dd2eb8af36109b3d1ed56647b7ce6b9cf3bb4850d0ca705235c855a67fd745313a5560e17b5734e80c20ac7daa81082ace36fc18f263822fdd09801b3f19aa62a321246a6e177d9a3cc94e49e577cd7267d207fbc98a0456cdbea69be44771a2747afd8b0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0" ),
+    RN_STANDARD_VECTOR( "t6.token-identifier", "d4cb5ac5a51e3c62313e9b64781dd0da" ),
+    RN_STANDARD_VECTOR( "t6.bad-address-flags", "9cbc3717887766554433221100f9ac68000000002cfaac68000000000a000000057f000001409c00000000000000000000000000000000000000000000000000e7fcffd463bff925707172737475767778797a7b7c7d7e7f8081828384858687d6ffafc402710baa40b39b19207d72dd4a0d77bdcb78451c8d0fd497f424b16797edf13b82d9c0d2ac54a93ff5fc22c0cd7412e68a87d0497d24eb71a6c275d04090e63fcb1aadda9348c157f4df0c6e6bebefe9c849326088b918dc14fa195150c92a95e15e9ea72aa843d9cb0f6951796dea9bbc948ff006e167432077c8a148371dc7de74d4ed173b06e887e4a49669be59c981f8b9480102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0" ),
+    RN_STANDARD_VECTOR( "t6.wrong-server-key", "9cbc3717887766554433221100f9ac68000000002cfaac68000000000a000000017f000001409c00000000000000000000000000000000000000000000000000fcc32bf183e0e12f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a78fac5510fe3a10e66a00d27b072e7e51d883873089287fd06f5c0edb9861762f24a3d368183506a95a672f2e9cb5d1402a42f6e1c70a6d5713c7e39fde1e2db67d3209bc72a5804c5957cc083d1110baa5598b64e5f3ed4fdeafaed9f4af8d5843f173f0a8dd0108b4711d607131ec07b19874a2744aa7abef1b1758e9b94f507d788358a31f1c2e8a48dea4b7403a2fadbb12167b06b2c60102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0" ),
+    RN_STANDARD_VECTOR( "t6.tampered-public-field", "9cbc3717887766554433221100f9ac68000000002dfaac68000000000a000000017f000001409c00000000000000000000000000000000000000000000000000e7fcffd463bff925b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7e45322eeebbac5b9113dfcd786126ac81244c5c4c6f5a3b56145c0dd71bfb83953b6aa9896ced36306a8b88c837c8e5ad25bf3bb1b507d60fc2d0f84caa83ab5b3afd3442237683092b76212767394eef1a6a46f3c855241f4e9eab67090e7d45149a7566d8e7b4f2ab72a67f3fc2373ab02ba46d672ccc4ae3b0adf2e7163ea608cdf600a6d8adcd8908b39ae7eaa2aaf3abfb72e0b2ec40102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0" ),
+    RN_STANDARD_VECTOR( "t6.server-key-derivation", "2af7ec26ef27d6b26990b9572ac1afca515a6692b0e95f3f6f2173821bc993c5" ),
+    RN_STANDARD_VECTOR( "t6.server-key-id", "e7fcffd463bff925" ),
 };
-
-// crypto_box_seal's construction with a caller-supplied ephemeral X25519
-// secret, so the sealed block is stable: epk = X25519(esk, basepoint),
-// nonce = BLAKE2b-192(epk || server_public_key), output epk || crypto_box_easy.
-static int rn_test_seal_with_ephemeral( uint8_t * c, const uint8_t * m, unsigned long long mlen,
-                                        const uint8_t * server_public_key, const uint8_t * esk )
-{
-    uint8_t epk[crypto_box_PUBLICKEYBYTES];
-    uint8_t nonce[crypto_box_NONCEBYTES];
-    if ( crypto_scalarmult_base( epk, esk ) != 0 )
-    {
-        return -1;
-    }
-
-    crypto_generichash_state state;
-    if ( crypto_generichash_init( &state, NULL, 0, crypto_box_NONCEBYTES ) != 0 ||
-         crypto_generichash_update( &state, epk, crypto_box_PUBLICKEYBYTES ) != 0 ||
-         crypto_generichash_update( &state, server_public_key, crypto_box_PUBLICKEYBYTES ) != 0 ||
-         crypto_generichash_final( &state, nonce, crypto_box_NONCEBYTES ) != 0 )
-    {
-        return -1;
-    }
-    if ( crypto_box_easy( c + crypto_box_PUBLICKEYBYTES, m, mlen, nonce, server_public_key, esk ) != 0 )
-    {
-        return -1;
-    }
-    memcpy( c, epk, crypto_box_PUBLICKEYBYTES );
-
-    return 0;
-}
 
 static int standard_connect_token_generate( const char * id, uint8_t * out, int capacity )
 {
@@ -125,98 +161,52 @@ static int standard_connect_token_generate( const char * id, uint8_t * out, int 
         return ROCKETNET_TOKEN_IDENTIFIER_BYTES;
     }
 
-    struct rocketnet_connect_data_t sf;
-    struct rocketnet_connect_token_private_t pf;
-
-    if ( strcmp( id, "t6.bad-address-flags" ) == 0 )
+    if ( strcmp( id, "t6.bad-address-flags" ) == 0 || strcmp( id, "t6.wrong-server-key" ) == 0 ||
+         strcmp( id, "t6.tampered-public-field" ) == 0 )
     {
         if ( capacity < ROCKETNET_CONNECT_TOKEN_BYTES )
         {
             return -1;
         }
-        rn_test_fill_signed( &sf );
-        sf.address_flags = 0x05;
-        rn_test_fill_private( &pf );
-        return rocketnet_write_connect_token_deterministic( &sf, &pf, rocketnet_test_backend_secret_key,
-                                                            rocketnet_test_token_vector_ephemeral_secret[1], out )
-                   ? ROCKETNET_CONNECT_TOKEN_BYTES
-                   : -1;
-    }
-
-    if ( strcmp( id, "t6.wrong-server-key" ) == 0 )
-    {
-        if ( capacity < ROCKETNET_CONNECT_TOKEN_BYTES )
-        {
-            return -1;
-        }
-        rn_test_fill_signed( &sf );
-        memcpy( sf.server_public_key, rn_test_wrong_server_public_key, 32 );
-        rn_test_fill_private( &pf );
-        return rocketnet_write_connect_token_deterministic( &sf, &pf, rocketnet_test_backend_secret_key,
-                                                            rocketnet_test_token_vector_ephemeral_secret[2], out )
-                   ? ROCKETNET_CONNECT_TOKEN_BYTES
-                   : -1;
-    }
-
-    if ( strcmp( id, "t6.sealed-mismatch" ) == 0 )
-    {
-        if ( capacity < ROCKETNET_CONNECT_TOKEN_BYTES )
-        {
-            return -1;
-        }
-
-        // a private block whose protocol id disagrees with the signed one
-
-        rn_test_fill_signed( &sf );
-        rn_test_fill_private( &pf );
-        pf.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
-        pf.protocol_id = ROCKETNET_TEST_PROTOCOL_ID + 1;
-
-        uint8_t private_block[ROCKETNET_PRIVATE_BLOCK_BYTES];
-        rocketnet_write_connect_token_private( &pf, private_block );
-        if ( rn_test_seal_with_ephemeral( sf.sealed_private_block, private_block, ROCKETNET_PRIVATE_BLOCK_BYTES,
-                                          rocketnet_test_server_public_key, rocketnet_test_token_vector_ephemeral_secret[3] ) != 0 )
-        {
-            return -1;
-        }
-
-        uint8_t signed_buffer[ROCKETNET_CONNECT_DATA_BYTES];
-        rocketnet_write_connect_data( &sf, signed_buffer );
-
-        uint8_t signature[ROCKETNET_SIGNATURE_BYTES];
-        crypto_sign_detached( signature, NULL, signed_buffer, sizeof( signed_buffer ), rocketnet_test_backend_secret_key );
-
-        uint8_t * p = out;
-        memcpy( p, signed_buffer, ROCKETNET_CONNECT_DATA_BYTES );
-        p += ROCKETNET_CONNECT_DATA_BYTES;
-        memcpy( p, signature, ROCKETNET_SIGNATURE_BYTES );
-        p += ROCKETNET_SIGNATURE_BYTES;
-        memcpy( p, pf.client_to_server_key, ROCKETNET_KEY_BYTES );
-        p += ROCKETNET_KEY_BYTES;
-        memcpy( p, pf.server_to_client_key, ROCKETNET_KEY_BYTES );
-        p += ROCKETNET_KEY_BYTES;
-        memset( p, 0, (size_t) ( ROCKETNET_CONNECT_TOKEN_BYTES - ( p - out ) ) );
+        rn_test_negative_token( id, out );
         return ROCKETNET_CONNECT_TOKEN_BYTES;
+    }
+
+    if ( strcmp( id, "t6.server-key-derivation" ) == 0 )
+    {
+        if ( capacity < ROCKETNET_SERVER_KEY_BYTES )
+        {
+            return -1;
+        }
+        return rocketnet_derive_server_key( rocketnet_test_master_key, (const uint8_t *) "server-1", 8, out ) == ROCKETNET_STATUS_OK
+                   ? ROCKETNET_SERVER_KEY_BYTES
+                   : -1;
+    }
+
+    if ( strcmp( id, "t6.server-key-id" ) == 0 )
+    {
+        if ( capacity < ROCKETNET_SERVER_KEY_ID_BYTES )
+        {
+            return -1;
+        }
+        rocketnet_server_key_id( out, rocketnet_test_server_key );
+        return ROCKETNET_SERVER_KEY_ID_BYTES;
     }
 
     return -1;
 }
 
-#endif // #if ROCKETNET_DEV
-
-// the server and client drivers of the zero-field cases below, also run on
-// the bad-address-flags vector's token
+// the server and client drivers of the cases below
 static int rn_zero_client_admits( const uint8_t * token );
 static int rn_zero_server_process( const uint8_t * token, struct rocketnet_counters_t * counters, int * response_bytes );
 
 static void test_standard_connect_token_vectors()
 {
-#if ROCKETNET_DEV
     const int count = (int) ( sizeof( standard_connect_token_table ) / sizeof( standard_connect_token_table[0] ) );
     rocketnet_unit_check( rn_standard_vectors_walk( standard_connect_token_table, count, standard_connect_token_generate ) == count );
-#endif // #if ROCKETNET_DEV
 
-    // the frozen token's identifier is the t3 twin
+    // the frozen token's identifier is the t3 twin, and the frozen token is
+    // the sdk's writer's output for its inputs, sealed by hand here
 
     uint8_t identifier[ROCKETNET_TOKEN_IDENTIFIER_BYTES];
     rocketnet_connect_token_identifier( identifier, rocketnet_test_frozen_token );
@@ -225,125 +215,111 @@ static void test_standard_connect_token_vectors()
     struct rocketnet_connect_data_t sf;
     struct rocketnet_connect_token_private_t pf;
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    struct rocketnet_connect_token_t parsed;
     struct rocketnet_connect_token_private_t opened;
 
-    // production fresh-ephemeral token minting opens and verifies cleanly
+    rn_test_fill_signed( &sf );
+    const uint8_t frozen_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };
+    memcpy( sf.ipv4_address, frozen_address, 6 );
+    memcpy( sf.token_nonce, rocketnet_test_token_nonce, ROCKETNET_TOKEN_NONCE_BYTES );
+    rn_test_fill_private( &pf );
+    rn_test_seal_by_hand( token, &sf, &pf, rocketnet_test_server_key, -1 );
+    rocketnet_unit_check( memcmp( token, rocketnet_test_frozen_token, ROCKETNET_CONNECT_TOKEN_BYTES ) == 0 );
+
+    // the derivation and key id vectors are the formulas of t6.6 computed
+    // with the primitives directly
+
+    uint8_t message[8 + 32];
+    uint8_t expected[32];
+    uint8_t actual[32];
+    memcpy( message, "RKTNSKEY", 8 );
+    memcpy( message + 8, "server-1", 8 );
+    rocketnet_unit_check( crypto_generichash( expected, 32, message, 16, rocketnet_test_master_key, 32 ) == 0 );
+    rocketnet_unit_check( rocketnet_derive_server_key( rocketnet_test_master_key, (const uint8_t *) "server-1", 8, actual ) == ROCKETNET_STATUS_OK );
+    rocketnet_unit_check( memcmp( expected, actual, 32 ) == 0 );
+
+    memcpy( message, "RKTNKYID", 8 );
+    memcpy( message + 8, rocketnet_test_server_key, 32 );
+    rocketnet_unit_check( crypto_generichash( expected, 32, message, 40, NULL, 0 ) == 0 );
+    rocketnet_server_key_id( actual, rocketnet_test_server_key );
+    rocketnet_unit_check( memcmp( expected, actual, 8 ) == 0 );
+    rocketnet_unit_check( memcmp( actual, rocketnet_test_server_key_id, 8 ) == 0 );
+
+    // production fresh-nonce token minting opens cleanly
 
     rn_test_fill_signed( &sf );
     rn_test_fill_private( &pf );
     rocketnet_unit_check( rocketnet_write_connect_token( &sf, &pf, rocketnet_test_server_key, token ) );
+    rocketnet_unit_check( rocketnet_open_connect_token( &opened, token, rocketnet_test_server_key ) == 1 );
+    rocketnet_unit_check( memcmp( &opened, &pf, sizeof( opened ) ) == 0 );
 
-    rocketnet_read_connect_token( &parsed, token );
-    rocketnet_unit_check( rocketnet_verify_signed_connect_data( parsed.connect_data, parsed.signature, rocketnet_test_backend_public_key ) );
-    rocketnet_unit_check( rocketnet_open_connect_token_private( &opened, parsed.connect_data, rocketnet_test_server_public_key, rocketnet_test_server_secret_key ) );
-    rocketnet_unit_check( rocketnet_connect_token_private_consistent( &opened, parsed.connect_data ) );
+    // the three refusals: build each negative vector's token and run it
+    // through the server, which must refuse it for the reason its vector
+    // names, unanswered and with no claim
 
-    // the three refusals: build each negative vector's token and assert the
-    // server-side refusal that its vector names.
+    struct rocketnet_counters_t counters;
+    int response_bytes = -1;
 
-    // bad address flags: the flag byte carries a bit beyond IPv4 and IPv6
+    // bad address flags: refused at the flags check, before any crypto, and
+    // the client refuses the token before it sends anything
 
-    rn_test_fill_signed( &sf );
-    sf.address_flags = 0x05;
-    rn_test_fill_private( &pf );
-#if ROCKETNET_DEV
-    rocketnet_unit_check( rocketnet_write_connect_token_deterministic( &sf, &pf, rocketnet_test_backend_secret_key,
-                                                                       rocketnet_test_token_vector_ephemeral_secret[1], token ) );
-#else
-    rocketnet_unit_check( rocketnet_write_connect_token( &sf, &pf, rocketnet_test_server_key, token ) );
-#endif // #if ROCKETNET_DEV
-    rocketnet_read_connect_token( &parsed, token );
-    rocketnet_unit_check( parsed.connect_data[ROCKETNET_CONNECT_DATA_OFFSET_ADDRESS_FLAGS] == 0x05 );
-    rocketnet_unit_check( ( parsed.connect_data[ROCKETNET_CONNECT_DATA_OFFSET_ADDRESS_FLAGS] & ~( ROCKETNET_ADDRESS_FLAG_IPV4 | ROCKETNET_ADDRESS_FLAG_IPV6 ) ) != 0 );
+    rn_test_negative_token( "t6.bad-address-flags", token );
+    rocketnet_unit_check( token[ROCKETNET_CONNECT_DATA_OFFSET_ADDRESS_FLAGS] == 0x05 );
+    rocketnet_unit_check( rocketnet_open_connect_token( &opened, token, rocketnet_test_server_key ) == 1 );
+    rocketnet_unit_check( rn_zero_server_process( token, &counters, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
+    rocketnet_unit_check( response_bytes == 0 );
+    rocketnet_unit_check( counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_BAD_ADDRESS_FLAGS] == 1 );
+    rocketnet_unit_check( counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == 0 );
+    rocketnet_unit_check( !rn_zero_client_admits( token ) );
 
-    // run it: the server refuses the request at the flags rung, unanswered,
-    // and the client refuses the token before it sends anything
-    {
-        struct rocketnet_counters_t flag_counters;
-        int flag_response_bytes = -1;
-        rocketnet_unit_check( rn_zero_server_process( token, &flag_counters, &flag_response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
-        rocketnet_unit_check( flag_response_bytes == 0 );
-        rocketnet_unit_check( flag_counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_BAD_ADDRESS_FLAGS] == 1 );
-        rocketnet_unit_check( !rn_zero_client_admits( token ) );
-    }
+    // wrong server key: a well-formed token for another server, refused at
+    // the key id check; its own key opens it, the target server's does not
 
-    // wrong server key: the block is sealed to another server public key, so
-    // the server's own key cannot open it, even though the signature verifies
+    rn_test_negative_token( "t6.wrong-server-key", token );
+    rocketnet_unit_check( memcmp( token + ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID, rocketnet_test_server_key_id, 8 ) != 0 );
+    rocketnet_unit_check( rocketnet_open_connect_token( &opened, token, rocketnet_test_other_server_key ) == 1 );
+    rocketnet_unit_check( rocketnet_open_connect_token( &opened, token, rocketnet_test_server_key ) == 0 );
+    rocketnet_unit_check( rn_zero_server_process( token, &counters, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
+    rocketnet_unit_check( response_bytes == 0 );
+    rocketnet_unit_check( counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_SERVER_KEY] == 1 );
+    rocketnet_unit_check( counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == 0 );
 
-    rn_test_fill_signed( &sf );
-    memcpy( sf.server_public_key, rn_test_wrong_server_public_key, 32 );
-    rn_test_fill_private( &pf );
-#if ROCKETNET_DEV
-    rocketnet_unit_check( rocketnet_write_connect_token_deterministic( &sf, &pf, rocketnet_test_backend_secret_key,
-                                                                       rocketnet_test_token_vector_ephemeral_secret[2], token ) );
-#else
-    rocketnet_unit_check( rocketnet_write_connect_token( &sf, &pf, rocketnet_test_server_key, token ) );
-#endif // #if ROCKETNET_DEV
-    rocketnet_read_connect_token( &parsed, token );
-    rocketnet_unit_check( rocketnet_verify_signed_connect_data( parsed.connect_data, parsed.signature, rocketnet_test_backend_public_key ) );
-    rocketnet_unit_check( !rocketnet_open_connect_token_private( &opened, parsed.connect_data, rocketnet_test_server_public_key, rocketnet_test_server_secret_key ) );
+    // the same token with its key id rewritten to the target server's: past
+    // the key id check, and the seal does not open
 
-    // sealed mismatch: the block opens but its inner protocol id disagrees
-    // with the signed one
+    memcpy( token + ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID, rocketnet_test_server_key_id, 8 );
+    rocketnet_unit_check( rn_zero_server_process( token, &counters, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
+    rocketnet_unit_check( counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_SERVER_KEY] == 0 );
+    rocketnet_unit_check( counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == 1 );
 
-    rn_test_fill_signed( &sf );
-    rn_test_fill_private( &pf );
-    pf.protocol_id = ROCKETNET_TEST_PROTOCOL_ID + 1;
+    // tampered public field: the key id matches and the seal does not open
 
-    uint8_t private_block[ROCKETNET_PRIVATE_BLOCK_BYTES];
-    rocketnet_write_connect_token_private( &pf, private_block );
-#if ROCKETNET_DEV
-    rocketnet_unit_check( rn_test_seal_with_ephemeral( sf.sealed_private_block, private_block, ROCKETNET_PRIVATE_BLOCK_BYTES,
-                                                       rocketnet_test_server_public_key, rocketnet_test_token_vector_ephemeral_secret[3] ) == 0 );
-#else
-    rocketnet_unit_check( crypto_box_seal( sf.sealed_private_block, private_block, ROCKETNET_PRIVATE_BLOCK_BYTES,
-                                           rocketnet_test_server_public_key ) == 0 );
-#endif // #if ROCKETNET_DEV
-    uint8_t signed_buffer[ROCKETNET_CONNECT_DATA_BYTES];
-    rocketnet_write_connect_data( &sf, signed_buffer );
+    rn_test_negative_token( "t6.tampered-public-field", token );
+    rocketnet_unit_check( rocketnet_open_connect_token( &opened, token, rocketnet_test_server_key ) == 0 );
+    rocketnet_unit_check( rn_zero_server_process( token, &counters, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
+    rocketnet_unit_check( response_bytes == 0 );
+    rocketnet_unit_check( counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == 1 );
 
-    uint8_t signature[ROCKETNET_SIGNATURE_BYTES];
-    crypto_sign_detached( signature, NULL, signed_buffer, sizeof( signed_buffer ), rocketnet_test_backend_secret_key );
-    rocketnet_unit_check( rocketnet_verify_signed_connect_data( signed_buffer, signature, rocketnet_test_backend_public_key ) );
-    rocketnet_unit_check( rocketnet_open_connect_token_private( &opened, signed_buffer, rocketnet_test_server_public_key, rocketnet_test_server_secret_key ) );
-    rocketnet_unit_check( !rocketnet_connect_token_private_consistent( &opened, signed_buffer ) );
+    // the retired counters stay zero on every path
+
+    rocketnet_unit_check( counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY] == 0 );
+    rocketnet_unit_check( counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SEALED_MISMATCH] == 0 );
 }
 
 REGISTER_UNIT_TEST( test_standard_connect_token_vectors );
 
-// The zero fields of the token (TRANSPORT.md t1 rule 3, t6.1 to t6.3): a
-// receiver drops a structure whose zero[n] field is not all zero. The outer
-// pad (bytes 512..575) is checked where the client admits the token, the
-// signed pad (329..383) there too and again before the server admits the
-// request, and the private pad (152..191) right after the sealed block
-// opens. Each field is poked at its first and last byte; the
-// signed buffer is re-signed and the private block re-sealed so every refusal
-// is the zero field's alone. Time is an argument and nothing here opens a
-// socket.
-
-#define RN_ZERO_OUTER_OFFSET        512
-#define RN_ZERO_OUTER_BYTES         64
-#define RN_ZERO_SIGNED_OFFSET       329
-#define RN_ZERO_SIGNED_BYTES        55
-#define RN_ZERO_PRIVATE_OFFSET      152
-#define RN_ZERO_PRIVATE_BYTES       40
-
-ROCKETNET_STATIC_ASSERT( RN_ZERO_OUTER_OFFSET + RN_ZERO_OUTER_BYTES == ROCKETNET_CONNECT_TOKEN_BYTES, "the outer pad ends the token" );
-ROCKETNET_STATIC_ASSERT( RN_ZERO_SIGNED_OFFSET + RN_ZERO_SIGNED_BYTES == ROCKETNET_CONNECT_DATA_BYTES, "the signed pad ends the signed data" );
-ROCKETNET_STATIC_ASSERT( RN_ZERO_PRIVATE_OFFSET + RN_ZERO_PRIVATE_BYTES == ROCKETNET_PRIVATE_BLOCK_BYTES, "the private pad ends the private block" );
-
-// what the token carries: the family of its one address, and the first byte
-// to set in each zero field (-1 leaves the field zero). absent_index is a
-// byte of the absent family's address field, which is bytes[n] with any
-// value valid (t6.2), not a zero field.
+// The zero pad of the connect data (TRANSPORT.md t1 rule 3, t6.2): bytes 57
+// to 63 are zero[7], inside the token associated data, so the seal covers
+// them. A client refuses a token whose pad is not all zero, and a server
+// counts the request as CONNECTION_REQUEST_WRONG_VERSION. Each pad byte is
+// poked at the first and last index and sealed by hand over the poked bytes,
+// so every refusal is the pad's alone. The address bytes of the absent
+// family are bytes[n], any value valid, not a zero field. Time is an
+// argument and nothing here opens a socket.
 
 struct rn_zero_token_t
 {
     int ipv6;
-    int outer_index;
-    int signed_index;
-    int private_index;
+    int pad_index;
     int absent_index;
 };
 
@@ -353,8 +329,7 @@ static void rn_zero_mint( uint8_t * token, const struct rn_zero_token_t * spec )
     struct rocketnet_connect_token_private_t pf;
     rn_test_fill_signed( &sf );
     rn_test_fill_private( &pf );
-    pf.protocol_id = sf.protocol_id;
-    pf.expire_timestamp = sf.expire_timestamp;
+    memcpy( sf.token_nonce, rocketnet_test_token_nonce, ROCKETNET_TOKEN_NONCE_BYTES );
 
     if ( spec->ipv6 )
     {
@@ -388,42 +363,10 @@ static void rn_zero_mint( uint8_t * token, const struct rn_zero_token_t * spec )
         }
     }
 
-    uint8_t private_block[ROCKETNET_PRIVATE_BLOCK_BYTES];
-    rocketnet_write_connect_token_private( &pf, private_block );
-    if ( spec->private_index >= 0 )
-    {
-        private_block[RN_ZERO_PRIVATE_OFFSET + spec->private_index] = 0x01;
-    }
-    rocketnet_unit_check( crypto_box_seal( sf.sealed_private_block, private_block, ROCKETNET_PRIVATE_BLOCK_BYTES,
-                                           rocketnet_test_server_public_key ) == 0 );
-
-    uint8_t signed_buffer[ROCKETNET_CONNECT_DATA_BYTES];
-    rocketnet_write_connect_data( &sf, signed_buffer );
-    if ( spec->signed_index >= 0 )
-    {
-        signed_buffer[RN_ZERO_SIGNED_OFFSET + spec->signed_index] = 0x01;
-    }
-
-    uint8_t signature[ROCKETNET_SIGNATURE_BYTES];
-    crypto_sign_detached( signature, NULL, signed_buffer, sizeof( signed_buffer ), rocketnet_test_backend_secret_key );
-
-    uint8_t * p = token;
-    memcpy( p, signed_buffer, ROCKETNET_CONNECT_DATA_BYTES );
-    p += ROCKETNET_CONNECT_DATA_BYTES;
-    memcpy( p, signature, ROCKETNET_SIGNATURE_BYTES );
-    p += ROCKETNET_SIGNATURE_BYTES;
-    memcpy( p, pf.client_to_server_key, ROCKETNET_KEY_BYTES );
-    p += ROCKETNET_KEY_BYTES;
-    memcpy( p, pf.server_to_client_key, ROCKETNET_KEY_BYTES );
-    p += ROCKETNET_KEY_BYTES;
-    memset( p, 0, (size_t) ( ROCKETNET_CONNECT_TOKEN_BYTES - ( p - token ) ) );
-    if ( spec->outer_index >= 0 )
-    {
-        token[RN_ZERO_OUTER_OFFSET + spec->outer_index] = 0x01;
-    }
+    rn_test_seal_by_hand( token, &sf, &pf, rocketnet_test_server_key, spec->pad_index );
 }
 
-static const struct rn_zero_token_t rn_zero_none = { 0, -1, -1, -1, -1 };
+static const struct rn_zero_token_t rn_zero_none = { 0, -1, -1 };
 
 static int rn_zero_client_admits( const uint8_t * token )
 {
@@ -478,7 +421,13 @@ static int rn_zero_server_process( const uint8_t * token, struct rocketnet_count
     memcpy( server.packet_filter, tag, ROCKETNET_FILTER_VALUE_BYTES );
     memcpy( server.server_key, rocketnet_test_server_key, 32 );
     memcpy( server.server_key_id, rocketnet_test_server_key_id, 8 );
-    rocketnet_unit_check( rocketnet_address_parse( &server.advertised_ipv4, "203.0.113.10:40000" ) );
+    // the server advertises the token's own IPv4 address, so a vector minted
+    // for 127.0.0.1 reaches the check its vector names
+
+    const uint8_t * ipv4 = token + ROCKETNET_CONNECT_DATA_OFFSET_IPV4;
+    char advertised[32];
+    snprintf( advertised, sizeof( advertised ), "%d.%d.%d.%d:%d", ipv4[0], ipv4[1], ipv4[2], ipv4[3], ipv4[4] | ( ipv4[5] << 8 ) );
+    rocketnet_unit_check( rocketnet_address_parse( &server.advertised_ipv4, ( token[ROCKETNET_CONNECT_DATA_OFFSET_ADDRESS_FLAGS] & ROCKETNET_ADDRESS_FLAG_IPV4 ) ? advertised : "203.0.113.10:40000" ) );
     rocketnet_unit_check( rocketnet_address_parse( &server.advertised_ipv6, "[2001:db8::1]:40000" ) );
 
     memcpy( server.cookie_key, rocketnet_test_cookie_key, 32 );
@@ -503,7 +452,7 @@ static int rn_zero_server_process( const uint8_t * token, struct rocketnet_count
     uint8_t request[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
     rocketnet_write_connection_request_packet( request, tag, NULL, rocketnet_test_salt,
                                                rocketnet_test_client_eph_public,
-                                               parsed.connect_data, parsed.signature );
+                                               parsed.connect_data );
 
     const uint64_t cookie_expire = ROCKETNET_TEST_CREATE_TS + 3;
     uint8_t cookie_mac[ROCKETNET_COOKIE_MAC_BYTES];
@@ -530,23 +479,11 @@ static int rn_zero_server_process( const uint8_t * token, struct rocketnet_count
     return result;
 }
 
-static void rn_zero_server_refuses( const struct rn_zero_token_t * spec, int counter )
-{
-    uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    rn_zero_mint( token, spec );
-
-    struct rocketnet_counters_t counters;
-    int response_bytes = -1;
-    rocketnet_unit_check( rn_zero_server_process( token, &counters, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
-    rocketnet_unit_check( response_bytes == 0 );
-    rocketnet_unit_check( counters.values[counter] == 1 );
-}
-
 static void test_standard_connect_token_zero_fields()
 {
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
 
-    // all-zero fields are accepted, at every layer
+    // an all-zero pad is accepted, at every layer
 
     rn_zero_mint( token, &rn_zero_none );
     rocketnet_unit_check( rn_zero_client_admits( token ) );
@@ -565,28 +502,28 @@ static void test_standard_connect_token_zero_fields()
         rocketnet_unit_check( rn_zero_server_process( token, &counters, &response_bytes ) == ROCKETNET_SERVER_PROCESS_SEND_CHALLENGE );
     }
 
-    // the outer pad, first and last byte: the client refuses the token
+    // the pad, first and last byte: the seal opens over the poked bytes, the
+    // client refuses the token and the server ignores the request as the
+    // wrong version, before any crypto
 
-    const int outer_indices[2] = { 0, RN_ZERO_OUTER_BYTES - 1 };
+    const int pad_indices[2] = { 0, ROCKETNET_CONNECT_DATA_PAD_BYTES - 1 };
     for ( int i = 0; i < 2; i++ )
     {
         struct rn_zero_token_t spec = rn_zero_none;
-        spec.outer_index = outer_indices[i];
+        spec.pad_index = pad_indices[i];
         rn_zero_mint( token, &spec );
-        rocketnet_unit_check( !rn_zero_client_admits( token ) );
-    }
+        rocketnet_unit_check( !rocketnet_connect_data_pad_is_zero( token ) );
 
-    // the signed pad, first and last byte: the client refuses the token and
-    // the server ignores the request
-
-    const int signed_indices[2] = { 0, RN_ZERO_SIGNED_BYTES - 1 };
-    for ( int i = 0; i < 2; i++ )
-    {
-        struct rn_zero_token_t spec = rn_zero_none;
-        spec.signed_index = signed_indices[i];
-        rn_zero_mint( token, &spec );
+        struct rocketnet_connect_token_private_t opened;
+        rocketnet_unit_check( rocketnet_open_connect_token( &opened, token, rocketnet_test_server_key ) == 1 );
         rocketnet_unit_check( !rn_zero_client_admits( token ) );
-        rn_zero_server_refuses( &spec, ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_VERSION );
+
+        struct rocketnet_counters_t counters;
+        int response_bytes = -1;
+        rocketnet_unit_check( rn_zero_server_process( token, &counters, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
+        rocketnet_unit_check( response_bytes == 0 );
+        rocketnet_unit_check( counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_VERSION] == 1 );
+        rocketnet_unit_check( counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == 0 );
     }
 
     // the address bytes of the absent family are bytes[n], any value valid,
@@ -608,39 +545,28 @@ static void test_standard_connect_token_zero_fields()
         rocketnet_unit_check( rn_zero_server_process( token, &counters, &response_bytes ) == ROCKETNET_SERVER_PROCESS_SEND_CHALLENGE );
     }
 
-    // the private pad, first and last byte: the sealed block opens but the
-    // server refuses it as one that did not, and its staging is wiped
+    // a seal that does not open leaves the output untouched and the staging
+    // wiped at exit
 
-    const int private_indices[2] = { 0, RN_ZERO_PRIVATE_BYTES - 1 };
-    for ( int i = 0; i < 2; i++ )
-    {
-        struct rn_zero_token_t spec = rn_zero_none;
-        spec.private_index = private_indices[i];
+    rn_zero_mint( token, &rn_zero_none );
+    token[ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK] ^= 0x01;
 
-        rn_zero_server_refuses( &spec, ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK );
-
-        rn_zero_mint( token, &spec );
-        struct rocketnet_connect_token_t parsed;
-        rocketnet_read_connect_token( &parsed, token );
-        rocketnet_unit_check( rocketnet_verify_signed_connect_data( parsed.connect_data, parsed.signature, rocketnet_test_backend_public_key ) );
-
-        struct rocketnet_connect_token_private_t opened;
-        memset( &opened, 0xaa, sizeof( opened ) );
-        struct rocketnet_connect_token_private_t untouched = opened;
+    struct rocketnet_connect_token_private_t opened;
+    memset( &opened, 0xaa, sizeof( opened ) );
+    struct rocketnet_connect_token_private_t untouched = opened;
 #if ROCKETNET_DEV
-        rn_zero_exit_seen = 0;
-        rn_zero_exit_clean = 0;
-        rocketnet_token_private_block_hook = rn_zero_block_seen;
+    rn_zero_exit_seen = 0;
+    rn_zero_exit_clean = 0;
+    rocketnet_token_private_block_hook = rn_zero_block_seen;
 #endif // #if ROCKETNET_DEV
-        const int opened_ok = rocketnet_open_connect_token_private( &opened, parsed.connect_data, rocketnet_test_server_public_key, rocketnet_test_server_secret_key );
+    const int opened_ok = rocketnet_open_connect_token( &opened, token, rocketnet_test_server_key );
 #if ROCKETNET_DEV
-        rocketnet_token_private_block_hook = NULL;
-        rocketnet_unit_check( rn_zero_exit_seen == 1 );
-        rocketnet_unit_check( rn_zero_exit_clean );
+    rocketnet_token_private_block_hook = NULL;
+    rocketnet_unit_check( rn_zero_exit_seen == 1 );
+    rocketnet_unit_check( rn_zero_exit_clean );
 #endif // #if ROCKETNET_DEV
-        rocketnet_unit_check( !opened_ok );
-        rocketnet_unit_check( memcmp( &opened, &untouched, sizeof( opened ) ) == 0 );
-    }
+    rocketnet_unit_check( !opened_ok );
+    rocketnet_unit_check( memcmp( &opened, &untouched, sizeof( opened ) ) == 0 );
 }
 
 REGISTER_UNIT_TEST( test_standard_connect_token_zero_fields );

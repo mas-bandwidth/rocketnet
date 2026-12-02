@@ -93,8 +93,8 @@ bool rocketnet_connect_data_names_port_zero( const struct rocketnet_connect_data
 }
 
 // t6.6 labels, from the t3 table: 8 ASCII bytes each, no terminator hashed
-static const uint8_t rocketnet_server_key_derivation_label[8] = { 'R', 'K', 'T', 'N', 'S', 'K', 'E', 'Y' };
-static const uint8_t rocketnet_server_key_id_label[8] = { 'R', 'K', 'T', 'N', 'K', 'Y', 'I', 'D' };
+ROCKETNET_STATIC_ASSERT( sizeof( ROCKETNET_SERVER_KEY_DERIVATION_LABEL ) == ROCKETNET_SERVER_KEY_LABEL_BYTES + 1, "the derivation label is 8 bytes" );
+ROCKETNET_STATIC_ASSERT( sizeof( ROCKETNET_SERVER_KEY_ID_LABEL ) == ROCKETNET_SERVER_KEY_LABEL_BYTES + 1, "the key id label is 8 bytes" );
 
 void rocketnet_server_key_id( uint8_t * server_key_id, const uint8_t * server_key )
 {
@@ -103,7 +103,7 @@ void rocketnet_server_key_id( uint8_t * server_key_id, const uint8_t * server_ke
     uint8_t hash[32];
     crypto_generichash_state state;
     crypto_generichash_init( &state, NULL, 0, sizeof( hash ) );
-    crypto_generichash_update( &state, rocketnet_server_key_id_label, sizeof( rocketnet_server_key_id_label ) );
+    crypto_generichash_update( &state, (const uint8_t *) ROCKETNET_SERVER_KEY_ID_LABEL, ROCKETNET_SERVER_KEY_LABEL_BYTES );
     crypto_generichash_update( &state, server_key, ROCKETNET_TOKEN_SERVER_KEY_BYTES );
     crypto_generichash_final( &state, hash, sizeof( hash ) );
     memcpy( server_key_id, hash, ROCKETNET_SERVER_KEY_ID_BYTES );
@@ -230,7 +230,7 @@ enum rocketnet_status_t rocketnet_derive_server_key( const uint8_t * master_key,
 
     crypto_generichash_state state;
     int result = crypto_generichash_init( &state, master_key, ROCKETNET_MASTER_KEY_BYTES, ROCKETNET_SERVER_KEY_BYTES );
-    result |= crypto_generichash_update( &state, rocketnet_server_key_derivation_label, sizeof( rocketnet_server_key_derivation_label ) );
+    result |= crypto_generichash_update( &state, (const uint8_t *) ROCKETNET_SERVER_KEY_DERIVATION_LABEL, ROCKETNET_SERVER_KEY_LABEL_BYTES );
     result |= crypto_generichash_update( &state, server_id, (unsigned long long) server_id_bytes );
     result |= crypto_generichash_final( &state, server_key, ROCKETNET_SERVER_KEY_BYTES );
     sodium_memzero( &state, sizeof( state ) );

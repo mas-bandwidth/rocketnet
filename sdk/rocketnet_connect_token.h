@@ -62,6 +62,12 @@ extern "C"
 #define ROCKETNET_SERVER_KEY_ID_BYTES           8
 /** @brief Byte size of the token nonce. */
 #define ROCKETNET_TOKEN_NONCE_BYTES             24
+/** @brief t6.6 server key derivation label: 8 ASCII bytes, hashed without a terminator. */
+#define ROCKETNET_SERVER_KEY_DERIVATION_LABEL   "RKTNSKEY"
+/** @brief t6.6 server key id label: 8 ASCII bytes, hashed without a terminator. */
+#define ROCKETNET_SERVER_KEY_ID_LABEL           "RKTNKYID"
+/** @brief Byte size of each t6.6 label. */
+#define ROCKETNET_SERVER_KEY_LABEL_BYTES        8
 /** @brief Most bytes of a server id the derivation takes (t6.6 form 1). */
 #define ROCKETNET_SERVER_ID_MAX_BYTES           64
 /** @brief Byte size of the unkeyed token identifier. */

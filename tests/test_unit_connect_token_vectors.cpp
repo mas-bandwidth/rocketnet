@@ -21,6 +21,7 @@
 #include "rocketnet_connect_token.h"
 #include "rocketnet_base64.h"
 #include "rocketnet_test_vectors.h"
+#include "wycheproof.h"                 // rocketnet_test_fixture, the embedded fixture lookup
 
 // Match the header to the sodium implementation linked into the SDK.
 #if defined( ROCKETNET_USE_SYSTEM_SODIUM )

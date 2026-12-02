@@ -151,16 +151,18 @@ static void test_standard_transport_appendices_vectors()
     uint8_t scratch[4];
     rocketnet_unit_check( standard_transport_appendices_generate( "tc.no-such-vector", scratch, (int) sizeof( scratch ) ) == -1 );
 
-    // t2.2. Backend trust: Ed25519 public key on the server, seal is X25519, no shared secret.
-    rocketnet_unit_check( ROCKETNET_SIGNATURE_BYTES == crypto_sign_BYTES );
-    rocketnet_unit_check( sizeof( ( (struct rocketnet_server_transport_config_t *) 0 )->backend_public_key ) == (size_t) crypto_sign_PUBLICKEYBYTES );
-    rocketnet_unit_check( sizeof( ( (struct rocketnet_server_transport_config_t *) 0 )->server_public_key ) == (size_t) crypto_scalarmult_BYTES );
-    rocketnet_unit_check( ROCKETNET_SEALED_BLOCK_BYTES == ROCKETNET_PRIVATE_BLOCK_BYTES + crypto_box_SEALBYTES );
-    rocketnet_unit_check( ROCKETNET_KEY_BYTES == crypto_box_PUBLICKEYBYTES );
+    // t2.2. Backend trust: one symmetric server key per server, shared with the
+    // backend only; the private block is sealed with XChaCha20-Poly1305 under it.
+    rocketnet_unit_check( sizeof( ( (struct rocketnet_server_transport_config_t *) 0 )->server_key ) == (size_t) crypto_aead_xchacha20poly1305_ietf_KEYBYTES );
+    rocketnet_unit_check( ROCKETNET_SERVER_KEY_BYTES == crypto_aead_xchacha20poly1305_ietf_KEYBYTES );
+    rocketnet_unit_check( ROCKETNET_SEALED_BLOCK_BYTES == ROCKETNET_PRIVATE_BLOCK_BYTES + crypto_aead_xchacha20poly1305_ietf_ABYTES );
+    rocketnet_unit_check( ROCKETNET_TOKEN_NONCE_BYTES == crypto_aead_xchacha20poly1305_ietf_NPUBBYTES );
 
-    // t6. Token authenticity: detached Ed25519 over the signed block, private block sealed to the server.
-    rocketnet_unit_check( crypto_sign_BYTES == 64 );
-    rocketnet_unit_check( ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES <= ROCKETNET_CONNECT_DATA_BYTES );
+    // t6. Token authenticity: the seal's tag covers the public fields as
+    // associated data, bytes 0 to 71, through the server key id; nothing else
+    // authenticates the token.
+    rocketnet_unit_check( ROCKETNET_TOKEN_AD_BYTES == ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID + ROCKETNET_SERVER_KEY_ID_BYTES );
+    rocketnet_unit_check( ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES == ROCKETNET_CONNECT_DATA_BYTES );
 
     // t2. Token scope: one server, one optional IPv4 and one optional IPv6, contiguous, no server list.
     rocketnet_unit_check( ROCKETNET_ADDRESS_FLAG_IPV4 == 0x01 );
@@ -169,11 +171,13 @@ static void test_standard_transport_appendices_vectors()
     rocketnet_unit_check( ROCKETNET_CONNECT_DATA_OFFSET_ADDRESS_FLAGS == 32 );
     rocketnet_unit_check( ROCKETNET_CONNECT_DATA_OFFSET_IPV4 == 33 );
     rocketnet_unit_check( ROCKETNET_CONNECT_DATA_OFFSET_IPV6 == ROCKETNET_CONNECT_DATA_OFFSET_IPV4 + 6 );
-    rocketnet_unit_check( ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID == ROCKETNET_CONNECT_DATA_OFFSET_IPV6 + 18 );
-    rocketnet_unit_check( ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK == ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID + ROCKETNET_KEY_BYTES );
+    rocketnet_unit_check( ROCKETNET_CONNECT_DATA_OFFSET_PAD == ROCKETNET_CONNECT_DATA_OFFSET_IPV6 + 18 );
+    rocketnet_unit_check( ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID == ROCKETNET_CONNECT_DATA_OFFSET_PAD + ROCKETNET_CONNECT_DATA_PAD_BYTES );
+    rocketnet_unit_check( ROCKETNET_CONNECT_DATA_OFFSET_NONCE == ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID + ROCKETNET_SERVER_KEY_ID_BYTES );
+    rocketnet_unit_check( ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK == ROCKETNET_CONNECT_DATA_OFFSET_NONCE + ROCKETNET_TOKEN_NONCE_BYTES );
     rocketnet_unit_check( sizeof( ( (struct rocketnet_connect_data_t *) 0 )->ipv4_address ) == 6 );
     rocketnet_unit_check( sizeof( ( (struct rocketnet_connect_data_t *) 0 )->ipv6_address ) == 18 );
-    rocketnet_unit_check( sizeof( ( (struct rocketnet_connect_data_t *) 0 )->server_public_key ) == 32 );
+    rocketnet_unit_check( sizeof( ( (struct rocketnet_connect_data_t *) 0 )->server_key_id ) == ROCKETNET_SERVER_KEY_ID_BYTES );
 
     // t12. Token binding: the refusal of a token already in use is a refusal-class
     // counter. The constant only; the binding itself is run in test_unit_handshake_budgets.cpp
