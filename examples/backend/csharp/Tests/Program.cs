@@ -272,7 +272,7 @@ static class Tests
         }
     }
 
-    // every refusal of t6.4, in its order, and a version 2 token refused
+    // every refusal of t6.4, in its order, and a connect token v2 refused
     // before any field of it is read
 
     static void test_open_refusals()
@@ -284,13 +284,13 @@ static class Tests
 
         byte[] v2 = new byte[ConnectToken.ConnectTokenV2Bytes];
         BinaryPrimitives.WriteUInt32LittleEndian( v2, ConnectToken.WireVersionV2 );
-        Check( ConnectToken.Open( v2, serverKey, out _ ) == TokenRefusal.WrongLength, "a v2 token is refused by its length" );
-        Check( ConnectToken.Parse( Convert.ToBase64String( v2 ) ) == null, "a v2 token string (768 characters) is refused" );
+        Check( ConnectToken.Open( v2, serverKey, out _ ) == TokenRefusal.WrongLength, "a connect token v2 is refused by its length" );
+        Check( ConnectToken.Parse( Convert.ToBase64String( v2 ) ) == null, "a connect token v2 string (768 characters) is refused" );
         Check( ConnectToken.Parse( Convert.ToBase64String( token ) + "=" ) == null && ConnectToken.Parse( new string( '!', ConnectToken.ConnectTokenStringChars ) ) == null, "a bad token string is refused" );
 
         byte[] changed = token.ToArray();
         BinaryPrimitives.WriteUInt32LittleEndian( changed, ConnectToken.WireVersionV2 );
-        Check( ConnectToken.Open( changed, serverKey, out _ ) == TokenRefusal.WrongVersion, "the v2 version at v3 length is refused" );
+        Check( ConnectToken.Open( changed, serverKey, out _ ) == TokenRefusal.WrongVersion, "the connect token v2 version at connect token v3 length is refused" );
 
         foreach ( byte flags in new byte[] { 0x00, 0x05, 0x80 } )
         {
@@ -495,7 +495,7 @@ static class Tests
             ( "empty id", () => registry.Register( "", addressA ) ),
             ( "65 byte id", () => registry.Register( new string( 'x', 65 ), addressA ) ),
             ( "a host key in production", () => registry.Register( "bad", addressA, hostKey ) ),
-            ( "a v2 public key", () => registry.Register( "bad", addressA, null, hostKey ) ),
+            ( "a connect token v2 public key", () => registry.Register( "bad", addressA, null, hostKey ) ),
         };
         foreach ( (string what, Action register) in refusals )
         {

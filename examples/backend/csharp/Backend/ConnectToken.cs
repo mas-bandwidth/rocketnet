@@ -2,7 +2,7 @@
     RocketNet. Copyright 2026 Más Bandwidth LLC.
     Licensed under the GNU Affero General Public License v3.0 or later, or the Más Bandwidth Source License 1.0 (MBSL-1.0). See LICENSE and MBSL.md.
 
-    The connect token a backend mints: the 312 byte version 3 token of
+    The connect token a backend mints: the 312 byte connect token v3 of
     standard/TRANSPORT.md t6, byte for byte the one
     sdk/rocketnet_connect_token.cpp writes. It is symmetric: the private
     block is sealed with XChaCha20-Poly1305 under the one server's own
@@ -55,7 +55,7 @@ namespace RocketNet.Backend
     }
 
     // Why a server refuses a token, in the order of t6.4. A token of an
-    // earlier version is never interpreted: a v2 token (576 bytes) fails the
+    // earlier version is never interpreted: a connect token v2 (576 bytes) fails the
     // length check, and one of this length with another version fails the
     // version check.
 
@@ -234,7 +234,7 @@ namespace RocketNet.Backend
 
         // opens a token the way a server does (t6.4): version, address flags,
         // zero pad, server key id, then the seal. Refuses an earlier version,
-        // a v2 token included, before reading any other field
+        // a connect token v2 included, before reading any other field
 
         public static TokenRefusal Open( byte[] token, byte[] serverKey, out ConnectTokenPrivate? privateFields )
         {
@@ -285,7 +285,7 @@ namespace RocketNet.Backend
         }
 
         // the token string a client takes: exactly 416 base64 characters, so a
-        // v2 string (768 characters) is refused; null otherwise
+        // connect token v2 string (768 characters) is refused; null otherwise
 
         public static byte[]? Parse( string text )
         {
@@ -526,13 +526,13 @@ namespace RocketNet.Backend
             ArgumentNullException.ThrowIfNull( getenv );
             BackendConfig config = new BackendConfig();
 
-            // the version 2 token's keys: refused by name, never ignored, so a
+            // the connect token v2 keys: refused by name, never ignored, so a
             // deployment that still sets them learns why its tokens changed
             foreach ( string retired in new[] { "ROCKETNET_BACKEND_PRIVATE_KEY", "ROCKETNET_BACKEND_SERVER_PUBLIC_KEY" } )
             {
                 if ( !string.IsNullOrEmpty( getenv( retired ) ) )
                 {
-                    throw new ArgumentException( $"{retired} is a version 2 token key, refused since v1.4.0: set ROCKETNET_BACKEND_MASTER_KEY (--keygen prints one) and give each server the key derived for its id (docs/KEYS.md)" );
+                    throw new ArgumentException( $"{retired} is a connect token v2 key, refused since v1.4.0: set ROCKETNET_BACKEND_MASTER_KEY (--keygen prints one) and give each server the key derived for its id (docs/KEYS.md)" );
                 }
             }
 

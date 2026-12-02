@@ -8,7 +8,7 @@
     writes the token.
 
     Keys and settings come from the environment (see README.md). The token
-    is version 3: sealed with XChaCha20-Poly1305 under the one server's own
+    is connect token v3: sealed with XChaCha20-Poly1305 under the one server's own
     key, which the backend derives from its master key
     (ROCKETNET_BACKEND_MASTER_KEY) and the server's id. With no master key
     it refuses to start, unless ROCKETNET_BACKEND_DEVELOPMENT=1 asks for

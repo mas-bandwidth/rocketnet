@@ -21,7 +21,7 @@ namespace RocketNet.Backend
         [JsonPropertyName( "server_key" )]
         public string? ServerKey { get; set; }
 
-        // the version 2 registration's X25519 public key: refused, never ignored
+        // the connect token v2 registration's X25519 public key: refused, never ignored
         [JsonPropertyName( "public_key" )]
         public string? PublicKey { get; set; }
     }
@@ -58,7 +58,7 @@ namespace RocketNet.Backend
         {
             if ( !string.IsNullOrEmpty( publicKeyText ) )
             {
-                throw new ArgumentException( "public_key is the version 2 registration, refused since v1.4.0: a server holds a symmetric server key, derived by the backend from the server id" );
+                throw new ArgumentException( "public_key is the connect token v2 registration, refused since v1.4.0: a server holds a symmetric server key, derived by the backend from the server id" );
             }
             if ( addresses == null )
             {
