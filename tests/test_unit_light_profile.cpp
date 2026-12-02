@@ -235,12 +235,14 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // windows Release unit, MSVC). The server measured 64 more than the
 // Linux-derived pin, as on macOS (16128 more for the path probe, not 16064):
 // actual=1577771935 (CI, windows Release unit, MSVC).
-// Connect token v3 (the symmetric token, wire format version 3): 320 fewer
-// to the client and 128 fewer to the server at 1000 clients, derived from the
-// Linux reading (actual=15195090 and 2146872050, hetzner2, gcc, Debug, DEV
-// ON), not measured on this platform.
+// Connect token v3 (the symmetric token, wire format version 3): 128 fewer
+// to the server at 1000 clients, derived from the Linux reading
+// (actual=2146872050, hetzner2, gcc, Debug, DEV ON) and passing on the
+// Windows matrix; 256 fewer to the client, measured, the 64-byte rounding
+// of the client's token storage landing one line higher than on Linux, as on
+// macOS: actual=15398956 (test matrix, windows Release unit, MSVC).
 #define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1576723231 )
-#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14350316 )
+#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14350380 )
 #elif defined( __APPLE__ )
 // macOS arm64 (studio), clang, Release.
 // The figures are the planned peak: the probe's actual= lines (server

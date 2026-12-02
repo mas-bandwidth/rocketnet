@@ -25,7 +25,7 @@ channel-seed-sweep|linux|x86_64|gcc|Release|devON|none|-~-|default	nightly-chann
 clang-tidy|linux|x86_64|gcc|Release|devON|none|-~-|default	static.yml	tidy	*	clang-tidy	per-commit	tidy
 client+server(tests/client_server)|linux|x86_64|gcc|Release|devON|none|-~-|default	nightly-frame-budget.yml	linux-frame-budget	Enforce P=32 frame budget	client	nightly	frame-budget pair
 client_main_thread_cost|linux|x86_64|gcc|Release|devON|none|-~-|default	nightly-frame-budget.yml	linux-frame-budget	*	client_main_thread_cost	nightly	client main-thread cost
-connect_token_vectors|linux|x86_64|gcc|Release|devON|none|-~-|default	nightly-matrix-linux.yml	singles	Connect-token vectors regenerated	connect_token_vectors	nightly	standard's token vectors generator/check: a fresh generation must equal standard/vectors/connect_token_v2.json byte for byte
+connect_token_vectors|linux|x86_64|gcc|Release|devON|none|-~-|default	nightly-matrix-linux.yml	singles	Connect-token vectors regenerated	connect_token_vectors	nightly	standard's token vectors generator/check: a fresh generation must equal standard/vectors/connect_token_v3.json byte for byte
 connect_token_vectors|macos|arm64|appleclang|Release|devON|none|-~-|default	nightly-matrix-macos.yml	binaries-macos	Connect token vectors	connect_token_vectors	nightly	standard's token vectors generator/check
 connect_token_vectors|windows|x86_64|msvc|Release|devON|none|-~-|default	nightly-matrix-windows.yml	windows-suites	Connect token vectors	connect_token_vectors	nightly	standard's token vectors generator/check: what the MSVC build mints must equal the committed file byte for byte
 docs(links,examples,api)|linux|x86_64|gcc|Release|devON|none|-~-|default	docs.yml	docs	*	docs	per-commit	docs
