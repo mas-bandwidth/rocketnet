@@ -3,10 +3,10 @@
     Licensed under the GNU Affero General Public License v3.0 or later, or the Más Bandwidth Source License 1.0 (MBSL-1.0). See LICENSE and MBSL.md.
 */
 
-// test_unit_connect_token_vectors.cpp -- byte-stable 576-byte connect token
-// vectors in standard/vectors/connect_token_v2.json, the known answers another
-// implementation of the backend's minting (a Go backend first) is checked
-// against byte for byte.
+// test_unit_connect_token_vectors.cpp -- byte-stable 312-byte connect token
+// vectors, server key derivations and key ids in
+// standard/vectors/connect_token_v3.json, the known answers every other
+// implementation of the backend's minting is checked against byte for byte.
 //
 // The inputs and the generator live in tools/connect_token_vectors/main.cpp,
 // compiled here without its main, so the check and the tool that writes the
@@ -14,14 +14,13 @@
 // at build time (cmake/EmbedTestFixtures.cmake) and read from memory: no case
 // reads or writes a file, reads a clock or opens a socket. The file is
 // regenerated only by running the tool, ./bin/connect_token_vectors
-// standard/vectors/connect_token_v2.json.
+// standard/vectors/connect_token_v3.json.
 
 #include "test_unit_registry.h"
 
 #include "rocketnet_connect_token.h"
 #include "rocketnet_base64.h"
 #include "rocketnet_test_vectors.h"
-#include "wycheproof.h"
 
 // Match the header to the sodium implementation linked into the SDK.
 #if defined( ROCKETNET_USE_SYSTEM_SODIUM )
@@ -94,7 +93,7 @@ static uint64_t ctv_unhex_uint( const std::string & text, int count )
     return value;
 }
 
-// the committed standard/vectors/connect_token_v2.json, compiled into this binary
+// the committed standard/vectors/connect_token_v3.json, compiled into this binary
 // at build time (cmake/EmbedTestFixtures.cmake); 1 when it is there
 
 static int ctv_read_embedded( std::string & out )
@@ -102,7 +101,7 @@ static int ctv_read_embedded( std::string & out )
     out.clear();
 
     size_t bytes = 0;
-    const unsigned char * data = rocketnet_test_fixture( "standard/vectors/connect_token_v2.json", &bytes );
+    const unsigned char * data = rocketnet_test_fixture( "standard/vectors/connect_token_v3.json", &bytes );
     if ( !data )
     {
         return 0;
@@ -134,9 +133,10 @@ static std::vector<std::string> ctv_values( const std::string & text, const char
 
 struct ctv_file_vector_t
 {
-    uint8_t backend_seed[32];
-    uint8_t server_public_key[32];
-    uint8_t ephemeral_secret[32];
+    std::string server_id;
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    uint8_t server_key_id[ROCKETNET_SERVER_KEY_ID_BYTES];
+    uint8_t token_nonce[ROCKETNET_TOKEN_NONCE_BYTES];
     uint64_t client_id;
     uint64_t protocol_id;
     uint64_t create_timestamp;
@@ -151,14 +151,26 @@ struct ctv_file_vector_t
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
 };
 
+// the text after the first occurrence of section_key, so the derivations and
+// the vectors, which share field names, are read apart
+
+static std::string ctv_section( const std::string & text, const char * section_key )
+{
+    size_t at = text.find( std::string( "\"" ) + section_key + "\": [" );
+    rocketnet_unit_check( at != std::string::npos );
+    return text.substr( at );
+}
+
 static std::vector<ctv_file_vector_t> ctv_load()
 {
     std::string text;
     rocketnet_unit_check( ctv_read_embedded( text ) );
+    text = ctv_section( text, "vectors" );
 
-    std::vector<std::string> seed = ctv_values( text, "backend_signing_seed" );
-    std::vector<std::string> server_pk = ctv_values( text, "server_public_key" );
-    std::vector<std::string> esk = ctv_values( text, "ephemeral_secret" );
+    std::vector<std::string> server_id = ctv_values( text, "server_id" );
+    std::vector<std::string> server_key = ctv_values( text, "server_key" );
+    std::vector<std::string> server_key_id = ctv_values( text, "server_key_id" );
+    std::vector<std::string> nonce = ctv_values( text, "token_nonce" );
     std::vector<std::string> client_id = ctv_values( text, "client_id" );
     std::vector<std::string> protocol_id = ctv_values( text, "protocol_id" );
     std::vector<std::string> create = ctv_values( text, "create_timestamp" );
@@ -174,8 +186,8 @@ static std::vector<ctv_file_vector_t> ctv_load()
 
     size_t count = token.size();
     rocketnet_unit_check( count >= 4 );
-    rocketnet_unit_check( seed.size() == count && server_pk.size() == count && esk.size() == count );
-    rocketnet_unit_check( client_id.size() == count && protocol_id.size() == count );
+    rocketnet_unit_check( server_id.size() == count && server_key.size() == count && server_key_id.size() == count );
+    rocketnet_unit_check( nonce.size() == count && client_id.size() == count && protocol_id.size() == count );
     rocketnet_unit_check( create.size() == count && expire.size() == count && timeout.size() == count );
     rocketnet_unit_check( flags.size() == count && ipv4.size() == count && ipv6.size() == count );
     rocketnet_unit_check( user_data.size() == count && c2s.size() == count && s2c.size() == count );
@@ -185,9 +197,10 @@ static std::vector<ctv_file_vector_t> ctv_load()
     for ( size_t i = 0; i < count; i++ )
     {
         ctv_file_vector_t & v = vectors[i];
-        rocketnet_unit_check( ctv_unhex( seed[i], v.backend_seed, 32 ) );
-        rocketnet_unit_check( ctv_unhex( server_pk[i], v.server_public_key, 32 ) );
-        rocketnet_unit_check( ctv_unhex( esk[i], v.ephemeral_secret, 32 ) );
+        v.server_id = server_id[i];
+        rocketnet_unit_check( ctv_unhex( server_key[i], v.server_key, ROCKETNET_SERVER_KEY_BYTES ) );
+        rocketnet_unit_check( ctv_unhex( server_key_id[i], v.server_key_id, ROCKETNET_SERVER_KEY_ID_BYTES ) );
+        rocketnet_unit_check( ctv_unhex( nonce[i], v.token_nonce, ROCKETNET_TOKEN_NONCE_BYTES ) );
         v.client_id = ctv_unhex_uint( client_id[i], 8 );
         v.protocol_id = ctv_unhex_uint( protocol_id[i], 8 );
         v.create_timestamp = ctv_unhex_uint( create[i], 8 );
@@ -203,6 +216,28 @@ static std::vector<ctv_file_vector_t> ctv_load()
     }
 
     return vectors;
+}
+
+// the standard's formulas computed here with the primitives directly, not
+// through the SDK functions the vectors are minted with (t6.6)
+
+static void ctv_independent_derive( const uint8_t * master_key, const std::string & server_id, uint8_t * server_key )
+{
+    std::vector<uint8_t> message( 8 + server_id.size() );
+    memcpy( &message[0], "RKTNSKEY", 8 );
+    memcpy( &message[8], server_id.data(), server_id.size() );
+    rocketnet_unit_check( crypto_generichash( server_key, 32, &message[0], message.size(), master_key, 32 ) == 0 );
+}
+
+static void ctv_independent_key_id( const uint8_t * server_key, uint8_t * server_key_id )
+{
+    uint8_t message[8 + 32];
+    memcpy( message, "RKTNKYID", 8 );
+    memcpy( message + 8, server_key, 32 );
+
+    uint8_t hash[32];
+    rocketnet_unit_check( crypto_generichash( hash, 32, message, sizeof( message ), NULL, 0 ) == 0 );
+    memcpy( server_key_id, hash, 8 );
 }
 
 // ---------------------------------------------------------------------------
@@ -227,30 +262,102 @@ static void test_vectors_regenerate_byte_identical()
     rocketnet_unit_check( existing == generated );
 }
 
-// every vector in the file: its seed expands to the test backend key, its
-// signature verifies, its sealed block opens with the test server secret, and
-// every field read back out of the token equals the field the file states
+// every derivation in the file: the master key is the published test master
+// key, and each server id derives the stated key and key id both through the
+// SDK and by the standard's formula computed here
 
-static void test_each_vector_verifies_and_opens()
+static void test_derivations_match_the_formula()
+{
+    std::string text;
+    rocketnet_unit_check( ctv_read_embedded( text ) );
+
+    std::vector<std::string> master = ctv_values( text, "master_key" );
+    rocketnet_unit_check( master.size() == 1 );
+    uint8_t master_key[ROCKETNET_MASTER_KEY_BYTES];
+    rocketnet_unit_check( ctv_unhex( master[0], master_key, ROCKETNET_MASTER_KEY_BYTES ) );
+    rocketnet_unit_check( memcmp( master_key, rocketnet_test_master_key, ROCKETNET_MASTER_KEY_BYTES ) == 0 );
+
+    std::string derivations = ctv_section( text, "derivations" );
+    derivations = derivations.substr( 0, derivations.find( "\"vectors\": [" ) );
+    std::vector<std::string> server_id = ctv_values( derivations, "server_id" );
+    std::vector<std::string> server_key = ctv_values( derivations, "server_key" );
+    std::vector<std::string> server_key_id = ctv_values( derivations, "server_key_id" );
+    rocketnet_unit_check( (int) server_id.size() == ctv_server_id_count );
+    rocketnet_unit_check( server_key.size() == server_id.size() && server_key_id.size() == server_id.size() );
+
+    bool saw_shortest = false, saw_longest = false;
+
+    for ( size_t i = 0; i < server_id.size(); i++ )
+    {
+        saw_shortest = saw_shortest || server_id[i].size() == 1;
+        saw_longest = saw_longest || server_id[i].size() == ROCKETNET_SERVER_ID_MAX_BYTES;
+
+        uint8_t stated_key[32], stated_id[8];
+        rocketnet_unit_check( ctv_unhex( server_key[i], stated_key, 32 ) );
+        rocketnet_unit_check( ctv_unhex( server_key_id[i], stated_id, 8 ) );
+
+        uint8_t sdk_key[32], sdk_id[8];
+        rocketnet_unit_check( rocketnet_derive_server_key( master_key, (const uint8_t *) server_id[i].data(),
+                                                           (int) server_id[i].size(), sdk_key ) == ROCKETNET_STATUS_OK );
+        rocketnet_server_key_id( sdk_id, sdk_key );
+
+        uint8_t formula_key[32], formula_id[8];
+        ctv_independent_derive( master_key, server_id[i], formula_key );
+        ctv_independent_key_id( formula_key, formula_id );
+
+        rocketnet_unit_check( memcmp( stated_key, sdk_key, 32 ) == 0 );
+        rocketnet_unit_check( memcmp( stated_key, formula_key, 32 ) == 0 );
+        rocketnet_unit_check( memcmp( stated_id, sdk_id, 8 ) == 0 );
+        rocketnet_unit_check( memcmp( stated_id, formula_id, 8 ) == 0 );
+
+        // two server ids never share a key or a key id here
+
+        for ( size_t j = 0; j < i; j++ )
+        {
+            rocketnet_unit_check( server_key[i] != server_key[j] );
+            rocketnet_unit_check( server_key_id[i] != server_key_id[j] );
+        }
+    }
+
+    rocketnet_unit_check( saw_shortest && saw_longest );
+}
+
+// every vector in the file: its server key is the development key or the
+// derivation of its server id, its key id is that key's, the token carries
+// that id and the stated nonce, the seal opens under the key, and every field
+// read back out of the token equals the field the file states
+
+static void test_each_vector_opens()
 {
     std::vector<ctv_file_vector_t> vectors = ctv_load();
     rocketnet_unit_check( (int) vectors.size() == ctv_input_count );
+
+    bool saw_dev = false, saw_derived = false;
 
     for ( size_t i = 0; i < vectors.size(); i++ )
     {
         const ctv_file_vector_t & v = vectors[i];
 
-        uint8_t backend_public_key[32];
-        uint8_t backend_secret_key[64];
-        rocketnet_unit_check( crypto_sign_seed_keypair( backend_public_key, backend_secret_key, v.backend_seed ) == 0 );
-        rocketnet_unit_check( memcmp( backend_public_key, rocketnet_test_backend_public_key, 32 ) == 0 );
-        rocketnet_unit_check( memcmp( backend_secret_key, rocketnet_test_backend_secret_key, 64 ) == 0 );
-        sodium_memzero( backend_secret_key, sizeof( backend_secret_key ) );
-        rocketnet_unit_check( memcmp( v.server_public_key, rocketnet_test_server_public_key, 32 ) == 0 );
+        uint8_t expected_key[32];
+        if ( v.server_id.empty() )
+        {
+            saw_dev = true;
+            memcpy( expected_key, rocketnet_test_server_key, 32 );
+        }
+        else
+        {
+            saw_derived = true;
+            ctv_independent_derive( rocketnet_test_master_key, v.server_id, expected_key );
+        }
+        rocketnet_unit_check( memcmp( v.server_key, expected_key, 32 ) == 0 );
+
+        uint8_t expected_id[8];
+        ctv_independent_key_id( v.server_key, expected_id );
+        rocketnet_unit_check( memcmp( v.server_key_id, expected_id, 8 ) == 0 );
+        rocketnet_unit_check( rocketnet_server_key_id_is_dev( v.server_key_id ) == v.server_id.empty() );
 
         struct rocketnet_connect_token_t token;
         rocketnet_read_connect_token( &token, v.token );
-        rocketnet_unit_check( rocketnet_verify_signed_connect_data( token.connect_data, token.signature, backend_public_key ) );
 
         struct rocketnet_connect_data_t token_fields;
         rocketnet_read_connect_data( &token_fields, token.connect_data );
@@ -262,52 +369,38 @@ static void test_each_vector_verifies_and_opens()
         rocketnet_unit_check( token_fields.address_flags == v.address_flags );
         rocketnet_unit_check( memcmp( token_fields.ipv4_address, v.ipv4_address, 6 ) == 0 );
         rocketnet_unit_check( memcmp( token_fields.ipv6_address, v.ipv6_address, 18 ) == 0 );
-        rocketnet_unit_check( memcmp( token_fields.server_public_key, v.server_public_key, 32 ) == 0 );
-
-        // the sealed box's first 32 bytes are the ephemeral public key the
-        // stated ephemeral secret derives
-
-        uint8_t epk[32];
-        rocketnet_unit_check( crypto_scalarmult_base( epk, v.ephemeral_secret ) == 0 );
-        rocketnet_unit_check( memcmp( token_fields.sealed_private_block, epk, 32 ) == 0 );
+        rocketnet_unit_check( memcmp( token_fields.server_key_id, v.server_key_id, 8 ) == 0 );
+        rocketnet_unit_check( memcmp( token_fields.token_nonce, v.token_nonce, ROCKETNET_TOKEN_NONCE_BYTES ) == 0 );
+        rocketnet_unit_check( rocketnet_connect_data_pad_is_zero( token.connect_data ) );
 
         struct rocketnet_connect_token_private_t private_fields;
-        rocketnet_unit_check( rocketnet_open_connect_token_private( &private_fields, token.connect_data,
-                                                                    rocketnet_test_server_public_key,
-                                                                    rocketnet_test_server_secret_key ) );
-        rocketnet_unit_check( rocketnet_connect_token_private_consistent( &private_fields, token.connect_data ) );
+        rocketnet_unit_check( rocketnet_open_connect_token( &private_fields, token.connect_data, v.server_key ) == 1 );
         rocketnet_unit_check( private_fields.client_id == v.client_id );
-        rocketnet_unit_check( private_fields.protocol_id == v.protocol_id );
-        rocketnet_unit_check( private_fields.expire_timestamp == v.expire_timestamp );
         rocketnet_unit_check( memcmp( private_fields.client_to_server_key, v.client_to_server_key, 32 ) == 0 );
         rocketnet_unit_check( memcmp( private_fields.server_to_client_key, v.server_to_client_key, 32 ) == 0 );
         rocketnet_unit_check( memcmp( private_fields.user_data, v.user_data, ROCKETNET_USER_DATA_BYTES ) == 0 );
 
-        // the clear token keys after the signature, then zero padding
+        // the clear token keys follow the connect data and end the token
 
         rocketnet_unit_check( memcmp( token.client_to_server_key, v.client_to_server_key, 32 ) == 0 );
         rocketnet_unit_check( memcmp( token.server_to_client_key, v.server_to_client_key, 32 ) == 0 );
-        for ( int b = ROCKETNET_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES + 64; b < ROCKETNET_CONNECT_TOKEN_BYTES; b++ )
-        {
-            rocketnet_unit_check( v.token[b] == 0 );
-        }
+        rocketnet_unit_check( ROCKETNET_CONNECT_DATA_BYTES + 2 * ROCKETNET_KEY_BYTES == ROCKETNET_CONNECT_TOKEN_BYTES );
 
-        // and the zero padding after the sealed block inside the signed data
+        // NEGATIVE: under the other test key the seal does not open
 
-        for ( int b = ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES; b < ROCKETNET_CONNECT_DATA_BYTES; b++ )
-        {
-            rocketnet_unit_check( v.token[b] == 0 );
-        }
+        rocketnet_unit_check( rocketnet_open_connect_token( &private_fields, token.connect_data, rocketnet_test_other_server_key ) == 0 );
     }
+
+    rocketnet_unit_check( saw_dev && saw_derived );
 }
 
-// the deterministic seal is crypto_box_seal's construction byte for byte: it
-// opens with libsodium's own crypto_box_seal_open and with an independent
-// crypto_box_open_easy under the blake2b-192(epk || pk) nonce; the same
-// inputs mint the same token twice; and outside the sealed block and the
-// signature it is the production writer's token exactly
+// the deterministic seal is XChaCha20-Poly1305-IETF exactly: libsodium's own
+// decrypt opens it under the server key with connect data bytes 0 to 71 as
+// associated data, a by-hand encrypt of the private block is the sealed block
+// byte for byte, the same inputs mint the same token twice, and outside the
+// nonce and the sealed block it is the production writer's token exactly
 
-static void test_deterministic_seal_matches_libsodium_open()
+static void test_deterministic_seal_matches_libsodium()
 {
     for ( int v = 0; v < ctv_input_count; v++ )
     {
@@ -319,6 +412,9 @@ static void test_deterministic_seal_matches_libsodium_open()
         rocketnet_unit_check( ctv_mint( input, token_b ) == 1 );
         rocketnet_unit_check( memcmp( token_a, token_b, ROCKETNET_CONNECT_TOKEN_BYTES ) == 0 );
 
+        uint8_t server_key[32];
+        rocketnet_unit_check( ctv_server_key( input, server_key ) );
+
         struct rocketnet_connect_data_t token_fields;
         struct rocketnet_connect_token_private_t private_fields;
         ctv_fields( input, &token_fields, &private_fields );
@@ -326,55 +422,50 @@ static void test_deterministic_seal_matches_libsodium_open()
         uint8_t expected_private_block[ROCKETNET_PRIVATE_BLOCK_BYTES];
         rocketnet_write_connect_token_private( &private_fields, expected_private_block );
 
+        const uint8_t * nonce = token_a + ROCKETNET_CONNECT_DATA_OFFSET_NONCE;
         const uint8_t * sealed = token_a + ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK;
-
-        uint8_t epk[32];
-        rocketnet_unit_check( crypto_scalarmult_base( epk, input->ephemeral_secret ) == 0 );
-        rocketnet_unit_check( memcmp( sealed, epk, 32 ) == 0 );
+        rocketnet_unit_check( memcmp( nonce, input->token_nonce, ROCKETNET_TOKEN_NONCE_BYTES ) == 0 );
 
         uint8_t opened[ROCKETNET_PRIVATE_BLOCK_BYTES];
-        rocketnet_unit_check( crypto_box_seal_open( opened, sealed, ROCKETNET_SEALED_BLOCK_BYTES,
-                                                    rocketnet_test_server_public_key, rocketnet_test_server_secret_key ) == 0 );
+        unsigned long long opened_bytes = 0;
+        rocketnet_unit_check( crypto_aead_xchacha20poly1305_ietf_decrypt( opened, &opened_bytes, NULL,
+                                                                         sealed, ROCKETNET_SEALED_BLOCK_BYTES,
+                                                                         token_a, ROCKETNET_TOKEN_AD_BYTES,
+                                                                         nonce, server_key ) == 0 );
+        rocketnet_unit_check( opened_bytes == ROCKETNET_PRIVATE_BLOCK_BYTES );
         rocketnet_unit_check( memcmp( opened, expected_private_block, ROCKETNET_PRIVATE_BLOCK_BYTES ) == 0 );
-
-        uint8_t nonce[crypto_box_NONCEBYTES];
-        crypto_generichash_state state;
-        rocketnet_unit_check( crypto_generichash_init( &state, NULL, 0, crypto_box_NONCEBYTES ) == 0 );
-        rocketnet_unit_check( crypto_generichash_update( &state, epk, 32 ) == 0 );
-        rocketnet_unit_check( crypto_generichash_update( &state, rocketnet_test_server_public_key, 32 ) == 0 );
-        rocketnet_unit_check( crypto_generichash_final( &state, nonce, crypto_box_NONCEBYTES ) == 0 );
-        memset( opened, 0, sizeof( opened ) );
-        rocketnet_unit_check( crypto_box_open_easy( opened, sealed + 32, ROCKETNET_SEALED_BLOCK_BYTES - 32, nonce,
-                                                    epk, rocketnet_test_server_secret_key ) == 0 );
-        rocketnet_unit_check( memcmp( opened, expected_private_block, ROCKETNET_PRIVATE_BLOCK_BYTES ) == 0 );
-
-        // re-sealing the same block from the same ephemeral secret by hand is
-        // the vector's sealed block exactly
 
         uint8_t resealed[ROCKETNET_SEALED_BLOCK_BYTES];
-        memcpy( resealed, epk, 32 );
-        rocketnet_unit_check( crypto_box_easy( resealed + 32, expected_private_block, ROCKETNET_PRIVATE_BLOCK_BYTES, nonce,
-                                               rocketnet_test_server_public_key, input->ephemeral_secret ) == 0 );
+        unsigned long long resealed_bytes = 0;
+        rocketnet_unit_check( crypto_aead_xchacha20poly1305_ietf_encrypt( resealed, &resealed_bytes,
+                                                                         expected_private_block, ROCKETNET_PRIVATE_BLOCK_BYTES,
+                                                                         token_a, ROCKETNET_TOKEN_AD_BYTES,
+                                                                         NULL, input->token_nonce, server_key ) == 0 );
+        rocketnet_unit_check( resealed_bytes == ROCKETNET_SEALED_BLOCK_BYTES );
         rocketnet_unit_check( memcmp( resealed, sealed, ROCKETNET_SEALED_BLOCK_BYTES ) == 0 );
 
-        // the production writer's token differs only in the sealed block and
-        // the signature over it
+        // the production writer's token differs only in the nonce it draws
+        // and the sealed block under it
 
         uint8_t token_random[ROCKETNET_CONNECT_TOKEN_BYTES];
-        rocketnet_unit_check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_random ) == 1 );
+        rocketnet_unit_check( rocketnet_write_connect_token( &token_fields, &private_fields, server_key, token_random ) == 1 );
 
-        const int sealed_end = ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK + ROCKETNET_SEALED_BLOCK_BYTES;
-        const int signature_end = ROCKETNET_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES;
-        rocketnet_unit_check( memcmp( token_random, token_a, ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK ) == 0 );
-        rocketnet_unit_check( memcmp( token_random + sealed_end, token_a + sealed_end, ROCKETNET_CONNECT_DATA_BYTES - sealed_end ) == 0 );
-        rocketnet_unit_check( memcmp( token_random + signature_end, token_a + signature_end, ROCKETNET_CONNECT_TOKEN_BYTES - signature_end ) == 0 );
-        rocketnet_unit_check( memcmp( token_random + ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK, sealed, 32 ) != 0 );
+        rocketnet_unit_check( memcmp( token_random, token_a, ROCKETNET_CONNECT_DATA_OFFSET_NONCE ) == 0 );
+        rocketnet_unit_check( memcmp( token_random + ROCKETNET_CONNECT_DATA_BYTES, token_a + ROCKETNET_CONNECT_DATA_BYTES,
+                                      ROCKETNET_CONNECT_TOKEN_BYTES - ROCKETNET_CONNECT_DATA_BYTES ) == 0 );
+        rocketnet_unit_check( memcmp( token_random + ROCKETNET_CONNECT_DATA_OFFSET_NONCE, nonce, ROCKETNET_TOKEN_NONCE_BYTES ) != 0 );
+
+        struct rocketnet_connect_token_private_t random_opened;
+        rocketnet_unit_check( rocketnet_open_connect_token( &random_opened, token_random, server_key ) == 1 );
+        rocketnet_unit_check( memcmp( &random_opened, &private_fields, sizeof( random_opened ) ) == 0 );
+
+        sodium_memzero( server_key, sizeof( server_key ) );
     }
 }
 
-// one flipped byte anywhere in the signed connect data or the signature is
-// refused by the signature check; one flipped byte in the sealed block,
-// re-signed so the signature passes, is refused by the seal open
+// one flipped bit anywhere in the connect data (the associated data, the
+// nonce or the sealed block) is refused by the open; so is the right token
+// under any other key
 
 static void test_tampered_vector_refused()
 {
@@ -386,275 +477,36 @@ static void test_tampered_vector_refused()
         const ctv_file_vector_t & v = vectors[i];
 
         uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
+        struct rocketnet_connect_token_private_t private_fields;
 
         memcpy( token, v.token, sizeof( token ) );
-        rocketnet_unit_check( rocketnet_verify_signed_connect_data( token, token + ROCKETNET_CONNECT_DATA_BYTES,
-                                                                    rocketnet_test_backend_public_key ) );
+        rocketnet_unit_check( rocketnet_open_connect_token( &private_fields, token, v.server_key ) == 1 );
 
-        for ( int b = 0; b < ROCKETNET_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES; b++ )
+        for ( int b = 0; b < ROCKETNET_CONNECT_DATA_BYTES; b++ )
         {
             memcpy( token, v.token, sizeof( token ) );
             token[b] ^= 0x01;
-            rocketnet_unit_check( !rocketnet_verify_signed_connect_data( token, token + ROCKETNET_CONNECT_DATA_BYTES,
-                                                                         rocketnet_test_backend_public_key ) );
+            rocketnet_unit_check( rocketnet_open_connect_token( &private_fields, token, v.server_key ) == 0 );
         }
 
-        // the ephemeral public key, the first ciphertext byte, the last mac byte
+        // every other vector's key, one key bit flipped
 
-        const int positions[] = { 0, 31, 32, 33 + ROCKETNET_PRIVATE_BLOCK_BYTES / 2, ROCKETNET_SEALED_BLOCK_BYTES - 1 };
-        for ( size_t p = 0; p < sizeof( positions ) / sizeof( positions[0] ); p++ )
+        uint8_t key[32];
+        for ( size_t j = 0; j < vectors.size(); j++ )
         {
-            memcpy( token, v.token, sizeof( token ) );
-            token[ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK + positions[p]] ^= 0x01;
-            rocketnet_unit_check( crypto_sign_detached( token + ROCKETNET_CONNECT_DATA_BYTES, NULL, token,
-                                                        ROCKETNET_CONNECT_DATA_BYTES, rocketnet_test_backend_secret_key ) == 0 );
-            rocketnet_unit_check( rocketnet_verify_signed_connect_data( token, token + ROCKETNET_CONNECT_DATA_BYTES,
-                                                                        rocketnet_test_backend_public_key ) );
-
-            struct rocketnet_connect_token_private_t private_fields;
-            rocketnet_unit_check( !rocketnet_open_connect_token_private( &private_fields, token,
-                                                                         rocketnet_test_server_public_key,
-                                                                         rocketnet_test_server_secret_key ) );
+            if ( memcmp( vectors[j].server_key, v.server_key, 32 ) != 0 )
+            {
+                rocketnet_unit_check( rocketnet_open_connect_token( &private_fields, v.token, vectors[j].server_key ) == 0 );
+            }
         }
+        memcpy( key, v.server_key, 32 );
+        key[31] ^= 0x80;
+        rocketnet_unit_check( rocketnet_open_connect_token( &private_fields, v.token, key ) == 0 );
     }
 }
 
 REGISTER_UNIT_TEST( test_vectors_regenerate_byte_identical );
-REGISTER_UNIT_TEST( test_each_vector_verifies_and_opens );
-REGISTER_UNIT_TEST( test_deterministic_seal_matches_libsodium_open );
+REGISTER_UNIT_TEST( test_derivations_match_the_formula );
+REGISTER_UNIT_TEST( test_each_vector_opens );
+REGISTER_UNIT_TEST( test_deterministic_seal_matches_libsodium );
 REGISTER_UNIT_TEST( test_tampered_vector_refused );
-
-// ---------------------------------------------------------------------------
-// Wycheproof Ed25519. The rule these tests pin is RFC 8032 section 5.1.7 as
-// the shipped code applies it: sdk/rocketnet_connect_token.cpp,
-// rocketnet_verify_signed_connect_data accepts a signature only when
-// crypto_sign_verify_detached returns 0, and the verifier is the vendored
-// subset in sodium/sodium.c that the SDK links. The vectors are
-// tests/wycheproof/ed25519_test.json at the pin the vendor card landed.
-
-#if !defined( ROCKETNET_USE_SYSTEM_SODIUM ) // rocketnet-wycheproof-ed25519
-
-struct wp_ed25519_tally_t
-{
-    int verified;
-    int refused_verify;
-    int sig_size;
-};
-
-struct wp_ed25519_disagreement_t
-{
-    int tc_id;
-    std::string result;
-    std::string outcome;
-    size_t sig_bytes;
-};
-
-static int wp_ed25519_run( bool accept_all, wp_ed25519_tally_t * tally,
-                           std::vector<wp_ed25519_disagreement_t> * disagreements )
-{
-    tally->verified = 0;
-    tally->refused_verify = 0;
-    tally->sig_size = 0;
-    if ( disagreements )
-    {
-        disagreements->clear();
-    }
-
-    std::vector<wycheproof_test_t> tests;
-    int number_of_tests = 0;
-    int number_of_groups = 0;
-    if ( !wycheproof_load( "ed25519_test.json", tests, &number_of_tests, &number_of_groups ) )
-    {
-        return -1;
-    }
-
-    int failed = 0;
-
-    for ( size_t i = 0; i < tests.size(); i++ )
-    {
-        const wycheproof_test_t & test = tests[i];
-
-        const std::map<std::string, std::string>::const_iterator pk_text = test.group.find( "publicKey.pk" );
-        const std::map<std::string, std::string>::const_iterator msg_text = test.fields.find( "msg" );
-        const std::map<std::string, std::string>::const_iterator sig_text = test.fields.find( "sig" );
-        if ( pk_text == test.group.end() || msg_text == test.fields.end() || sig_text == test.fields.end() )
-        {
-            return -1;
-        }
-
-        std::vector<uint8_t> pk;
-        std::vector<uint8_t> msg;
-        std::vector<uint8_t> sig;
-        if ( !wycheproof_hex( pk_text->second, pk ) || pk.size() != 32 )
-        {
-            return -1;
-        }
-        if ( !wycheproof_hex( msg_text->second, msg ) )
-        {
-            return -1;
-        }
-        if ( !wycheproof_hex( sig_text->second, sig ) )
-        {
-            return -1;
-        }
-
-        const bool expected_valid = ( test.result == "valid" );
-        bool actual_valid = false;
-        std::string outcome;
-
-        if ( sig.size() != (size_t) ROCKETNET_SIGNATURE_BYTES )
-        {
-            // rocketnet reads exactly ROCKETNET_SIGNATURE_BYTES: the size is
-            // the SDK's own refusal, before any verify is attempted
-            outcome = "sig_size";
-            actual_valid = false;
-            tally->sig_size++;
-        }
-        else if ( accept_all )
-        {
-            // the planted bug: reach the verify branch and never look at its
-            // result, as a verify that does not check would
-            outcome = "verified";
-            actual_valid = true;
-            tally->verified++;
-        }
-        else
-        {
-            static const uint8_t empty_message = 0;
-            const uint8_t * message = msg.empty() ? &empty_message : msg.data();
-            if ( crypto_sign_verify_detached( sig.data(), message, (unsigned long long) msg.size(), pk.data() ) == 0 )
-            {
-                outcome = "verified";
-                actual_valid = true;
-                tally->verified++;
-            }
-            else
-            {
-                outcome = "refused_verify";
-                actual_valid = false;
-                tally->refused_verify++;
-            }
-        }
-
-        if ( actual_valid != expected_valid )
-        {
-            failed++;
-            printf( "wycheproof ed25519_test.json tcId %d %s %s\n",
-                    test.tc_id, test.result.c_str(), outcome.c_str() );
-            printf( "wycheproof ed25519_test.json tcId %d flags", test.tc_id );
-            for ( size_t f = 0; f < test.flags.size(); f++ )
-            {
-                printf( " %s", test.flags[f].c_str() );
-            }
-            printf( "\n" );
-
-            if ( disagreements )
-            {
-                wp_ed25519_disagreement_t d;
-                d.tc_id = test.tc_id;
-                d.result = test.result;
-                d.outcome = outcome;
-                d.sig_bytes = sig.size();
-                disagreements->push_back( d );
-            }
-        }
-    }
-
-    return failed;
-}
-
-// Pins the vendored crypto_sign_verify_detached, which
-// sdk/rocketnet_connect_token.cpp rocketnet_verify_signed_connect_data calls,
-// against all 151 Ed25519 vectors: the sweep calls it directly, since the
-// vectors' messages are not ROCKETNET_CONNECT_DATA_BYTES long. Then the
-// hand-built cases below drive the SDK wrapper itself: a valid signature is
-// accepted, and S replaced by S + L (RFC 8032 section 5.1.7), a flipped R bit,
-// flipped data and the identity public key encoding are all refused.
-
-static void test_wycheproof_ed25519_vectors()
-{
-    wp_ed25519_tally_t tally;
-    rocketnet_unit_check( wp_ed25519_run( false, &tally, NULL ) == 0 );
-    rocketnet_unit_check( tally.verified == 88 );
-    rocketnet_unit_check( tally.refused_verify == 51 );
-    rocketnet_unit_check( tally.sig_size == 12 );
-
-    uint8_t data[ROCKETNET_CONNECT_DATA_BYTES];
-    for ( int i = 0; i < ROCKETNET_CONNECT_DATA_BYTES; i++ )
-    {
-        data[i] = (uint8_t) ( i & 0xff );
-    }
-
-    uint8_t signature[ROCKETNET_SIGNATURE_BYTES];
-    rocketnet_unit_check( crypto_sign_detached( signature, NULL, data, ROCKETNET_CONNECT_DATA_BYTES,
-                                                rocketnet_test_backend_secret_key ) == 0 );
-    rocketnet_unit_check( rocketnet_verify_signed_connect_data( data, signature,
-                                                                rocketnet_test_backend_public_key ) == 1 );
-
-    // L = 2^252 + 27742317777372353535851937790883648493, little endian
-
-    static const uint8_t group_order[32] = {
-        0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58,
-        0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10
-    };
-
-    uint8_t malleable[ROCKETNET_SIGNATURE_BYTES];
-    memcpy( malleable, signature, sizeof( malleable ) );
-
-    int carry = 0;
-
-    for ( int i = 0; i < 32; i++ )
-    {
-        int sum = (int) malleable[32 + i] + (int) group_order[i] + carry;
-        malleable[32 + i] = (uint8_t) ( sum & 0xff );
-        carry = sum >> 8;
-    }
-
-    rocketnet_unit_check( carry == 0 );
-    rocketnet_unit_check( !rocketnet_verify_signed_connect_data( data, malleable,
-                                                                 rocketnet_test_backend_public_key ) );
-
-    uint8_t flipped_r[ROCKETNET_SIGNATURE_BYTES];
-    memcpy( flipped_r, signature, sizeof( flipped_r ) );
-    flipped_r[0] ^= 0x01;
-    rocketnet_unit_check( !rocketnet_verify_signed_connect_data( data, flipped_r,
-                                                                 rocketnet_test_backend_public_key ) );
-
-    uint8_t flipped_data[ROCKETNET_CONNECT_DATA_BYTES];
-    memcpy( flipped_data, data, sizeof( flipped_data ) );
-    flipped_data[100] ^= 0x01;
-    rocketnet_unit_check( !rocketnet_verify_signed_connect_data( flipped_data, signature,
-                                                                 rocketnet_test_backend_public_key ) );
-
-    uint8_t identity[32];
-    memset( identity, 0, sizeof( identity ) );
-    identity[0] = 0x01;
-    rocketnet_unit_check( !rocketnet_verify_signed_connect_data( data, signature, identity ) );
-}
-
-// The witness: wp_ed25519_run with the planted accept-all flag must go red on
-// exactly the 51 invalid vectors whose 64-byte signature the verify branch in
-// sdk/rocketnet_connect_token.cpp rocketnet_verify_signed_connect_data exists
-// to refuse. A green witness means the main test would not catch that bug.
-
-static void test_wycheproof_ed25519_witness_accept_all_goes_red()
-{
-    wp_ed25519_tally_t tally;
-    std::vector<wp_ed25519_disagreement_t> disagreements;
-    rocketnet_unit_check( wp_ed25519_run( true, &tally, &disagreements ) == 51 );
-    rocketnet_unit_check( disagreements.size() == 51 );
-
-    for ( size_t i = 0; i < disagreements.size(); i++ )
-    {
-        rocketnet_unit_check( disagreements[i].result == "invalid" );
-        rocketnet_unit_check( disagreements[i].outcome == "verified" );
-        rocketnet_unit_check( disagreements[i].sig_bytes == (size_t) ROCKETNET_SIGNATURE_BYTES );
-    }
-}
-
-REGISTER_UNIT_TEST( test_wycheproof_ed25519_vectors );
-REGISTER_UNIT_TEST( test_wycheproof_ed25519_witness_accept_all_goes_red );
-
-#endif // !defined(ROCKETNET_USE_SYSTEM_SODIUM), rocketnet-wycheproof-ed25519
