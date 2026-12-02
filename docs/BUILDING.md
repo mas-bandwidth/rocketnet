@@ -105,13 +105,14 @@ suite and the tools.
 A production library contains no network simulator, no test seam, no
 deterministic connect-token fixture writer, no reset-inventory walker, no
 `rocketnet_server_transport_dev_config`, no development token minting and no
-development server secret key (`tools/check_exports.py` and
+development server key (`tools/check_exports.py` and
 `tools/check_test_scaffolding_boundary.py` check the headers, build tree,
 static archive, shared library and Windows import library). It refuses the development values: the published test
 packet filter at client and server create
 (`ROCKETNET_STATUS_TEST_PACKET_FILTER_IN_PRODUCTION`), the published
-development keys at server start (`ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION`),
-and a connect token sealed to the development server key at client connect
+development server key at server start and at token creation
+(`ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION`), and a connect token sealed under
+the development server key at client connect
 (`ROCKETNET_STATUS_DEV_CONNECT_TOKEN_IN_PRODUCTION`). Keys, the packet filter
 and every other security setting still come from the config and its
 environment variables (`ROCKETNET_SERVER_PACKET_FILTER`,
@@ -246,17 +247,18 @@ at configure time: `-DROCKETNET_BUILD_TESTS=ON` requires both
 
 An SDK installed from a production build (`-DROCKETNET_DEV=OFF`) has no
 development token minting by design. `rocketnet_create_dev_connect_token` and
-the `ROCKETNET_DEV_*_KEY` macros are declared only with
+the `ROCKETNET_DEV_SERVER_KEY` macro are declared only with
 `ROCKETNET_DEV=1`; defining that macro while linking a production
 library does not provide the development function. For a first loopback try, embed the
 checkout and link both the server and the client to the development library,
 `rocketnet_dev`, which supplies `ROCKETNET_DEV=1`, creates development
-token strings, and accepts the published development backend public key.
+token strings, and accepts the published development server key.
 Initialize a server config with `rocketnet_server_default_config`, set a
-nonzero protocol ID and the key from `ROCKETNET_DEV_BACKEND_PUBLIC_KEY`, and
-start the server. Its own keypair is generated at create. Read its public key
-and served addresses to create a development token; pass the resulting
-opaque string directly to `rocketnet_client_connect`. It is a build-tree aid, never installed and never shipped:
+nonzero protocol ID and copy `ROCKETNET_DEV_SERVER_KEY` into `server_key`, and
+start the server. Read its served addresses and pass them to
+`rocketnet_create_dev_connect_token`, which seals the token under the same
+development key; pass the resulting opaque string directly to
+`rocketnet_client_connect`. It is a build-tree aid, never installed and never shipped:
 
 ```cmake
 add_subdirectory(path/to/rocketnet rocketnet)
@@ -409,7 +411,7 @@ in both directions against the SDK reads and the public header.
 * Environment: ROCKETNET_SERVER_PROTOCOL_ID
 * Environment: ROCKETNET_SERVER_MAX_CLIENTS
 * Environment: ROCKETNET_SERVER_PACKET_FILTER
-* Environment: ROCKETNET_SERVER_BACKEND_PUBLIC_KEY
+* Environment: ROCKETNET_SERVER_SERVER_KEY
 * Environment: ROCKETNET_SERVER_NUM_XDP_THREADS
 * Environment: ROCKETNET_SERVER_NUM_GSO_WORKERS
 * Environment: ROCKETNET_SERVER_NUM_IO_URING_WORKERS

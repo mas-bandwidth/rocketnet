@@ -1,26 +1,26 @@
 # Client and server
 
 Use this flow to connect a development client and server in separate
-processes over UDP. Exchange the server's public information, with the
-published development backend key standing in for the game's backend.
+processes over UDP. The server shares its address, and the published
+development server key stands in for the key the game's backend would seal
+the server's tokens under.
 
 ## Connection flow
 
 The server process:
 
 1. Calls `rocketnet_server_default_config`, sets its nonzero `protocol_id`, and
-   copies `ROCKETNET_DEV_BACKEND_PUBLIC_KEY` into
-   `rocketnet_server_config_t.backend_public_key`.
-2. Calls `rocketnet_server_create`. This example uses the default generated
-   X25519 sealing keypair. Other integrations can supply `server_secret_key`
-   at create when they need a stable key; see [Keys](../KEYS.md).
-3. Calls `rocketnet_server_start`, then reads the generated public key with
-   `rocketnet_server_public_key` and the served address (the address the server
-   was created to serve, with the port it bound) with
-   `rocketnet_server_ipv4_address` or `rocketnet_server_ipv6_address`.
-4. Makes that public key and address available to the development client by an
-   application-defined local channel. The server secret key remains inside the
-   server object and is wiped at destroy.
+   copies `ROCKETNET_DEV_SERVER_KEY` into
+   `rocketnet_server_config_t.server_key`. A deployment's server takes its own
+   server key from its backend instead; see [Keys](../KEYS.md).
+2. Calls `rocketnet_server_create`. Create copies the key; the server's copy
+   is wiped at destroy.
+3. Calls `rocketnet_server_start`, then reads the served address (the address
+   the server was created to serve, with the port it bound) with
+   `rocketnet_server_ipv4_address`.
+4. Makes that address available to the development client by an
+   application-defined local channel, the key file. The key file carries no
+   key: the client mints under the published development key.
 5. Runs a 60 Hz frame and echoes each message. By default (`--game-threads 1`)
    every server call is made on the main thread, one thread at a time, in the
    integration guide's order: `rocketnet_server_update` first, then
@@ -38,25 +38,29 @@ The server process:
 
 The client-side development token helper:
 
-1. Passes the server's public key and served address, token lifetime, timeout,
-   client id, protocol id, current Unix timestamp, and optional user data to
-   `rocketnet_create_dev_connect_token`.
+1. Passes the server's served address, token lifetime, timeout, client id,
+   protocol id, current Unix timestamp, and optional user data to
+   `rocketnet_create_dev_connect_token`, which seals the token under
+   `ROCKETNET_DEV_SERVER_KEY`.
 2. Receives an opaque NUL-terminated base64 string in a
    `ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES` buffer.
 3. Passes that string directly to `rocketnet_client_connect`; it does not parse
    or modify the token.
 
-`ROCKETNET_DEV_BACKEND_PUBLIC_KEY` and
+`ROCKETNET_DEV_SERVER_KEY` and
 `rocketnet_create_dev_connect_token` exist only in the development library. A
-production server (`ROCKETNET_DEV=0`) refuses the development key, development
-tokens, and the default test `packet_filter`. In production, the game's backend
-owns the signing secret key, mints tokens for the title's `protocol_id` and
-server public key, and returns the same kind of opaque token string
+production server (`ROCKETNET_DEV=0`) refuses the development key, a
+production client refuses development tokens, and both refuse the default test
+`packet_filter`. In production, the game's backend holds each server's key
+(derived from its master key, or registered by the server's host), mints
+tokens for the title's `protocol_id` sealed under the key of the server it
+names, and returns the same kind of opaque token string
 ([Session](../SESSION.md), [Keys](../KEYS.md)). The public
-`rocketnet_generate_backend_keypair`, `rocketnet_generate_server_keypair`, and
+`rocketnet_generate_key`, `rocketnet_derive_server_key`, and
 `rocketnet_create_connect_token` APIs support a C/C++ backend in production
-builds. Keep the backend signing secret on that backend, never in the shipped
-game client. A Release compiler build alone does not disable development APIs.
+builds. Keep the master key and server keys on that backend and the servers,
+never in the shipped game client. A Release compiler build alone does not
+disable development APIs.
 
 ## Running the two programs
 
@@ -72,7 +76,7 @@ client in separate terminals:
 
 The server binds port `40000` by default, or `--port <n>` when supplied (the
 `ROCKETNET_EXAMPLE_PORT` environment variable sets it too). It writes its
-address and public key to the key file `client_server.keys`, which the client
+address to the key file `client_server.keys`, which the client
 reads, so the client takes no port argument. Run both from the same working
 directory:
 

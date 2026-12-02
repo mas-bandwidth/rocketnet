@@ -37,7 +37,7 @@ int main( void )
     struct rocketnet_server_t * server = NULL;
     struct rocketnet_client_t * client = NULL;
     struct rocketnet_loopback_hub_t * hub = rocketnet_loopback_hub_create( NULL, 8, NULL );
-    static const uint8_t dev_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES] = ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
+    static const uint8_t dev_key[ROCKETNET_SERVER_KEY_BYTES] = ROCKETNET_DEV_SERVER_KEY;
     const uint64_t protocol_id = 0x1122334455667788ULL;
     struct rocketnet_server_config_t server_config;
     struct rocketnet_client_config_t client_config;
@@ -50,7 +50,7 @@ int main( void )
     server_config.max_clients = 8;
     server_config.transport = "loopback";
     server_config.loopback_hub = hub;
-    memcpy( server_config.backend_public_key, dev_key, sizeof( dev_key ) );
+    memcpy( server_config.server_key, dev_key, sizeof( dev_key ) );
     client_config.transport = "loopback";
     client_config.loopback_hub = hub;
 
@@ -62,17 +62,15 @@ int main( void )
         goto cleanup;
     }
 
-    uint8_t public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
     char address[ROCKETNET_MAX_ADDRESS_STRING_BYTES];
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    rocketnet_server_public_key( server, public_key );
     if ( !rocketnet_server_ipv4_address( server, address, sizeof( address ) ) )
     {
         goto cleanup;
     }
     const time_t now = time( NULL );
     if ( now == (time_t) -1 || rocketnet_create_dev_connect_token(
-             address, NULL, public_key, 60, 15, 42, protocol_id,
+             address, NULL, 60, 15, 42, protocol_id,
              (uint64_t) now, NULL, token ) != ROCKETNET_STATUS_OK )
     {
         goto cleanup;

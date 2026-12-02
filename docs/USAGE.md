@@ -798,7 +798,7 @@ response, and the first to expire ends the attempt. Silence for T (the
 token's `timeout_seconds`, 10 s by default) ends it in that leg's timed-out
 state (`ROCKETNET_CLIENT_STATE_COOKIE_REQUEST_TIMED_OUT` or
 `ROCKETNET_CLIENT_STATE_CONNECTION_REQUEST_TIMED_OUT`), so a server that never
-answers (a token signed with the wrong backend key, or for another
+answers (a token sealed under another server's key, or for another
 `protocol_id`) is reported after T. The token's lifetime (its expire time less
 its create time, `expire_seconds`, 30 s by default), counted from connect, ends
 it with `ROCKETNET_CLIENT_STATE_CONNECT_TOKEN_EXPIRED`. From the connection
@@ -842,29 +842,32 @@ program compiled against, and default_config sets it; a config that skipped it
 (`config_bytes` 0, a zeroed struct) is refused with
 `ROCKETNET_STATUS_CONFIG_NOT_INITIALIZED` (docs/ABI-EVOLUTION.md).
 
-The server default has no backend key, and a server start refuses it until
-the key is supplied, because default keys are how every deployment of a
-protocol ends up sharing one identity. The program sets `protocol_id` and
-`backend_public_key` into the config after default_config. For a server, the
-environment (`ROCKETNET_SERVER_PROTOCOL_ID`,
-`ROCKETNET_SERVER_BACKEND_PUBLIC_KEY`) is the recommended place for them, and
-setting them in code works too. Each server generates its own keypair at
-create unless the config's `server_secret_key` supplies one, for a backend that
-seals tokens to a fixed server public key (KEYS.md). Always start from
-`rocketnet_server_default_config`: create takes any nonzero bytes in that field
-as the key, including uninitialized ones. Wipe your own copy of a supplied
-secret once create returns. A client
+The server default has no server key, and a server start refuses it until
+the key is supplied (`ROCKETNET_STATUS_MISSING_KEYS`), because default keys
+are how every deployment of a protocol ends up sharing one identity. The
+program sets `protocol_id` and `server_key` into the config after
+default_config. For a server, the environment (`ROCKETNET_SERVER_PROTOCOL_ID`,
+`ROCKETNET_SERVER_SERVER_KEY`) is the recommended place for them, and
+setting them in code works too. The server key is the 32-byte key the backend
+seals this server's connect tokens under: derived by the backend from its
+master key and the server's id, or drawn by the server's host with
+`rocketnet_generate_key` and registered with the backend (KEYS.md). Server
+create never makes a key. Always start from `rocketnet_server_default_config`:
+create takes any nonzero bytes in that field as the key, including
+uninitialized ones. Wipe your own copy of the key once create returns. A client
 config holds no keys: the connect token carries them, whether the backend mints
 it in code, a tool generates it, or the program reads it from the environment.
-For local work a development build sets `ROCKETNET_DEV_BACKEND_PUBLIC_KEY`
-into the server config by hand, and `rocketnet_create_dev_connect_token` makes
-a matching local token string from the server's public key and address.
+For local work a development build copies `ROCKETNET_DEV_SERVER_KEY` into the
+server config's `server_key` by hand, and `rocketnet_create_dev_connect_token`
+makes a matching local token string, sealed under that key, from the server's
+address. A production build compiles both out and refuses the development key
+at start with `ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION`.
 
 The precedence at create is **DEFAULT < STRUCT < ENV**: the defaults come
 first, the struct you pass is the middle layer, and the environment overlays it
 field by field. Applied overrides are logged; key material is redacted. The
 fields with no environment form are callbacks (`state_change_callback`
-and `time_callback`), `loopback_hub`, `server_secret_key`, and `config_bytes`. Byte fields
+and `time_callback`), `loopback_hub`, the server's `reserved_0`, and `config_bytes`. Byte fields
 are base64 of exactly the field's length; integers are decimal; strings are
 taken as they are. An environment variable set to the empty string is ignored,
 with a log line.

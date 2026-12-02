@@ -92,7 +92,8 @@ tokens, and the server rejects a token whose IPv4 endpoint differs from its
 protocol-advertised endpoint, before issuing a connection cookie.
 
 Capture its single `split_ready:` line. It supplies the actual address/port
-and public key. Launch one or more client shards on other machines with the
+and the server key (the published development server key, in hex) the
+shards seal their tokens under. Launch one or more client shards on other machines with the
 same run ID, duration, total and aggregate limit, using nonoverlapping global
 client-index ranges. For example, the first of four 250-client shards is:
 
@@ -412,7 +413,7 @@ One server bench and two client benches, 1000 clients in four shards of 250,
 60 seconds, the server pinned to one transport. The addresses below are
 placeholders; replace them with the benches' client-reachable IPv4
 addresses. The server runs first and its `split_ready:` line gives the
-address, the port and the public key the shards need:
+address, the port and the server key the shards need:
 
 ```text
 # on the server bench

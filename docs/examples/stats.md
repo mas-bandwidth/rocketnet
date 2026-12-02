@@ -11,10 +11,10 @@ background statistics worker.
 ## What it shows
 
 1. Initialize the library and create a server on the `loopback` transport,
-   with `ROCKETNET_DEV_BACKEND_PUBLIC_KEY` copied into the config. Create
-   generates a sealing keypair for the server object's lifetime.
-2. After start, read the server public key and served address with its bound port, create an opaque
-   base64 development token with `rocketnet_create_dev_connect_token`, and
+   with `ROCKETNET_DEV_SERVER_KEY` copied into the config's `server_key`.
+2. After start, read the served address with its bound port, create an opaque
+   base64 development token, sealed under that key, with
+   `rocketnet_create_dev_connect_token`, and
    connect a client with that string.
 3. Run frames until the client reports `ROCKETNET_CLIENT_STATE_CONNECTED`.
 4. Exchange traffic for about one and a half seconds: the client sends a
