@@ -25,9 +25,10 @@ in `sdk/rocketnet.h`; no C++ type crosses it.
 
 ## Connection and security
 
-- A client connects with a signed connect token minted by the application's
-  backend. The backend and game server share no secret; servers verify the
-  backend's public signing key.
+- A client connects with a connect token minted by the application's backend
+  and sealed under the 32-byte server key of the one server it names. Each
+  server shares its own key with the backend and with no other server; the
+  token uses no signature and no public-key encryption.
 - A token fits in one 1,500-byte MTU packet and names one server with one IPv4
   address, one IPv6 address, or one of each.
 - The network path between client and server must carry a 1500-byte MTU:
@@ -39,13 +40,14 @@ in `sdk/rocketnet.h`; no C++ type crosses it.
   client id occupies at most one live server slot.
 - Session traffic is authenticated and encrypted with per-connection keys,
   and includes replay protection.
-- Development builds accept the published development keys, which a program
-  sets into its server config explicitly, and provide a development token
-  helper. A production start requires an application-supplied backend public
-  key and protocol id. The server generates its own X25519 keypair unless the
-  application supplies `server_secret_key`.
-- Player-hosted servers remain possible because token verification needs a
-  backend public key rather than a backend/server shared secret.
+- Development builds accept the published development server key, which a
+  program sets into its server config explicitly, and provide a development
+  token helper. A production start requires an application-supplied
+  `server_key` and protocol id. The server generates no key of its own.
+- The backend derives each server's key from its master key and the server's
+  id, or a player-hosted server's host generates its key and registers it
+  with the backend over TLS, so player-hosted servers remain possible without
+  a key shared across servers.
 
 ## Messages
 

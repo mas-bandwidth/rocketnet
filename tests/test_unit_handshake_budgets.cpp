@@ -219,7 +219,7 @@ static void budgets_check_verification_budget()
     }
 
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == (uint64_t) budget );
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == 1 );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == 1 );
 
     budgets_server_teardown( &test );
 }
@@ -385,7 +385,7 @@ static void test_handshake_failure_budget_no_global_lockout()
     }
 
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == (uint64_t) budget );
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == 0 );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == 0 );
     check( test.server.token_verify_budget.failure_count == (uint32_t) budget );
     for ( int i = 0; i < slots; i++ )
     {
@@ -397,7 +397,7 @@ static void test_handshake_failure_budget_no_global_lockout()
         struct rocketnet_address_t address;
         budgets_forged_address( &address, 7 );
         check( budgets_send_forged( &test, &address, ++index ) == ROCKETNET_SERVER_PROCESS_IGNORED );
-        check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == 1 );
+        check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == 1 );
         check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == (uint64_t) budget );
     }
 
@@ -416,7 +416,7 @@ static void test_handshake_failure_budget_no_global_lockout()
                                                                        challenge, &challenge_bytes );
     check( result == ROCKETNET_SERVER_PROCESS_SEND_CHALLENGE );
     check( challenge_bytes == ROCKETNET_CONNECTION_CHALLENGE_WIRE_BYTES );
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == 1 );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == 1 );
 
     // and its response seats it: connected
     {
@@ -505,7 +505,7 @@ static void test_handshake_refused_source_spends_no_work_budget()
         check( budgets_send_forged( &test, &forger, ++index ) == ROCKETNET_SERVER_PROCESS_IGNORED );
     }
 
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == (uint64_t) flood );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == (uint64_t) flood );
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == (uint64_t) ROCKETNET_TOKEN_VERIFY_FAILURE_BUDGET );
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_HANDSHAKE_BUDGET_EXCEEDED] == 0 );
     check( test.server.counters->handshakes_processed_this_update == 0 );
@@ -605,7 +605,7 @@ static void budgets_charged_refusal_limits_its_source( int refusal )
     }
 
     check( test.counters.values[reason] == budget );
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == (uint64_t) sent - budget );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == (uint64_t) sent - budget );
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY] == 0 );
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SEALED_MISMATCH] == 0 );
     check( test.server.counters->handshakes_processed_this_update == budget );
@@ -634,7 +634,7 @@ static void budgets_charged_refusal_limits_its_source( int refusal )
         int response_bytes = 0;
         check( budgets_send( &test, &source, request, later, 1010.0, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
         check( test.counters.values[reason] == budget + 1 );
-        check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == (uint64_t) sent - budget );
+        check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == (uint64_t) sent - budget );
         check( test.server.counters->handshakes_processed_this_update == 1 );
     }
 
@@ -700,7 +700,7 @@ static void budgets_uncharged_refusal_never_limits( int full_server )
                                    : ROCKETNET_COUNTER_CONNECTION_REQUEST_CLIENT_ID_ALREADY_CONNECTED;
     check( test.counters.values[reason] == (uint64_t) sent );
     check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_HANDSHAKE_BUDGET_EXCEEDED] == 0 );
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == 0 );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == 0 );
     check( test.server.token_verify_budget.failure_count == 0 );
 
     // an honest request for another token in the same update is verified
@@ -732,7 +732,7 @@ static void budgets_uncharged_refusal_never_limits( int full_server )
 
     // the honest request's denial counts once more on a full server
     check( test.counters.values[reason] == (uint64_t) ( sent + 3 * updates + ( full_server ? 1 : 0 ) ) );
-    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT] == 0 );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT] == 0 );
     check( test.server.token_verify_budget.failure_count == 0 );
 
     budgets_server_teardown( &test );

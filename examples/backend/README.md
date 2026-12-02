@@ -1,9 +1,9 @@
 # RocketNet backend examples
 
 A client never connects to a RocketNet server by passing a raw IP address to the
-client API. Every client connects with a 576-byte connect token (encoded as
-exactly 768 characters of base64 in a
-`ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES` = 769-byte buffer), and the game's
+client API. Every client connects with a 312-byte connect token v3 (encoded
+as exactly 416 characters of base64 in a
+`ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES` = 417-byte buffer), and the game's
 backend mints that token.
 
 The Go and C# examples issue tokens and keep one seat per authenticated
@@ -19,32 +19,43 @@ connected, follow [Bans and whitelists](../../docs/BANS-AND-WHITELISTS.md#run-it
 | `PUT /bans/{provider}/{userID}` | Ban the account. Each subsequent whitelist omits the id, and the backend refuses to issue another token for it. |
 | `DELETE /bans/{provider}/{userID}` | Lift the ban. The example retains the user's last seat, so that server's whitelist can include the id again. |
 
-Both backends implement the 576-byte connect-token format specified in [STANDARD.md](../../docs/STANDARD.md) and implemented in
-[`sdk/rocketnet_connect_token.cpp`](../../sdk/rocketnet_connect_token.cpp):
+Both backends implement the 312-byte connect token v3 format specified in
+[standard/TRANSPORT.md, t6](../../standard/TRANSPORT.md#t6) and implemented in
+[`sdk/rocketnet_connect_token.cpp`](../../sdk/rocketnet_connect_token.cpp).
+The token is symmetric: there is no signature and no public-key encryption
+in it ([Keys](../../docs/KEYS.md)).
 
-- The backend signs the 384-byte `connect_data` prefix (`offsets 0..383`)
-  with its 64-byte Ed25519 secret key (`signature` at `offsets 384..447`), so
-  any server holding the matching 32-byte Ed25519 `backend_public_key` can
-  verify that the backend issued the token.
-- Inside `connect_data`, the backend seals a 192-byte private block into
-  the 240-byte `sealed_private_block` (`offsets 89..328`) using
-  `crypto_box_seal` with the selected server's 32-byte X25519
-  `server_public_key` (`offsets 57..88`), so only that server instance can open
-  the client's session keys and `client_id`.
-- The trailing client section (`offsets 448..511`) carries the client's copy of
-  the 32-byte `client_to_server_key` and 32-byte `server_to_client_key`
-  (followed by 64 zero bytes at `offsets 512..575`), allowing the client to
-  complete the handshake without being able to forge the backend's signature or
-  open the server's sealed block.
+- The 248-byte `connect_data` (`offsets 0..247`) starts with the public
+  fields (version, protocol id, create and expire timestamps, timeout,
+  address flags and addresses, a zero pad) and the 8-byte `server_key_id`
+  (`offsets 64..71`), a public hash of the selected server's key. A server
+  refuses a token whose key id is not its own key's before any cryptographic
+  work.
+- The backend seals a 136-byte private block (`client_id`, the 32-byte
+  `client_to_server_key` and `server_to_client_key`, 64-byte `user_data`)
+  into the 152-byte `sealed_private_block` (`offsets 96..247`) with
+  XChaCha20-Poly1305 under the selected server's 32-byte server key, with a
+  fresh 24-byte `token_nonce` (`offsets 72..95`) and bytes `0..71` as
+  associated data. Only a holder of that server key can mint a token the
+  server opens or read the sealed keys, and a change to any public field
+  makes the open fail.
+- The trailing client section (`offsets 248..311`) carries the client's copy of
+  the 32-byte `client_to_server_key` and 32-byte `server_to_client_key`,
+  allowing the client to complete the handshake without holding any server
+  key or being able to open the server's sealed block.
+- The backend gets each server's key by deriving it from its master key and
+  the server id (BLAKE2b keyed by the master key over `"RKTNSKEY"` and the
+  id; `rocketnet_derive_server_key` in C), or, in development mode, from the
+  key the server's host registered.
 
 | Backend | Source | Dependencies |
 | --- | --- | --- |
-| Go | [go/main.go](go/main.go), [go/users.go](go/users.go), [go/users_http.go](go/users_http.go) | Go standard library, plus `golang.org/x/crypto` (`nacl/box` for `crypto_box_seal` and `blake2b`) |
+| Go | [go/main.go](go/main.go), [go/users.go](go/users.go), [go/users_http.go](go/users_http.go) | Go standard library, plus `golang.org/x/crypto` (`chacha20poly1305` for XChaCha20-Poly1305, and `blake2b`) |
 | C# | [csharp/Backend/](csharp/Backend/) (users in [Users.cs](csharp/Backend/Users.cs)) | ASP.NET Core minimal API, plus `Sodium.Core` |
 
 The C# project targets .NET 10 and uses `Sodium.Core` for token cryptography
-(which wraps `libsodium`,
-the same library the C SDK vendors under `sodium/`). **The C# project is a
+(XChaCha20-Poly1305 and BLAKE2b, which .NET does not provide; it wraps
+`libsodium`, the same library the C SDK vendors under `sodium/`). **The C# project is a
 backend token service only: RocketNet is a C library (`sdk/rocketnet.h`) and has
 no C# client API.**
 
@@ -76,8 +87,8 @@ no C# client API.**
 `POST /match` mints one token per request as it arrives and does not
 pace the issue. When many clients join one server at once, the backend is
 expected to spread the issue of their tokens over time: the server takes at
-most `handshakes_per_update` connection requests (default 16) to the signature
-check in one update, as its defence against handshake CPU floods, and a refused
+most `handshakes_per_update` connection requests (default 16) to the token
+open in one update, as its defence against handshake CPU floods, and a refused
 request is sent again with a return cookie that lives about 3 seconds, inside
 the token's 10-second default timeout. Keep the issue rate to one server below
 `handshakes_per_update` times its update rate each second (16 x 60 = 960 a
@@ -150,9 +161,9 @@ Each backend also provides two command-line modes:
   it issues a token without checking a ticket, checking a ban or changing a
   seat. The game server still checks the id against its whitelist.
 
-The long-running service retains its signing secret for successive tokens;
-protect its process and environment. Key-generation mode clears its temporary
-private-key buffer after printing, and minting clears temporary session-key
+The long-running service retains its master key to derive server keys for
+successive tokens; protect its process and environment. Key-generation mode clears its temporary
+master-key buffer after printing, and minting clears temporary session-key
 buffers. This does not erase the key output or token held by the caller.
 
 ## Path MTU
@@ -296,6 +307,11 @@ address is hardcoded in source control.
 | `ROCKETNET_BACKEND_MOCK_PROVIDER_KEY` | 32-byte secret, base64, that the mock auth provider signs tickets with. | A fresh random key at each start |
 | `ROCKETNET_BACKEND_TOKEN_TIMEOUT_SECONDS` | Connection keepalive/handshake timeout in seconds (`1..2147483647`); the server also enforces its configured `max_timeout_seconds`. | `10` |
 
+Both backends refuse to start while a connect token v2 setting,
+`ROCKETNET_BACKEND_PRIVATE_KEY` or `ROCKETNET_BACKEND_SERVER_PUBLIC_KEY`, is
+set, rather than run without it: unset it and set
+`ROCKETNET_BACKEND_MASTER_KEY` instead.
+
 ---
 
 ## Failure and refusal flows, status codes, and safe recovery actions
@@ -309,8 +325,8 @@ from network loss.
 
 | Condition | Call that refuses | `rocketnet_status_t` | Safe action |
 | --- | --- | --- | --- |
-| `backend_public_key` is all zeros and `ROCKETNET_SERVER_BACKEND_PUBLIC_KEY` is unset | `rocketnet_server_start` | `ROCKETNET_STATUS_MISSING_KEYS` (`-10`) | Provision a keypair (`--keygen` or `./bin/keygen`) and pass `ROCKETNET_SERVER_BACKEND_PUBLIC_KEY` or `config.backend_public_key`. |
-| Production build (`ROCKETNET_DEV=0`) given the published development backend or server key | `rocketnet_server_start` | `ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION` (`-12`) | Replace the development public key with your deployment's `ROCKETNET_SERVER_BACKEND_PUBLIC_KEY`. |
+| `server_key` is all zeros and `ROCKETNET_SERVER_SERVER_KEY` is unset | `rocketnet_server_start` | `ROCKETNET_STATUS_MISSING_KEYS` (`-10`) | Give the server its key: derive it from the backend's master key and the server id (`./bin/keygen derive <server-id>`), or draw one with `rocketnet_generate_key` and register it with the backend, and pass `ROCKETNET_SERVER_SERVER_KEY` or `config.server_key`. |
+| Production build (`ROCKETNET_DEV=0`) given the published development server key | `rocketnet_server_start` | `ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION` (`-12`) | Replace `ROCKETNET_DEV_SERVER_KEY` with the server's own key, derived or registered as above. |
 | Production build (`ROCKETNET_DEV=0`) given the published test packet filter | `rocketnet_server_create` / `rocketnet_client_create` | `ROCKETNET_STATUS_TEST_PACKET_FILTER_IN_PRODUCTION` (`-29`) | Set a 4-byte title `packet_filter` (or `ROCKETNET_SERVER_PACKET_FILTER` / `ROCKETNET_CLIENT_PACKET_FILTER`). |
 | `config.protocol_id` is `0` | `rocketnet_server_start` | `ROCKETNET_STATUS_INVALID_PROTOCOL_ID` (`-11`) | Set a nonzero 64-bit `protocol_id` matching `ROCKETNET_BACKEND_PROTOCOL_ID`. |
 
@@ -324,9 +340,11 @@ from network loss.
 | `POST /match` with a body three or more bytes longer than the longest valid ticket | `400 Bad Request` | Send only the ticket. |
 | `POST /mock/ticket/{userID}`, `PUT` or `DELETE /bans/{provider}/{userID}` with a user id that is not 1 to 128 bytes of UTF-8, or a provider name that is empty or holds `:` | `400 Bad Request` | Fix the user id or provider name. |
 | `GET /servers/{serverID}/whitelist` for a server that is not registered | `404 Not Found` | The game server registers again (`example_backend_server` does this on its own). |
-| `PUT /servers/{serverID}` with empty `serverID` or one over the limit (Go: `> 128` bytes; C#: `> 128` characters), malformed JSON, `0` or `> 2` addresses, two addresses of the same IP family, port `0`, a hostname (`localhost:40000`) instead of a literal IP, an IPv6 zone (`%en0`), or a `public_key` that is not 32-byte base64 | `400 Bad Request` | Export the served literal IP addresses (`rocketnet_server_ipv4_address`, `rocketnet_server_ipv6_address`) with nonzero ports and the 32-byte `rocketnet_server_public_key` in base64. |
-| `PUT /servers/{serverID}` contains an unknown JSON field | `400 Bad Request` (Go); accepted and ignored (C#) | Send only the documented `addresses` and `public_key` fields. Do not rely on the C# backend ignoring additional fields. |
-| `PUT /servers/{serverID}` body exceeds 4096 bytes | `400 Bad Request` (Go) / `413 Payload Too Large` (C#) | Keep registration payload within the 4096-byte bound (1–2 literal address strings and one base64 public key). |
+| `PUT /servers/{serverID}` with a `serverID` that is not 1 to 64 bytes (C#: of UTF-8), malformed JSON, `0` or `> 2` addresses, two addresses of the same IP family, port `0`, a hostname (`localhost:40000`) instead of a literal IP, an IPv6 zone (`%en0`), or (development mode) a `server_key` that is not the base64 of 32 bytes or is all zero | `400 Bad Request` | Export the served literal IP addresses (`rocketnet_server_ipv4_address`, `rocketnet_server_ipv6_address`) with nonzero ports under a server id of 1 to 64 bytes. |
+| `PUT /servers/{serverID}` with a connect token v2 `public_key` field | `400 Bad Request` | Remove it: a server holds a symmetric server key, which the backend derives from the server id. |
+| `PUT /servers/{serverID}` with a `server_key` when the backend is not in development mode | `403 Forbidden` | Register addresses only and let the backend derive the key. A host's own key is registered over TLS 1.3 with X25519MLKEM768 and authentication ([Keys, flow 2](../../docs/KEYS.md#flow-2-generated-by-the-host-and-registered)), which these examples do not provide. |
+| `PUT /servers/{serverID}` contains another unknown JSON field | `400 Bad Request` (Go); accepted and ignored (C#) | Send only the documented `addresses` (and, in development mode, `server_key`) fields. Do not rely on the C# backend ignoring additional fields. |
+| `PUT /servers/{serverID}` body exceeds 4096 bytes | `400 Bad Request` (Go) / `413 Payload Too Large` (C#) | Keep registration payload within the 4096-byte bound (1–2 literal address strings and at most one base64 server key). |
 
 ### 3. Client pre-send token refusals (`rocketnet_client_connect` fails synchronously)
 
@@ -336,10 +354,10 @@ sent, it returns a negative `rocketnet_status_t` immediately:
 | Condition | `rocketnet_client_connect` return | `rocketnet_client_state(client)` after refusal | Safe client action |
 | --- | --- | --- | --- |
 | `client` or `token` pointer is `NULL` | `ROCKETNET_STATUS_INVALID_ARGUMENT` (`-6`) | A non-NULL client keeps its previous state; do not query a NULL client | Fix the caller argument; do not enter the connected loop. |
-| Token string is empty, not 768 base64 characters, or invalid base64 (`./bin/example_backend_client --token "not-base64"`) | `ROCKETNET_STATUS_INVALID_CONNECT_TOKEN` (`-15`) | Previous state (DISCONNECTED on a fresh client) | Request a fresh token from the backend and call `rocketnet_client_connect` again. |
-| Token decodes to 576 bytes, but `wire_version != 0x065014D9`, `address_flags` invalid, `timeout_seconds <= 0`, or `create_timestamp > expire_timestamp` | `ROCKETNET_STATUS_INVALID_CONNECT_TOKEN` (`-15`) | `ROCKETNET_CLIENT_STATE_INVALID_CONNECT_TOKEN` (`-6`) | Check backend token writer configuration; fetch a fresh valid token before retrying. |
+| Token string is empty, not 416 base64 characters (a connect token v2 string of 768 fails here), or invalid base64 (`./bin/example_backend_client --token "not-base64"`) | `ROCKETNET_STATUS_INVALID_CONNECT_TOKEN` (`-15`) | Previous state (DISCONNECTED on a fresh client) | Request a fresh token from the backend and call `rocketnet_client_connect` again. |
+| Token decodes to 312 bytes, but `version != 0x1737BC9C`, the zero pad is not zero, `address_flags` invalid, `timeout_seconds <= 0`, or `create_timestamp > expire_timestamp` | `ROCKETNET_STATUS_INVALID_CONNECT_TOKEN` (`-15`) | `ROCKETNET_CLIENT_STATE_INVALID_CONNECT_TOKEN` (`-6`) | Check backend token writer configuration; fetch a fresh valid token before retrying. |
 | Token's `expire_timestamp <= current_timestamp` before the first packet is sent | `ROCKETNET_STATUS_CONNECT_TOKEN_EXPIRED` (`-16`) | `ROCKETNET_CLIENT_STATE_CONNECT_TOKEN_EXPIRED` (`-7`) | Never cache or reuse connect tokens; request a fresh token from the backend immediately before connecting. |
-| Production client (`ROCKETNET_DEV=0`) given a token sealed to the published development server key | `ROCKETNET_STATUS_DEV_CONNECT_TOKEN_IN_PRODUCTION` (`-30`) | `ROCKETNET_CLIENT_STATE_DISCONNECTED` (`0`), also on a client retrying from a terminal state | Register the live production server's X25519 public key with the backend and mint a production token. |
+| Production client (`ROCKETNET_DEV=0`) given a token sealed to the published development server key | `ROCKETNET_STATUS_DEV_CONNECT_TOKEN_IN_PRODUCTION` (`-30`) | `ROCKETNET_CLIENT_STATE_DISCONNECTED` (`0`), also on a client retrying from a terminal state | Give the live production server its own server key (derived or registered) and mint a production token under it. |
 | Token names a flagged server address with port `0` | `ROCKETNET_STATUS_CONNECT_TOKEN_PORT_ZERO` (`-31`) | `ROCKETNET_CLIENT_STATE_DISCONNECTED` (`0`), also on a client retrying from a terminal state | Register the server's actual bound port (`rocketnet_server_ipv4_address` after `rocketnet_server_start`), never `:0`. |
 | Previous connection attempt is still active or its worker thread is still retiring | `ROCKETNET_STATUS_CLIENT_NOT_DISCONNECTED` (`-23`) | Current active or retiring state | Call `rocketnet_client_disconnect(client)` and poll `rocketnet_client_disconnected(client)` until `true` before calling `rocketnet_client_connect`. |
 
@@ -353,9 +371,9 @@ mismatched requests and sends an explicit denial only when all slots are full:
 
 | Server-side condition | When checked on server | Client state transition (`rocketnet_client_state_t`) | Safe client & operator action |
 | --- | --- | --- | --- |
-| **Wrong `protocol_id`** (`ROCKETNET_BACKEND_PROTOCOL_ID` != server `config.protocol_id`), **wrong or stale `server_public_key`** (server object was recreated with a new keypair without re-registering via `PUT /servers/{serverID}`), **unadvertised server address**, or **token expired / >30s future skew on arrival** | Before the cookie gate (dropped unanswered) | `REQUESTING_COOKIE` (`1`) -> `ROCKETNET_CLIENT_STATE_COOKIE_REQUEST_TIMED_OUT` (`-2`) (or `ROCKETNET_CLIENT_STATE_CONNECT_TOKEN_EXPIRED` `-7` if token expiry arrives first) | Ensure server re-registers its current `public_key` and served `addresses` on every start, align `protocol_id`, and mint a fresh token. |
-| **Wrong backend signing key** (`ROCKETNET_BACKEND_PRIVATE_KEY` does not match server's `ROCKETNET_SERVER_BACKEND_PUBLIC_KEY`, failing Ed25519 signature verification), **corrupted sealed private block** (`crypto_box_seal_open` fails), **token already used/claimed by another client address**, or **`client_id` already connected** on the server | After the cookie gate (dropped unanswered) | `SENDING_CONNECTION_REQUEST` (`2`) -> `ROCKETNET_CLIENT_STATE_CONNECTION_REQUEST_TIMED_OUT` (`-3`) (or `ROCKETNET_CLIENT_STATE_CONNECT_TOKEN_EXPIRED` `-7`) | Verify the server's `ROCKETNET_SERVER_BACKEND_PUBLIC_KEY` matches the backend's keypair; always mint a fresh, single-use token per connection attempt. |
-| **Server is full** (all `config.max_clients` slots are occupied) | After signature and sealed-block verification (answered with a denial) | `SENDING_CONNECTION_REQUEST` (`2`) -> `ROCKETNET_CLIENT_STATE_CONNECTION_DENIED` (`-1`) | Select another server with free capacity in the backend matcher, mint a fresh token for that server, and reconnect. |
+| **Wrong `protocol_id`** (`ROCKETNET_BACKEND_PROTOCOL_ID` != server `config.protocol_id`), **wrong server key** (the token's server key id is not this server's key's id: the backend derived the key from another server id or master key, or the server was recreated with a new key the backend does not have; counted as `CONNECTION_REQUEST_WRONG_SERVER_KEY`, before any cryptographic work), **unadvertised server address**, or **token expired / >30s future skew on arrival** | Before the cookie gate (dropped unanswered) | `REQUESTING_COOKIE` (`1`) -> `ROCKETNET_CLIENT_STATE_COOKIE_REQUEST_TIMED_OUT` (`-2`) (or `ROCKETNET_CLIENT_STATE_CONNECT_TOKEN_EXPIRED` `-7` if token expiry arrives first) | Give the server the key the backend holds for its id (`./bin/keygen derive <server-id>` with the backend's master key), register its served `addresses` under that id on every start, align `protocol_id`, and mint a fresh token. |
+| **Sealed private block does not open** (a forged token, one sealed under another key with this server's key id written in, or a public field changed after minting; counted as `CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK`), **token already used/claimed by another client address**, or **`client_id` already connected** on the server | After the cookie gate (dropped unanswered) | `SENDING_CONNECTION_REQUEST` (`2`) -> `ROCKETNET_CLIENT_STATE_CONNECTION_REQUEST_TIMED_OUT` (`-3`) (or `ROCKETNET_CLIENT_STATE_CONNECT_TOKEN_EXPIRED` `-7`) | Pass the token to the client unmodified; always mint a fresh, single-use token per connection attempt. |
+| **Server is full** (all `config.max_clients` slots are occupied) | After the sealed block opens (answered with a denial) | `SENDING_CONNECTION_REQUEST` (`2`) -> `ROCKETNET_CLIENT_STATE_CONNECTION_DENIED` (`-1`) | Select another server with free capacity in the backend matcher, mint a fresh token for that server, and reconnect. |
 
 **Safe recovery pattern whenever `rocketnet_client_state(client) < 0`:**
 
@@ -373,7 +391,8 @@ mismatched requests and sends an explicit denial only when all slots are full:
 
 The backend unit suites use no sockets and no wall-clock sleeps (`create_timestamp`
 is passed explicitly). They reproduce every deterministic vector in
-[`standard/vectors/connect_token_v2.json`](../../standard/vectors/connect_token_v2.json)
+[`standard/vectors/connect_token_v3.json`](../../standard/vectors/connect_token_v3.json),
+server key derivations and key ids included,
 byte-for-byte, verify IPv4/IPv6 address encoding, open freshly minted tokens the
 way a server does, and exercise configuration and registration logic at the
 function level. The user tests (`go/users_test.go`, `csharp/Tests/UsersTests.cs`)
@@ -391,8 +410,11 @@ ticket and user hash for the same keys. The registration handlers return
 
 The end-to-end functional harness builds and exercises both the Go and C#
 backends against `example_backend_server`, `example_backend_client`, and
-`backend_check_token`. Each backend's `--keygen` generates a fresh Ed25519
-keypair in memory (never written to the test receipt). The harness first mints a
+`backend_check_token`. Each backend's `--keygen` prints a fresh 32-byte
+master key (`ROCKETNET_BACKEND_MASTER_KEY`, never written to the test
+receipt), and the harness derives each server's key from it with the C
+library's `./bin/keygen derive <server-id>`, never with the backend under
+test, so a token opens only if the backend derived the same key. The harness first mints a
 separate token sealed to the published development server key and passes it on
 standard input to `backend_check_token`, with the expected client ID and
 protocol ID as arguments. It then starts the backend with an empty registry to

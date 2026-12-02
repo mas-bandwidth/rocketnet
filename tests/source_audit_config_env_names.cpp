@@ -308,8 +308,8 @@ static std::vector<std::string> env_names_set_candidates()
     set.push_back( "ROCKETNET_SERVER_PACKET_FILTER" );
 
     const char * dummy32_base64 = "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=";
-    env_names_setenv( "ROCKETNET_SERVER_BACKEND_PUBLIC_KEY", dummy32_base64 );
-    set.push_back( "ROCKETNET_SERVER_BACKEND_PUBLIC_KEY" );
+    env_names_setenv( "ROCKETNET_SERVER_SERVER_KEY", dummy32_base64 );
+    set.push_back( "ROCKETNET_SERVER_SERVER_KEY" );
     env_names_setenv( "ROCKETNET_SERVER_NUM_XDP_THREADS", "4" );
     set.push_back( "ROCKETNET_SERVER_NUM_XDP_THREADS" );
     for ( const char * name : { "ROCKETNET_SERVER_NUM_GSO_WORKERS", "ROCKETNET_SERVER_NUM_IO_URING_WORKERS", "ROCKETNET_SERVER_NUM_RIO_LANES",
@@ -536,8 +536,8 @@ static void test_config_env_every_name_read_is_documented()
 #endif // #if ROCKETNET_DEV
     check( env_names_contains( documented, "ROCKETNET_CLIENT_TRANSPORT" ) );
     check( env_names_contains( documented, "ROCKETNET_SERVER_PROTOCOL_ID" ) );
-    check( env_names_contains( documented, "ROCKETNET_SERVER_BACKEND_PUBLIC_KEY" ) );
-    check( !env_names_contains( documented, "ROCKETNET_SERVER_SERVER_PUBLIC_KEY" ) );     // the server keypair is the server's own
+    check( env_names_contains( documented, "ROCKETNET_SERVER_SERVER_KEY" ) );
+    check( !env_names_contains( documented, "ROCKETNET_SERVER_SERVER_PUBLIC_KEY" ) );     // connect token v3 has no server public key
     check( env_names_contains( documented, "ROCKETNET_SERVER_TRANSPORT" ) );
     check( env_names_contains( documented, "ROCKETNET_SERVER_IPV4_ADDRESS" ) );
     check( env_names_contains( documented, "ROCKETNET_SERVER_IPV6_ADDRESS" ) );
@@ -606,7 +606,7 @@ static void test_config_env_every_name_read_is_documented()
 #endif // #if ROCKETNET_DEV
     check( env_names_contains( overrides, "ROCKETNET_CLIENT_TRANSPORT" ) );
     check( env_names_contains( overrides, "ROCKETNET_SERVER_PROTOCOL_ID" ) );
-    check( env_names_contains( overrides, "ROCKETNET_SERVER_BACKEND_PUBLIC_KEY" ) );
+    check( env_names_contains( overrides, "ROCKETNET_SERVER_SERVER_KEY" ) );
     check( env_names_contains( overrides, "ROCKETNET_SERVER_DISCONNECT_PACKETS_PER_UPDATE" ) );
     check( env_names_contains( overrides, "ROCKETNET_SERVER_HANDSHAKES_PER_UPDATE" ) );
     check( env_names_contains( overrides, "ROCKETNET_SERVER_TRANSPORT" ) );

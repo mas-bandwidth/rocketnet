@@ -49,7 +49,7 @@
     /// The SDK version as text. Development builds use "dev" and 255 for each
     /// numeric component.
 
-    #define ROCKETNET_VERSION_FULL                         "v1.3.2"
+    #define ROCKETNET_VERSION_FULL                         "v1.4.0"
 
     /// The major component of the SDK version.
 
@@ -57,11 +57,11 @@
 
     /// The minor component of the SDK version.
 
-    #define ROCKETNET_VERSION_MINOR                        3
+    #define ROCKETNET_VERSION_MINOR                        4
 
     /// The patch component of the SDK version.
 
-    #define ROCKETNET_VERSION_PATCH                        2
+    #define ROCKETNET_VERSION_PATCH                        0
 
 #else // !ROCKETNET_DEV
 
@@ -1490,8 +1490,8 @@ ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_loopback_hub_destroy( struct 
 
 /// Initialize each config with its default_config function, then set the
 /// fields the game needs. Environment values override config values. Every
-/// field except callbacks, loopback_hub and config_bytes
-/// names its environment variable.
+/// field except callbacks, loopback_hub, the server config's reserved_0 and
+/// config_bytes names its environment variable.
 /// Overrides are logged with the displaced value. Invalid values refuse
 /// create. Values are not clamped. Empty variables are ignored and logged.
 /// Create reads the environment once, before it validates the config and

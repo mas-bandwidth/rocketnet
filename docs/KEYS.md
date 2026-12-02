@@ -29,7 +29,7 @@ Until v1.4.0 the backend signed tokens with Ed25519 and sealed them to the
 server's X25519 public key. Both rest on 256-bit elliptic curves. If those
 curves fall, to a quantum computer or to a classical attack, a recorded
 connection request gives up its session keys, and a forged backend signature
-mints tokens for every server of a title. The version 3 token uses only a
+mints tokens for every server of a title. Connect token v3 uses only a
 256-bit symmetric key and an AEAD, so neither attack applies. The price is
 that the backend now holds each server's key; it already decided which
 server each token is for. A server holds only its own key, so a compromised
@@ -260,9 +260,9 @@ create with the new `server_key`, start, and give the backend the new key
 (derive it from a new server id, or register the new generated key) before it
 mints for the new server. A token minted under the old key is refused by the
 new server at the key id check, before any cryptographic work: with the
-default token lifetime and timeout that client ends in
-`ROCKETNET_CLIENT_STATE_CONNECTION_REQUEST_TIMED_OUT`, and at the `DEBUG` log
-level the server logs `server ignored connection request. token is sealed to a different server key`.
+default token lifetime and timeout that client is never sent a cookie and ends
+in `ROCKETNET_CLIENT_STATE_COOKIE_REQUEST_TIMED_OUT`, and at the `DEBUG` log
+level the server logs `server ignored connection request. token is sealed under a different server key`.
 The short token lifetime bounds how long tokens under an old key are out.
 
 To rotate the master key, make a new one and re-derive every server's key

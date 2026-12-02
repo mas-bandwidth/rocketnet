@@ -2670,7 +2670,7 @@ The server turns a connection request into an encryption mapping, and a connecti
 8. A server MUST check the per-update handshake work budget after the cheap rungs of rule 9 and immediately before the open of rule 10, and MUST refuse, unanswered, a request that reaches that check when the budget is spent, counting `CONNECTION_REQUEST_HANDSHAKE_BUDGET_EXCEEDED`. Only a request that reaches the check spends budget; a request refused by an earlier rung spends none.
 9. A server MUST apply the cheap rungs below in the order given, before it opens the sealed block in rule 10, and MUST stop at the first that refuses:
     1. Ignore, unanswered, a request whose token identifier is bound to a different source address, counting `CONNECTION_REQUEST_TOKEN_ALREADY_USED`.
-    2. Ignore, unanswered, a request when the failed-verification budget of the current window is spent and the source has a recorded failure in that window, counting `CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT`. A source with no recorded failure in the window is not refused by that budget ([t17 Timing and defaults](#t17) item 12).
+    2. Ignore, unanswered, a request when the failed-verification budget of the current window is spent and the source has a recorded failure in that window, counting `CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT`. A source with no recorded failure in the window is not refused by that budget ([t17 Timing and defaults](#t17) item 12).
     3. Ignore, unanswered, a request whose token identifier carries a live request claim held by a different source address, counting `CONNECTION_REQUEST_TOKEN_ALREADY_USED`.
     4. Ignore, unanswered, a request that finds no free encryption mapping slot before the open and keypair rungs run, counting `CONNECTION_REQUEST_COULD_NOT_ADD_MAPPING` and `MAPPING_TABLE_FULL`.
     5. Ignore, unanswered, a request whose token identifier finds no free or expired slot in the request-claim table, counting `CONNECTION_REQUEST_CLAIM_TABLE_FULL`.
@@ -3757,7 +3757,7 @@ The registry of counters, in index order, is:
 | `MESSAGE_SEND_STORE_FULL` | `refusal` | `none` |
 | `MESSAGE_SEND_QUEUE_FULL` | `refusal` | `none` |
 | `CONNECTION_REQUEST_HANDSHAKE_BUDGET_EXCEEDED` | `refusal` | `CONNECTION_REQUEST_RECEIVED` |
-| `CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT` | `refusal` | `CONNECTION_REQUEST_RECEIVED` |
+| `CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT` | `refusal` | `CONNECTION_REQUEST_RECEIVED` |
 | `MESSAGE_UNRELIABLE_DELIVERY_FULL` | `refusal` | `none` |
 | `MESSAGE_UNRELIABLE_SEND_FAILED` | `refusal` | `none` |
 | `MESSAGE_DUPLICATE` | `path_loss` | `none` |
@@ -4043,8 +4043,8 @@ a2 00 37 00 14 6d 25 e0 00 6f 00 da 2f c9 1f 00
 36 4c 15 f1 00 80 00 b8 11 00 f3 00 00 00 3b c4
 a0 c5 00 00 00 7e d1 94 cb 00 00 00 c9 35 a9 56
 00 00 00 95 84 42 e9 00 48 00 87 ed 87 5f 00 00
-00 61 30 e8 50 00 00 00 c9 57 7e 86 00 08 00 23
-a1 7c 24 00 08 00 e3 c7 97 df 00 00 00 41 af 4d
+00 61 30 e8 50 00 00 00 c9 57 7e 86 00 08 00 72
+48 0e 32 00 08 00 e3 c7 97 df 00 00 00 41 af 4d
 ad 00 00 00 12 05 76 0d 02 00 00 5c 34 ae 7c 00
 00 00 dd 1a c8 5c 00 00 00 ea 22 62 4a 02 00 00
 6e 2d 52 bb 00 00 00 68 59 e8 28 00 00 00 a1 b5

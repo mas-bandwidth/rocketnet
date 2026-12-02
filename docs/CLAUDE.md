@@ -46,17 +46,21 @@ and intentionally retained physical source paths.
 ## Security
 
 The cryptographic implementation is the vendored sodium subset in
-`sodium/sodium.c` and `sodium/sodium.h`. The backend signs connect tokens with
-Ed25519; token private data is sealed to the server's X25519 key. Each
-connection derives fresh session keys. Authenticated packet headers are
+`sodium/sodium.c` and `sodium/sodium.h`. The connect token is symmetric: the
+backend seals its private block with XChaCha20-Poly1305 under the 32-byte
+server key of the one server it names, with the public fields as associated
+data, and the server opens it with its own key. No signature and no
+public-key encryption is in the token path. Each connection derives fresh
+session keys, with an ephemeral X25519 exchange for forward secrecy. Authenticated packet headers are
 associated data, sequence nonces are little-endian, and replay checks happen
 before packet contents are admitted. Secret lifetimes end with explicit wipe.
 
-Development token helpers use published development keys. Production servers
-require the backend's public signing key, a protocol id and a title packet
-filter. A server generates its own keypair at create unless the application
-supplies a secret key; the backend needs the resulting public key to mint a
-token for that server. See [Keys](KEYS.md) for ownership and rotation. Never
+Development token helpers use the published development server key,
+`ROCKETNET_DEV_SERVER_KEY`. Production servers require their own
+`server_key`, a protocol id and a title packet filter. A server generates no
+key: the backend derives each server's key from its master key and the
+server's id (`rocketnet_derive_server_key`), or the server's host draws one
+(`rocketnet_generate_key`) and registers it with the backend over TLS. See [Keys](KEYS.md) for ownership and rotation. Never
 weaken the production handshake to make an example convenient.
 
 ## Code rules

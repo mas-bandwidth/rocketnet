@@ -762,7 +762,7 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
     if ( !rocketnet_token_verify_budget_allow( &server->token_verify_budget, from, current_timestamp ) )
     {
         rocketnet_debug( "server ignored connection request. too many token verification failures from this source" );
-        counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_VERIFY_LIMIT]++;
+        counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_VERIFY_LIMIT]++;
         return ROCKETNET_SERVER_PROCESS_IGNORED;
     }
 
