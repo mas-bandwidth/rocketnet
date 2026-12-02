@@ -12,7 +12,7 @@ connected, follow [Bans and whitelists](../../docs/BANS-AND-WHITELISTS.md#run-it
 
 | Method and route | Request and response |
 | --- | --- |
-| `PUT /servers/{serverID}` | Register the server's advertised UDP addresses and 32-byte X25519 public key. The example game server sends its bound port and public key after startup. |
+| `PUT /servers/{serverID}` | Register the server's advertised UDP addresses, `{"addresses":[...]}`. The backend derives the server's key from its master key and `serverID` (1 to 64 bytes; [Keys](../../docs/KEYS.md), flow 1). In development mode only (`ROCKETNET_BACKEND_DEVELOPMENT=1`) the body may also carry `"server_key"`, a 32-byte key the host drew, base64 (flow 2); outside it that is `403`. In development mode with no master key, a server that sends no key gets the published development server key. A connect token v2 `public_key` is refused. The example game server sends its bound port after startup. |
 | `GET /servers/{serverID}/whitelist` | Return the ids allowed on this server in ascending order, each as eight little-endian bytes. The response type is `application/octet-stream`. An empty list has a zero-length body. |
 | `POST /mock/ticket/{userID}` | Issue a short-lived mock sign-in ticket for the requested user. This route exists for local testing. |
 | `POST /match` | Send the ticket as the request body. The backend verifies it, derives the account's `client_id`, selects a server, and checks the ban. Once token generation succeeds, it rechecks the ban and records the seat before returning the token. A failed match leaves the previous seat in place. The response is base64 text with `Cache-Control: no-store`. Pass it directly to `rocketnet_client_connect`. |
@@ -141,12 +141,12 @@ a production service merely by connecting it to a production SDK build.
 
 Each backend also provides two command-line modes:
 
-- `--keygen` prints fresh backend public and private keys as environment
-  assignments, without starting the HTTP listener. Follow the protected-file
-  instructions in [Keys](../../docs/KEYS.md).
+- `--keygen` prints a fresh master key as one environment assignment,
+  `ROCKETNET_BACKEND_MASTER_KEY=<base64>`, without starting the HTTP listener.
+  Follow the protected-file instructions in [Keys](../../docs/KEYS.md).
 - `--mint <clientID>` prints one token without starting the HTTP listener.
-  Supply `ROCKETNET_BACKEND_SERVER_PUBLIC_KEY`, the server addresses, and the
-  backend signing key through the variables below. It is an operator tool:
+  Supply `ROCKETNET_BACKEND_SERVER_ID`, the server addresses, and the master
+  key through the variables below. It is an operator tool:
   it issues a token without checking a ticket, checking a ban or changing a
   seat. The game server still checks the id against its whitelist.
 
@@ -284,9 +284,10 @@ address is hardcoded in source control.
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
-| `ROCKETNET_BACKEND_PRIVATE_KEY` | Backend's 64-byte Ed25519 secret key, base64, printed by `--keygen` (Go/C#) or as the labelled `backend private key base64` line by `./bin/keygen`. Give each server the matching 32-byte `ROCKETNET_SERVER_BACKEND_PUBLIC_KEY`. | Published development key (**development only**; refused by `ROCKETNET_DEV=0` servers) |
-| `ROCKETNET_BACKEND_SERVER_PUBLIC_KEY` | Optional initial server's 32-byte X25519 public key, base64 (`rocketnet_server_public_key`). When set, the HTTP service registers it under server ID `environment`; required for `--mint`. | none |
-| `ROCKETNET_BACKEND_SERVER_ADDRESSES` | Optional initial server's UDP address(es): `a.b.c.d:port`, `[ipv6]:port`, or one of each separated by a comma. | `127.0.0.1:40000` when `ROCKETNET_BACKEND_SERVER_PUBLIC_KEY` is set |
+| `ROCKETNET_BACKEND_MASTER_KEY` | The backend's 32-byte master key, base64, printed by `--keygen` or `./bin/keygen`. Each server's key is derived from it and the server's id; give each server its derived key (`./bin/keygen derive <server-id>`) as `ROCKETNET_SERVER_SERVER_KEY`. | none: the backend refuses to start unless `ROCKETNET_BACKEND_DEVELOPMENT=1` |
+| `ROCKETNET_BACKEND_DEVELOPMENT` | `1` turns on **development mode** (`0` or unset leaves it off; anything else is refused): servers may register their own keys over the unauthenticated route, and with no master key every token is sealed under the published development server key (refused by `ROCKETNET_DEV=0` servers). Never deploy it. | off |
+| `ROCKETNET_BACKEND_SERVER_ID` | Optional initial server's id, 1 to 64 bytes, as `example_backend_server` prints it. When set, the HTTP service registers that server under this id; required for `--mint`. | none |
+| `ROCKETNET_BACKEND_SERVER_ADDRESSES` | Optional initial server's UDP address(es): `a.b.c.d:port`, `[ipv6]:port`, or one of each separated by a comma. | `127.0.0.1:40000` when `ROCKETNET_BACKEND_SERVER_ID` is set |
 | `ROCKETNET_BACKEND_PROTOCOL_ID` | Game protocol ID (`0x` hex or decimal `uint64`); must be nonzero and match `server_config.protocol_id`. | `0x52434b544e455431` |
 | `ROCKETNET_BACKEND_PORT` | Backend HTTP listen port (`1..65535`). | `8080` |
 | `ROCKETNET_BACKEND_LISTEN_ADDRESS` | Literal IP for the HTTP listener; non-loopback addresses expose the unauthenticated example routes. | `127.0.0.1` |
