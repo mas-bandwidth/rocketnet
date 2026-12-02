@@ -170,26 +170,26 @@ static class UsersTests
     static ulong TokenClientId( Reply reply )
     {
         Check( reply.Status == 200, $"match answered {reply.Status} {reply.Text}" );
-        byte[] token = Convert.FromBase64String( reply.Text );
-        Check( token.Length == ConnectToken.ConnectTokenBytes, "match answered a token" );
-        byte[] block = SealedPublicKeyBox.Open( token.AsSpan( ConnectToken.OffsetSealedBlock, ConnectToken.SealedBlockBytes ).ToArray(), Tests.DevServerSecretKey, Tests.DevServerPublicKey );
-        return BinaryPrimitives.ReadUInt64LittleEndian( block );
+        byte[]? token = ConnectToken.Parse( reply.Text );
+        Check( token != null, "match answered a token" );
+        // development mode: every server registered without a key holds the development server key
+        Check( ConnectToken.Open( token!, ConnectToken.DevServerKey, out ConnectTokenPrivate? opened ) == TokenRefusal.None, "the token opens under the server's key" );
+        return opened!.ClientId;
     }
 
     public static void test_match_routes()
     {
         BackendConfig config = BackendConfig.Read( name => null, requireServer: false );
         // always the last server id in order, so a test picks the server
-        ServerRegistry registry = new ServerRegistry( max => max - 1 );
+        ServerRegistry registry = new ServerRegistry( config, max => max - 1 );
         Users users = TestUsers();
         MockProvider mock = TestMock();
-        UserRoutes routes = new UserRoutes( config, registry, users, mock, Users.VerifyWith( mock ), buffer => buffer.AsSpan().Fill( 0x5a ), ConnectToken.SealAnonymous );
+        UserRoutes routes = new UserRoutes( config, registry, users, mock, Users.VerifyWith( mock ), buffer => buffer.AsSpan().Fill( 0x5a ), ConnectToken.Seal );
         ulong alice = users.Hash( "mock", "alice" ), bob = users.Hash( "mock", "bob" );
-        string serverKey = Convert.ToBase64String( Tests.DevServerPublicKey );
 
         Check( routes.Match( routes.MockTicket( "alice", Now ).Text, Now ).Status == 503, "match with no servers is 503" );
         Check( routes.Whitelist( "one" ).Status == 404, "the whitelist of an unregistered server is 404" );
-        registry.Register( "one", ServerOne, serverKey );
+        registry.Register( "one", ServerOne );
         Check( ReadWhitelist( routes.Whitelist( "one" ) ).Length == 0, "a fresh server's whitelist is empty" );
 
         string ticket = routes.MockTicket( "alice", Now ).Text;
@@ -204,9 +204,9 @@ static class UsersTests
         Check( routes.Match( "", Now ).Status == 401, "an empty ticket is 401" );
         Check( routes.Match( ticket, Now + MockProvider.TicketSeconds ).Status == 401, "an expired ticket is 401" );
 
-        registry.Register( "two", ServerTwo, serverKey );
+        registry.Register( "two", ServerTwo );
         UserRoutes failing = new UserRoutes( config, registry, users, mock, Users.VerifyWith( mock ),
-            buffer => throw new InvalidOperationException( "test mint failure" ), ConnectToken.SealAnonymous );
+            buffer => throw new InvalidOperationException( "test mint failure" ), ConnectToken.Seal );
         try
         {
             failing.Match( ticket, Now );
@@ -219,9 +219,9 @@ static class UsersTests
         }
 
         UserRoutes interrupted = new UserRoutes( config, registry, users, mock, Users.VerifyWith( mock ),
-            buffer => buffer.AsSpan().Fill( 0x5a ), ( block, key ) => {
+            buffer => buffer.AsSpan().Fill( 0x5a ), ( block, nonce, associatedData, key ) => {
                 users.SetBanned( alice, true );
-                return ConnectToken.SealAnonymous( block, key );
+                return ConnectToken.Seal( block, nonce, associatedData, key );
             } );
         Check( interrupted.Match( ticket, Now ).Status == 403, "ban during mint refuses the token" );
         users.SetBanned( alice, false );

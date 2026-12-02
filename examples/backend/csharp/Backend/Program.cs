@@ -7,11 +7,16 @@
     and the token sends it to the one server it names. ConnectToken.cs
     writes the token.
 
-    Keys and settings come from the environment (see README.md). With none
-    set, the backend uses the published development backend key, which the
-    standard prints, so ANYONE can mint tokens a server using it accepts. It
-    is for local runs only, and a production server (built with
-    ROCKETNET_DEV=0) refuses it at start.
+    Keys and settings come from the environment (see README.md). The token
+    is version 3: sealed with XChaCha20-Poly1305 under the one server's own
+    key, which the backend derives from its master key
+    (ROCKETNET_BACKEND_MASTER_KEY) and the server's id. With no master key
+    the backend is in development mode: it seals under the published
+    development server key, which the standard prints, so ANYONE can mint
+    tokens a server using it accepts, and it lets a server register a key
+    of its own over this unauthenticated HTTP. It is for local runs only,
+    and a production server (built with ROCKETNET_DEV=0) refuses the
+    development key at start.
 
     The player signs in with an auth provider (here a mock, Users.cs) and
     sends the ticket to POST /match. The backend checks the ticket, refuses
@@ -52,15 +57,9 @@ catch ( ArgumentException e )
     Console.Error.WriteLine( $"rocketnet-backend: error: {e.Message}" );
     return 1;
 }
-if ( config.DevelopmentKey )
+if ( config.Development )
 {
-    Console.Error.WriteLine( "rocketnet-backend: WARNING: using the published development backend key. DEVELOPMENT ONLY: anyone can mint tokens for a server that accepts it. Set ROCKETNET_BACKEND_PRIVATE_KEY to deploy." );
-}
-
-string MintToken( BackendConfig selected, ulong clientId )
-{
-    ulong now = (ulong) DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-    return Convert.ToBase64String( ConnectToken.Generate( selected, clientId, now, buffer => RandomNumberGenerator.Fill( buffer ), ConnectToken.SealAnonymous ) );
+    Console.Error.WriteLine( "rocketnet-backend: WARNING: development mode: no ROCKETNET_BACKEND_MASTER_KEY, so tokens are sealed under the published development server key and servers may register their own keys unauthenticated. DEVELOPMENT ONLY: anyone can mint tokens for a server that accepts them. Set ROCKETNET_BACKEND_MASTER_KEY to deploy." );
 }
 
 // --mint <client id> prints one connect token and exits, instead of serving
@@ -71,7 +70,16 @@ if ( args.Length == 2 && args[0] == "--mint" )
         Console.Error.WriteLine( $"rocketnet-backend: error: --mint takes a decimal client id, not \"{args[1]}\"" );
         return 1;
     }
-    Console.WriteLine( MintToken( config, clientId ) );
+    byte[] serverKey = config.ServerKey( config.ServerId!, null );
+    try
+    {
+        ulong now = (ulong) DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        Console.WriteLine( Convert.ToBase64String( ConnectToken.Generate( config, config.ServerAddresses, serverKey, clientId, now, buffer => RandomNumberGenerator.Fill( buffer ), ConnectToken.Seal ) ) );
+    }
+    finally
+    {
+        CryptographicOperations.ZeroMemory( serverKey );
+    }
     return 0;
 }
 
@@ -84,10 +92,10 @@ if ( !config.ListenAddressIsLoopback )
 }
 WebApplication app = builder.Build();
 
-ServerRegistry registry = new ServerRegistry( RandomNumberGenerator.GetInt32 );
-if ( config.ServerConfigured )
+ServerRegistry registry = new ServerRegistry( config, RandomNumberGenerator.GetInt32 );
+if ( config.ServerId != null )
 {
-    registry.Register( "environment", config.ServerAddresses, Convert.ToBase64String( config.ServerPublicKey ) );
+    registry.Register( config.ServerId, config.ServerAddresses );
 }
 
 const int RegistrationBodyBytes = 4096;
@@ -118,7 +126,7 @@ app.MapPut( "/servers/{serverId}", async ( string serverId, HttpRequest request 
     {
         ServerRegistrationRequest registration = JsonSerializer.Deserialize<ServerRegistrationRequest>( data )
             ?? throw new ArgumentException( "empty server registration" );
-        registry.Register( serverId, registration.Addresses, registration.PublicKey );
+        registry.Register( serverId, registration.Addresses, registration.ServerKey, registration.PublicKey );
         return Results.NoContent();
     }
     catch ( JsonException e )
@@ -139,7 +147,7 @@ if ( !hashKeySet )
 }
 MockProvider mock = new MockProvider( mockKey );
 UserRoutes routes = new UserRoutes( config, registry, new Users( hashKey ), mock, Users.VerifyWith( mock ),
-                                    buffer => RandomNumberGenerator.Fill( buffer ), ConnectToken.SealAnonymous );
+                                    buffer => RandomNumberGenerator.Fill( buffer ), ConnectToken.Seal );
 ulong Now() => (ulong) DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
 IResult Answer( Reply reply, HttpResponse response )

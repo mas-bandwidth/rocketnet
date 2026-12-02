@@ -2,11 +2,18 @@
     RocketNet. Copyright 2026 Más Bandwidth LLC.
     Licensed under the GNU Affero General Public License v3.0 or later, or the Más Bandwidth Source License 1.0 (MBSL-1.0). See LICENSE and MBSL.md.
 
-    The connect token a backend mints: the 576 byte token of STANDARD.md,
-    byte for byte the one sdk/rocketnet_connect_token.cpp writes. The backend
-    signs the signed connect data with its Ed25519 key, and the private block
-    inside it is sealed (crypto_box_seal) to the server's X25519 public key,
-    so only that server can read the session keys.
+    The connect token a backend mints: the 312 byte version 3 token of
+    standard/TRANSPORT.md t6, byte for byte the one
+    sdk/rocketnet_connect_token.cpp writes. It is symmetric: the private
+    block is sealed with XChaCha20-Poly1305 under the one server's own
+    32 byte server key, with the token's public fields (bytes 0 to 71 of the
+    connect data) as associated data. There is no signature and no
+    public-key encryption. A server opens it with its own key; that one open
+    proves the token came from a holder of the key and that no public field
+    was changed.
+
+    Each server's key is derived from the backend's master key and the
+    server's id (t6.6 form 1), or registered by the server's host (form 2).
 
     This is a backend for C game clients and servers: RocketNet has no C#
     client API, and this file is not one.
@@ -18,14 +25,15 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Text;
 using Sodium;
 
 namespace RocketNet.Backend
 {
-    // The fields the backend signs: everything a server checks before it
-    // opens the sealed private block.
+    // The public fields: everything a server checks before it opens the
+    // sealed private block. They are the seal's associated data.
 
-    internal sealed class SignedConnectData
+    internal sealed class ConnectData
     {
         public ulong ProtocolId;
         public ulong CreateTimestamp;
@@ -34,11 +42,9 @@ namespace RocketNet.Backend
         public byte AddressFlags;
         public byte[] Ipv4Address = new byte[6];                        // a,b,c,d octets then the port little-endian
         public byte[] Ipv6Address = new byte[18];                       // 8 uint16 groups little-endian then the port little-endian
-        public byte[] ServerPublicKey = new byte[ConnectToken.KeyBytes];
     }
 
-    // The fields sealed to the server. The private block's protocol id and
-    // expire are always the signed ones.
+    // The fields sealed to the server (t6.1).
 
     internal sealed class ConnectTokenPrivate
     {
@@ -48,55 +54,168 @@ namespace RocketNet.Backend
         public byte[] UserData = new byte[ConnectToken.UserDataBytes];
     }
 
+    // Why a server refuses a token, in the order of t6.4. A token of an
+    // earlier version is never interpreted: a v2 token (576 bytes) fails the
+    // length check, and one of this length with another version fails the
+    // version check.
+
+    internal enum TokenRefusal
+    {
+        None,
+        WrongLength,
+        WrongVersion,
+        BadAddressFlags,
+        NonzeroPad,
+        WrongServerKeyId,
+        CouldNotOpen,
+    }
+
+    // seals the private block: XChaCha20-Poly1305 (IETF) under serverKey with
+    // the token nonce and the associated data; returns ciphertext then tag
+
+    internal delegate byte[] Sealer( byte[] block, byte[] nonce, byte[] associatedData, byte[] serverKey );
+
     internal static class ConnectToken
     {
-        // the wire format (sdk/rocketnet_connect_token.h)
+        // the wire format (standard/TRANSPORT.md t3 and t6, sdk/rocketnet_connect_token.h)
 
-        public const uint WireVersion = 0x065014D9;
-        public const int ConnectTokenBytes = 576;
-        public const int SignedConnectDataBytes = 384;
-        public const int PrivateBlockBytes = 192;
-        public const int SealedBlockBytes = 240;
-        public const int SignatureBytes = 64;
+        public const uint WireVersion = 0x1737BC9C;
+        public const uint WireVersionV2 = 0x065014D9;                  // refused, never written
+        public const int ConnectTokenBytes = 312;
+        public const int ConnectTokenV2Bytes = 576;
+        public const int ConnectTokenStringChars = 416;                 // base64, no padding
+        public const int ConnectDataBytes = 248;
+        public const int AssociatedDataBytes = 72;
+        public const int PrivateBlockBytes = 136;
+        public const int SealedBlockBytes = 152;
+        public const int TagBytes = 16;
+        public const int NonceBytes = 24;
         public const int KeyBytes = 32;
+        public const int ServerKeyIdBytes = 8;
         public const int UserDataBytes = 64;
+        public const int ServerIdMaxBytes = 64;
         public const byte AddressFlagIpv4 = 1 << 0;
         public const byte AddressFlagIpv6 = 1 << 1;
-        public const int OffsetSealedBlock = 89;
 
-        // seals the private block to the server public key: crypto_box_seal in
-        // production; the known-answer tests pass a seal with a fixed
-        // ephemeral key
+        public const int OffsetAddressFlags = 32;
+        public const int OffsetIpv4 = 33;
+        public const int OffsetIpv6 = 39;
+        public const int OffsetPad = 57;
+        public const int OffsetServerKeyId = 64;
+        public const int OffsetNonce = 72;
+        public const int OffsetSealedBlock = 96;
+        public const int OffsetClientToServerKey = ConnectDataBytes;
+        public const int OffsetServerToClientKey = ConnectDataBytes + KeyBytes;
 
-        public static byte[] SealAnonymous( byte[] block, byte[] serverPublicKey )
+        static readonly byte[] ServerKeyLabel = Encoding.ASCII.GetBytes( "RKTNSKEY" );
+        static readonly byte[] ServerKeyIdLabel = Encoding.ASCII.GetBytes( "RKTNKYID" );
+
+        // The published development server key (t19.2). DEVELOPMENT ONLY:
+        // anyone can mint a token a server holding it accepts, and open every
+        // token sealed under it. A production server (ROCKETNET_DEV=0)
+        // refuses it at start.
+
+        public static readonly byte[] DevServerKey =
         {
-            return SealedPublicKeyBox.Create( block, serverPublicKey );
+            0xd7, 0x80, 0x35, 0x84, 0xca, 0x62, 0x86, 0x1b, 0x1f, 0x23, 0x22, 0x1b, 0xc1, 0xc0, 0xac, 0xde,
+            0xb0, 0x48, 0x17, 0x51, 0x11, 0xea, 0x1b, 0xda, 0x15, 0x4f, 0x74, 0x8e, 0x65, 0x08, 0x4e, 0x80,
+        };
+
+        // t6.6 form 1: BLAKE2b-256 keyed by the master key over "RKTNSKEY" then
+        // the server id, 1 to 64 bytes
+
+        public static byte[] DeriveServerKey( byte[] masterKey, byte[] serverId )
+        {
+            ArgumentNullException.ThrowIfNull( masterKey );
+            ArgumentNullException.ThrowIfNull( serverId );
+            if ( masterKey.Length != KeyBytes )
+            {
+                throw new ArgumentException( $"a master key is {KeyBytes} bytes, not {masterKey.Length}" );
+            }
+            if ( serverId.Length < 1 || serverId.Length > ServerIdMaxBytes )
+            {
+                throw new ArgumentException( $"a server id is 1 to {ServerIdMaxBytes} bytes, not {serverId.Length}" );
+            }
+            byte[] message = new byte[ServerKeyLabel.Length + serverId.Length];
+            ServerKeyLabel.CopyTo( message, 0 );
+            serverId.CopyTo( message, ServerKeyLabel.Length );
+            return GenericHash.Hash( message, masterKey, KeyBytes );
         }
 
-        public static byte[] WritePrivate( SignedConnectData signedFields, ConnectTokenPrivate privateFields )
+        public static byte[] DeriveServerKey( byte[] masterKey, string serverId )
         {
-            ArgumentNullException.ThrowIfNull( signedFields );
+            ArgumentNullException.ThrowIfNull( serverId );
+            return DeriveServerKey( masterKey, Encoding.UTF8.GetBytes( serverId ) );
+        }
+
+        // t6.6 rule 3: the first 8 bytes of unkeyed BLAKE2b-256 over
+        // "RKTNKYID" then the server key
+
+        public static byte[] ServerKeyId( byte[] serverKey )
+        {
+            ArgumentNullException.ThrowIfNull( serverKey );
+            if ( serverKey.Length != KeyBytes )
+            {
+                throw new ArgumentException( $"a server key is {KeyBytes} bytes, not {serverKey.Length}" );
+            }
+            byte[] message = new byte[ServerKeyIdLabel.Length + KeyBytes];
+            ServerKeyIdLabel.CopyTo( message, 0 );
+            serverKey.CopyTo( message, ServerKeyIdLabel.Length );
+            byte[] hash = GenericHash.Hash( message, (byte[]?) null, 32 );
+            CryptographicOperations.ZeroMemory( message );
+            return hash.AsSpan( 0, ServerKeyIdBytes ).ToArray();
+        }
+
+        public static byte[] Seal( byte[] block, byte[] nonce, byte[] associatedData, byte[] serverKey )
+        {
+            return SecretAeadXChaCha20Poly1305.Encrypt( block, nonce, serverKey, associatedData );
+        }
+
+        public static byte[] WritePrivate( ConnectTokenPrivate privateFields )
+        {
             ArgumentNullException.ThrowIfNull( privateFields );
             byte[] block = new byte[PrivateBlockBytes];
             BinaryPrimitives.WriteUInt64LittleEndian( block.AsSpan( 0 ), privateFields.ClientId );
-            BinaryPrimitives.WriteUInt64LittleEndian( block.AsSpan( 8 ), signedFields.ProtocolId );
-            BinaryPrimitives.WriteUInt64LittleEndian( block.AsSpan( 16 ), signedFields.ExpireTimestamp );
-            privateFields.ClientToServerKey.CopyTo( block, 24 );
-            privateFields.ServerToClientKey.CopyTo( block, 24 + KeyBytes );
-            privateFields.UserData.CopyTo( block, 24 + KeyBytes * 2 );
+            privateFields.ClientToServerKey.CopyTo( block, 8 );
+            privateFields.ServerToClientKey.CopyTo( block, 8 + KeyBytes );
+            privateFields.UserData.CopyTo( block, 8 + KeyBytes * 2 );
             return block;
         }
 
-        public static byte[] Write( SignedConnectData signedFields, ConnectTokenPrivate privateFields, byte[] backendPrivateKey, Func<byte[], byte[], byte[]> seal )
+        // the token from its fields, the server key and the token nonce: the
+        // same inputs give the same bytes, so the known answers check it
+
+        public static byte[] Write( ConnectData publicFields, ConnectTokenPrivate privateFields, byte[] serverKey, byte[] nonce, Sealer seal )
         {
-            ArgumentNullException.ThrowIfNull( signedFields );
+            ArgumentNullException.ThrowIfNull( publicFields );
             ArgumentNullException.ThrowIfNull( privateFields );
+            ArgumentNullException.ThrowIfNull( serverKey );
+            ArgumentNullException.ThrowIfNull( nonce );
             ArgumentNullException.ThrowIfNull( seal );
-            byte[] block = WritePrivate( signedFields, privateFields );
+            if ( serverKey.Length != KeyBytes || nonce.Length != NonceBytes )
+            {
+                throw new ArgumentException( $"a server key is {KeyBytes} bytes and a token nonce {NonceBytes}" );
+            }
+
+            byte[] token = new byte[ConnectTokenBytes];
+            BinaryPrimitives.WriteUInt32LittleEndian( token.AsSpan( 0 ), WireVersion );
+            BinaryPrimitives.WriteUInt64LittleEndian( token.AsSpan( 4 ), publicFields.ProtocolId );
+            BinaryPrimitives.WriteUInt64LittleEndian( token.AsSpan( 12 ), publicFields.CreateTimestamp );
+            BinaryPrimitives.WriteUInt64LittleEndian( token.AsSpan( 20 ), publicFields.ExpireTimestamp );
+            BinaryPrimitives.WriteInt32LittleEndian( token.AsSpan( 28 ), publicFields.TimeoutSeconds );
+            token[OffsetAddressFlags] = publicFields.AddressFlags;
+            publicFields.Ipv4Address.CopyTo( token, OffsetIpv4 );
+            publicFields.Ipv6Address.CopyTo( token, OffsetIpv6 );
+            // bytes 57 to 63 are the zero pad
+            ServerKeyId( serverKey ).CopyTo( token, OffsetServerKeyId );
+            nonce.CopyTo( token, OffsetNonce );
+
+            byte[] associatedData = token.AsSpan( 0, AssociatedDataBytes ).ToArray();
+            byte[] block = WritePrivate( privateFields );
             byte[] sealedBlock;
             try
             {
-                sealedBlock = seal( block, signedFields.ServerPublicKey );
+                sealedBlock = seal( block, nonce, associatedData, serverKey );
             }
             finally
             {
@@ -107,32 +226,84 @@ namespace RocketNet.Backend
             {
                 throw new CryptographicException( $"sealed block is {sealedBlock.Length} bytes, not {SealedBlockBytes}" );
             }
-
-            byte[] token = new byte[ConnectTokenBytes];
-            BinaryPrimitives.WriteUInt32LittleEndian( token.AsSpan( 0 ), WireVersion );
-            BinaryPrimitives.WriteUInt64LittleEndian( token.AsSpan( 4 ), signedFields.ProtocolId );
-            BinaryPrimitives.WriteUInt64LittleEndian( token.AsSpan( 12 ), signedFields.CreateTimestamp );
-            BinaryPrimitives.WriteUInt64LittleEndian( token.AsSpan( 20 ), signedFields.ExpireTimestamp );
-            BinaryPrimitives.WriteInt32LittleEndian( token.AsSpan( 28 ), signedFields.TimeoutSeconds );
-            token[32] = signedFields.AddressFlags;
-            signedFields.Ipv4Address.CopyTo( token, 33 );
-            signedFields.Ipv6Address.CopyTo( token, 39 );
-            signedFields.ServerPublicKey.CopyTo( token, 57 );
             sealedBlock.CopyTo( token, OffsetSealedBlock );
-
-            byte[] signature = PublicKeyAuth.SignDetached( token.AsSpan( 0, SignedConnectDataBytes ).ToArray(), backendPrivateKey );
-            signature.CopyTo( token, SignedConnectDataBytes );
-            privateFields.ClientToServerKey.CopyTo( token, SignedConnectDataBytes + SignatureBytes );
-            privateFields.ServerToClientKey.CopyTo( token, SignedConnectDataBytes + SignatureBytes + KeyBytes );
+            privateFields.ClientToServerKey.CopyTo( token, OffsetClientToServerKey );
+            privateFields.ServerToClientKey.CopyTo( token, OffsetServerToClientKey );
             return token;
+        }
+
+        // opens a token the way a server does (t6.4): version, address flags,
+        // zero pad, server key id, then the seal. Refuses an earlier version,
+        // a v2 token included, before reading any other field
+
+        public static TokenRefusal Open( byte[] token, byte[] serverKey, out ConnectTokenPrivate? privateFields )
+        {
+            ArgumentNullException.ThrowIfNull( token );
+            ArgumentNullException.ThrowIfNull( serverKey );
+            privateFields = null;
+            if ( token.Length != ConnectTokenBytes )
+            {
+                return TokenRefusal.WrongLength;
+            }
+            if ( BinaryPrimitives.ReadUInt32LittleEndian( token ) != WireVersion )
+            {
+                return TokenRefusal.WrongVersion;
+            }
+            byte flags = token[OffsetAddressFlags];
+            if ( flags == 0 || ( flags & ~( AddressFlagIpv4 | AddressFlagIpv6 ) ) != 0 )
+            {
+                return TokenRefusal.BadAddressFlags;
+            }
+            if ( token.AsSpan( OffsetPad, OffsetServerKeyId - OffsetPad ).IndexOfAnyExcept( (byte) 0 ) >= 0 )
+            {
+                return TokenRefusal.NonzeroPad;
+            }
+            if ( !CryptographicOperations.FixedTimeEquals( token.AsSpan( OffsetServerKeyId, ServerKeyIdBytes ), ServerKeyId( serverKey ) ) )
+            {
+                return TokenRefusal.WrongServerKeyId;
+            }
+            byte[] block;
+            try
+            {
+                block = SecretAeadXChaCha20Poly1305.Decrypt( token.AsSpan( OffsetSealedBlock, SealedBlockBytes ).ToArray(),
+                                                             token.AsSpan( OffsetNonce, NonceBytes ).ToArray(), serverKey,
+                                                             token.AsSpan( 0, AssociatedDataBytes ).ToArray() );
+            }
+            catch ( CryptographicException )
+            {
+                return TokenRefusal.CouldNotOpen;
+            }
+            privateFields = new ConnectTokenPrivate
+            {
+                ClientId = BinaryPrimitives.ReadUInt64LittleEndian( block ),
+                ClientToServerKey = block.AsSpan( 8, KeyBytes ).ToArray(),
+                ServerToClientKey = block.AsSpan( 8 + KeyBytes, KeyBytes ).ToArray(),
+                UserData = block.AsSpan( 8 + KeyBytes * 2, UserDataBytes ).ToArray(),
+            };
+            CryptographicOperations.ZeroMemory( block );
+            return TokenRefusal.None;
+        }
+
+        // the token string a client takes: exactly 416 base64 characters, so a
+        // v2 string (768 characters) is refused; null otherwise
+
+        public static byte[]? Parse( string text )
+        {
+            ArgumentNullException.ThrowIfNull( text );
+            if ( text.Length != ConnectTokenStringChars )
+            {
+                return null;
+            }
+            byte[] token = new byte[ConnectTokenBytes];
+            return Convert.TryFromBase64String( text, token, out int written ) && written == ConnectTokenBytes ? token : null;
         }
 
         // one server's addresses: at most one IPv4 and one IPv6, as
         // "a.b.c.d:port" and "[ipv6]:port"
 
-        public static void WriteServerAddresses( SignedConnectData signedFields, string[] addresses )
+        public static void WriteServerAddresses( ConnectData publicFields, string[] addresses )
         {
-            ArgumentNullException.ThrowIfNull( signedFields );
+            ArgumentNullException.ThrowIfNull( publicFields );
             ArgumentNullException.ThrowIfNull( addresses );
             if ( addresses.Length < 1 || addresses.Length > 2 )
             {
@@ -144,27 +315,27 @@ namespace RocketNet.Backend
                 ushort port = (ushort) address.Port;
                 if ( address.AddressFamily == AddressFamily.InterNetwork )
                 {
-                    if ( ( signedFields.AddressFlags & AddressFlagIpv4 ) != 0 )
+                    if ( ( publicFields.AddressFlags & AddressFlagIpv4 ) != 0 )
                     {
                         throw new ArgumentException( "more than one IPv4 server address" );
                     }
-                    signedFields.AddressFlags |= AddressFlagIpv4;
-                    address.Address.GetAddressBytes().CopyTo( signedFields.Ipv4Address, 0 );
-                    BinaryPrimitives.WriteUInt16LittleEndian( signedFields.Ipv4Address.AsSpan( 4 ), port );
+                    publicFields.AddressFlags |= AddressFlagIpv4;
+                    address.Address.GetAddressBytes().CopyTo( publicFields.Ipv4Address, 0 );
+                    BinaryPrimitives.WriteUInt16LittleEndian( publicFields.Ipv4Address.AsSpan( 4 ), port );
                 }
                 else
                 {
-                    if ( ( signedFields.AddressFlags & AddressFlagIpv6 ) != 0 )
+                    if ( ( publicFields.AddressFlags & AddressFlagIpv6 ) != 0 )
                     {
                         throw new ArgumentException( "more than one IPv6 server address" );
                     }
-                    signedFields.AddressFlags |= AddressFlagIpv6;
+                    publicFields.AddressFlags |= AddressFlagIpv6;
                     byte[] octets = address.Address.GetAddressBytes();
                     for ( int i = 0; i < 8; i++ )
                     {
-                        BinaryPrimitives.WriteUInt16LittleEndian( signedFields.Ipv6Address.AsSpan( i * 2 ), BinaryPrimitives.ReadUInt16BigEndian( octets.AsSpan( i * 2 ) ) );
+                        BinaryPrimitives.WriteUInt16LittleEndian( publicFields.Ipv6Address.AsSpan( i * 2 ), BinaryPrimitives.ReadUInt16BigEndian( octets.AsSpan( i * 2 ) ) );
                     }
-                    BinaryPrimitives.WriteUInt16LittleEndian( signedFields.Ipv6Address.AsSpan( 16 ), port );
+                    BinaryPrimitives.WriteUInt16LittleEndian( publicFields.Ipv6Address.AsSpan( 16 ), port );
                 }
             }
         }
@@ -219,30 +390,32 @@ namespace RocketNet.Backend
             return new IPEndPoint( address, portNumber );
         }
 
-        // mints a token for clientId with fresh session keys, created at
-        // createTimestamp (unix seconds)
+        // mints a token for clientId, for one server named by its addresses
+        // and its key, created at createTimestamp (unix seconds). random draws
+        // the token nonce, then the two session keys, fresh for every token
 
-        public static byte[] Generate( BackendConfig config, ulong clientId, ulong createTimestamp, Action<byte[]> random, Func<byte[], byte[], byte[]> seal )
+        public static byte[] Generate( BackendConfig config, string[] serverAddresses, byte[] serverKey, ulong clientId, ulong createTimestamp, Action<byte[]> random, Sealer seal )
         {
             ArgumentNullException.ThrowIfNull( config );
             ArgumentNullException.ThrowIfNull( random );
-            SignedConnectData signedFields = new SignedConnectData
+            ConnectData publicFields = new ConnectData
             {
                 ProtocolId = config.ProtocolId,
                 CreateTimestamp = createTimestamp,
                 ExpireTimestamp = createTimestamp + config.ExpireSeconds,
                 TimeoutSeconds = config.TimeoutSeconds,
             };
-            config.ServerPublicKey.CopyTo( signedFields.ServerPublicKey, 0 );
-            WriteServerAddresses( signedFields, config.ServerAddresses );
+            WriteServerAddresses( publicFields, serverAddresses );
+            byte[] nonce = new byte[NonceBytes];
             ConnectTokenPrivate privateFields = new ConnectTokenPrivate { ClientId = clientId };
             try
             {
                 // the session keys travel on in the token; these arrays are
                 // wiped on every exit, a random fill that throws included
+                random( nonce );
                 random( privateFields.ClientToServerKey );
                 random( privateFields.ServerToClientKey );
-                return Write( signedFields, privateFields, config.BackendPrivateKey, seal );
+                return Write( publicFields, privateFields, serverKey, nonce, seal );
             }
             finally
             {
@@ -254,21 +427,6 @@ namespace RocketNet.Backend
 
     internal sealed class BackendConfig
     {
-        // The published development backend key, from the standard.
-        // DEVELOPMENT ONLY: its secret half is public, so a server that
-        // accepts it accepts tokens from anyone. Its public half is
-        // ROCKETNET_DEV_BACKEND_PUBLIC_KEY.
-
-        public static readonly byte[] DevBackendPrivateKey =
-        {
-            0x75, 0x29, 0x02, 0x15, 0xe1, 0xff, 0x4d, 0xf2, 0x09, 0x92, 0x57, 0x8a,
-            0x22, 0x3c, 0x7c, 0xd4, 0x63, 0xb9, 0xa2, 0x7c, 0xf8, 0x3a, 0xa7, 0x1c,
-            0x7a, 0x16, 0x93, 0x1c, 0x01, 0x9b, 0x7c, 0x30, 0xb0, 0xab, 0x03, 0xb3,
-            0xe2, 0x6e, 0xf1, 0x7c, 0x72, 0xe3, 0xbd, 0x99, 0x29, 0xa5, 0xb4, 0xbf,
-            0x48, 0xbd, 0xba, 0x50, 0x57, 0x3f, 0x1b, 0x8d, 0x08, 0x4a, 0x08, 0xd8,
-            0x58, 0xbd, 0x24, 0x2c,
-        };
-
         // the examples' protocol id (examples/dev_keys.h)
         public const ulong ExampleProtocolId = 0x52434b544e455431;
 
@@ -279,19 +437,59 @@ namespace RocketNet.Backend
         public const string DefaultListenAddress = "127.0.0.1";
         public string ListenAddress = DefaultListenAddress;
         public bool ListenAddressIsLoopback => System.Net.IPAddress.IsLoopback( System.Net.IPAddress.Parse( ListenAddress ) );
-        public byte[] BackendPrivateKey = DevBackendPrivateKey;
+
+        // with a master key, every server's key is derived from it and the
+        // server's id (production). Without one the backend is in development
+        // mode: a server that registers no key gets the published development
+        // server key, and a server may register a key of its own
+        public byte[]? MasterKey;
+        public bool Development => MasterKey == null;
+
         public ulong ProtocolId = ExampleProtocolId;
-        public string[] ServerAddresses = { "127.0.0.1:40000" };
-        public byte[] ServerPublicKey = new byte[ConnectToken.KeyBytes];
         public ulong ExpireSeconds = 30;
         public int TimeoutSeconds = 10;
-        public bool DevelopmentKey = true;
-        public bool ServerConfigured;
+
+        // the server named in the environment, for --mint and as the first
+        // registered server
+        public string? ServerId;
+        public string[] ServerAddresses = Array.Empty<string>();
 
         internal static byte[]? Base64( string text, int bytes )
         {
             byte[] buffer = new byte[bytes + 3];
             return Convert.TryFromBase64String( text, buffer, out int written ) && written == bytes ? buffer.AsSpan( 0, bytes ).ToArray() : null;
+        }
+
+        // a 32 byte key in base64 that is not all zero; null otherwise
+        internal static byte[]? Key( string text )
+        {
+            byte[]? key = Base64( text, ConnectToken.KeyBytes );
+            return key != null && key.AsSpan().IndexOfAnyExcept( (byte) 0 ) >= 0 ? key : null;
+        }
+
+        // the key of the server serverId: registeredKey when the server's host
+        // registered one (development mode only: this example has no
+        // authenticated, post-quantum TLS channel to carry it, KEYS.md flow
+        // 2), else derived from the master key (flow 1), else the published
+        // development server key. Throws ArgumentException
+
+        public byte[] ServerKey( string serverId, string? registeredKey )
+        {
+            ArgumentNullException.ThrowIfNull( serverId );
+            byte[] id = System.Text.Encoding.UTF8.GetBytes( serverId );
+            if ( id.Length < 1 || id.Length > ConnectToken.ServerIdMaxBytes )
+            {
+                throw new ArgumentException( $"a server id is 1 to {ConnectToken.ServerIdMaxBytes} bytes of UTF-8" );
+            }
+            if ( !string.IsNullOrEmpty( registeredKey ) )
+            {
+                if ( !Development )
+                {
+                    throw new ArgumentException( "server_key: registering a server key needs an authenticated TLS 1.3 X25519MLKEM768 channel this example does not have, so it is refused when ROCKETNET_BACKEND_MASTER_KEY is set; the backend derives this server's key from its id" );
+                }
+                return Key( registeredKey ) ?? throw new ArgumentException( "server_key is not the base64 of a 32 byte key that is not all zero" );
+            }
+            return MasterKey != null ? ConnectToken.DeriveServerKey( MasterKey, id ) : ConnectToken.DevServerKey.AsSpan().ToArray();
         }
 
         // reads the config from the environment through getenv, so tests pass
@@ -301,6 +499,16 @@ namespace RocketNet.Backend
         {
             ArgumentNullException.ThrowIfNull( getenv );
             BackendConfig config = new BackendConfig();
+
+            // the version 2 token's keys: refused by name, never ignored, so a
+            // deployment that still sets them learns why its tokens changed
+            foreach ( string retired in new[] { "ROCKETNET_BACKEND_PRIVATE_KEY", "ROCKETNET_BACKEND_SERVER_PUBLIC_KEY" } )
+            {
+                if ( !string.IsNullOrEmpty( getenv( retired ) ) )
+                {
+                    throw new ArgumentException( $"{retired} is a version 2 token key, refused since v1.4.0: set ROCKETNET_BACKEND_MASTER_KEY (--keygen prints one) and give each server the key derived for its id (docs/KEYS.md)" );
+                }
+            }
 
             string? text = getenv( "ROCKETNET_BACKEND_PORT" );
             if ( !string.IsNullOrEmpty( text ) )
@@ -322,19 +530,11 @@ namespace RocketNet.Backend
                 config.ListenAddress = address.ToString();
             }
 
-            text = getenv( "ROCKETNET_BACKEND_PRIVATE_KEY" );
+            text = getenv( "ROCKETNET_BACKEND_MASTER_KEY" );
             if ( !string.IsNullOrEmpty( text ) )
             {
-                config.BackendPrivateKey = Base64( text, 64 ) ?? throw new ArgumentException( "ROCKETNET_BACKEND_PRIVATE_KEY is not the base64 of a 64 byte Ed25519 secret key (keygen prints one)" );
-                config.DevelopmentKey = false;
+                config.MasterKey = Key( text ) ?? throw new ArgumentException( "ROCKETNET_BACKEND_MASTER_KEY is not the base64 of a 32 byte key that is not all zero (--keygen prints one)" );
             }
-            // a 64 byte Ed25519 secret key is its seed then its public key; refuse one whose halves disagree
-            byte[] expanded = PublicKeyAuth.GenerateKeyPair( config.BackendPrivateKey.AsSpan( 0, 32 ).ToArray() ).PrivateKey;
-            if ( !CryptographicOperations.FixedTimeEquals( expanded, config.BackendPrivateKey ) )
-            {
-                throw new ArgumentException( "ROCKETNET_BACKEND_PRIVATE_KEY: the public half does not match the seed" );
-            }
-            CryptographicOperations.ZeroMemory( expanded );
 
             text = getenv( "ROCKETNET_BACKEND_PROTOCOL_ID" );
             if ( !string.IsNullOrEmpty( text ) )
@@ -347,35 +547,37 @@ namespace RocketNet.Backend
                 config.ProtocolId = protocolId;
             }
 
+            // the server the environment names: its id, from which its key
+            // comes, and its addresses
+            string? serverId = getenv( "ROCKETNET_BACKEND_SERVER_ID" );
             string? addressesText = getenv( "ROCKETNET_BACKEND_SERVER_ADDRESSES" );
-            if ( !string.IsNullOrEmpty( addressesText ) )
-            {
-                config.ServerAddresses = addressesText.Split( ',' );
-            }
-
-            // each server makes its own keypair at create; the backend needs its public half
-            text = getenv( "ROCKETNET_BACKEND_SERVER_PUBLIC_KEY" );
-            if ( string.IsNullOrEmpty( text ) )
+            if ( string.IsNullOrEmpty( serverId ) )
             {
                 if ( requireServer || !string.IsNullOrEmpty( addressesText ) )
                 {
-                    throw new ArgumentException( "ROCKETNET_BACKEND_SERVER_PUBLIC_KEY is not the base64 of the server's 32 byte public key (example_backend_server prints it)" );
+                    throw new ArgumentException( "ROCKETNET_BACKEND_SERVER_ID is not set: the id of the server to mint for, 1 to 64 bytes (example_backend_server prints it)" );
                 }
-                config.ServerAddresses = Array.Empty<string>();
             }
             else
             {
-                config.ServerPublicKey = Base64( text, ConnectToken.KeyBytes )
-                    ?? throw new ArgumentException( "ROCKETNET_BACKEND_SERVER_PUBLIC_KEY is not the base64 of the server's 32 byte public key (example_backend_server prints it)" );
                 try
                 {
-                    ConnectToken.WriteServerAddresses( new SignedConnectData(), config.ServerAddresses );
+                    config.ServerKey( serverId, null );
+                }
+                catch ( ArgumentException e )
+                {
+                    throw new ArgumentException( $"ROCKETNET_BACKEND_SERVER_ID: {e.Message}", e );
+                }
+                config.ServerId = serverId;
+                config.ServerAddresses = string.IsNullOrEmpty( addressesText ) ? new[] { "127.0.0.1:40000" } : addressesText.Split( ',' );
+                try
+                {
+                    ConnectToken.WriteServerAddresses( new ConnectData(), config.ServerAddresses );
                 }
                 catch ( ArgumentException e )
                 {
                     throw new ArgumentException( $"ROCKETNET_BACKEND_SERVER_ADDRESSES: {e.Message}", e );
                 }
-                config.ServerConfigured = true;
             }
 
             text = getenv( "ROCKETNET_BACKEND_TOKEN_EXPIRE_SECONDS" );
@@ -398,23 +600,6 @@ namespace RocketNet.Backend
             }
 
             return config;
-        }
-
-        public BackendConfig ForServer( RegisteredServer server )
-        {
-            return new BackendConfig
-            {
-                Port = Port,
-                ListenAddress = ListenAddress,
-                BackendPrivateKey = BackendPrivateKey,
-                ProtocolId = ProtocolId,
-                ServerAddresses = server.Addresses,
-                ServerPublicKey = server.PublicKey,
-                ExpireSeconds = ExpireSeconds,
-                TimeoutSeconds = TimeoutSeconds,
-                DevelopmentKey = DevelopmentKey,
-                ServerConfigured = true,
-            };
         }
     }
 }

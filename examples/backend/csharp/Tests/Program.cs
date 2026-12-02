@@ -3,9 +3,12 @@
     Licensed under the GNU Affero General Public License v3.0 or later, or the Más Bandwidth Source License 1.0 (MBSL-1.0). See LICENSE and MBSL.md.
 
     Unit tests: no sockets, no real time. The known answers are the C
-    library's own, standard/vectors/connect_token_v2.json, minted by
-    rocketnet_write_connect_token_deterministic; this backend must write
-    every one of them byte for byte.
+    library's own, standard/vectors/connect_token_v3.json, written by the
+    SDK's connect_token_vectors tool; this backend must derive every server
+    key and key id in it, and write every token in it, byte for byte. The
+    tokens are also written with a second, independent XChaCha20-Poly1305
+    (HChaCha20 here, then .NET's own ChaCha20-Poly1305), so the check does
+    not rest on the one library the backend seals with.
 
     Run from examples/backend/csharp: dotnet run --project Tests. Prints each
     test's name; exits 1 on the first failure.
@@ -19,7 +22,6 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text.Json;
 using RocketNet.Backend;
-using Sodium;
 
 static class Tests
 {
@@ -48,41 +50,139 @@ static class Tests
 
     static string VectorsPath()
     {
-        // walk up from the working directory to the repository's standard/vectors/connect_token_v2.json
+        // walk up from the working directory to the repository's standard/vectors/connect_token_v3.json
         for ( DirectoryInfo? directory = new DirectoryInfo( Directory.GetCurrentDirectory() ); directory != null; directory = directory.Parent )
         {
-            string path = Path.Combine( directory.FullName, "standard", "vectors", "connect_token_v2.json" );
+            string path = Path.Combine( directory.FullName, "standard", "vectors", "connect_token_v3.json" );
             if ( File.Exists( path ) )
             {
                 return path;
             }
         }
-        throw new TestFailure( "standard/vectors/connect_token_v2.json not found above the working directory" );
+        throw new TestFailure( "standard/vectors/connect_token_v3.json not found above the working directory" );
+    }
+
+    static JsonElement LoadFile()
+    {
+        using JsonDocument document = JsonDocument.Parse( File.ReadAllText( VectorsPath() ) );
+        JsonElement root = document.RootElement.Clone();
+        Check( root.GetProperty( "version" ).GetString() == ConnectToken.WireVersion.ToString( "x8", null ), "vectors file version" );
+        return root;
     }
 
     static List<JsonElement> LoadVectors()
     {
-        using JsonDocument document = JsonDocument.Parse( File.ReadAllText( VectorsPath() ) );
-        JsonElement root = document.RootElement;
-        Check( root.GetProperty( "version" ).GetString() == ConnectToken.WireVersion.ToString( "x8", null ), "vectors file version" );
-        List<JsonElement> vectors = root.GetProperty( "vectors" ).EnumerateArray().Select( v => v.Clone() ).ToList();
+        List<JsonElement> vectors = LoadFile().GetProperty( "vectors" ).EnumerateArray().ToList();
         Check( vectors.Count >= 4, "at least four vectors" );
         return vectors;
     }
 
-    // crypto_box_seal with the ephemeral secret supplied, as the test-only C
-    // writer does it: epk = X25519(esk, basepoint), nonce = BLAKE2b-192(epk ||
-    // server_pk), sealed = epk || crypto_box_easy(block, nonce, server_pk, esk)
+    static byte[] MasterKey() => Unhex( LoadFile(), "master_key", ConnectToken.KeyBytes );
 
-    static Func<byte[], byte[], byte[]> SealWithEphemeral( byte[] ephemeralSecret )
+    // a vector's server key: an empty server_id is the development server key
+    static byte[] VectorServerKey( JsonElement v )
     {
-        return ( block, serverPublicKey ) =>
+        string serverId = v.GetProperty( "server_id" ).GetString() ?? "";
+        return serverId.Length == 0 ? ConnectToken.DevServerKey.ToArray() : ConnectToken.DeriveServerKey( MasterKey(), serverId );
+    }
+
+    // ---------------------------------------------------------------------
+    // XChaCha20-Poly1305 (IETF) built from HChaCha20 and .NET's own
+    // ChaCha20-Poly1305: subkey = HChaCha20(key, nonce[0..16]), then
+    // ChaCha20-Poly1305 with the nonce 00000000 || nonce[16..24]
+    // (draft-irtf-cfrg-xchacha, section 2.3)
+
+    static uint Rotl( uint x, int n ) => ( x << n ) | ( x >> ( 32 - n ) );
+
+    static void QuarterRound( uint[] s, int a, int b, int c, int d )
+    {
+        s[a] += s[b]; s[d] = Rotl( s[d] ^ s[a], 16 );
+        s[c] += s[d]; s[b] = Rotl( s[b] ^ s[c], 12 );
+        s[a] += s[b]; s[d] = Rotl( s[d] ^ s[a], 8 );
+        s[c] += s[d]; s[b] = Rotl( s[b] ^ s[c], 7 );
+    }
+
+    static byte[] HChaCha20( byte[] key, ReadOnlySpan<byte> nonce16 )
+    {
+        uint[] s = new uint[16];
+        s[0] = 0x61707865; s[1] = 0x3320646e; s[2] = 0x79622d32; s[3] = 0x6b206574;
+        for ( int i = 0; i < 8; i++ )
         {
-            byte[] epk = ScalarMult.Base( ephemeralSecret );
-            byte[] nonce = GenericHash.Hash( epk.Concat( serverPublicKey ).ToArray(), (byte[]?) null, 24 );
-            byte[] box = PublicKeyBox.Create( block, nonce, ephemeralSecret, serverPublicKey );
-            return epk.Concat( box ).ToArray();
-        };
+            s[4 + i] = BinaryPrimitives.ReadUInt32LittleEndian( key.AsSpan( i * 4 ) );
+        }
+        for ( int i = 0; i < 4; i++ )
+        {
+            s[12 + i] = BinaryPrimitives.ReadUInt32LittleEndian( nonce16.Slice( i * 4 ) );
+        }
+        for ( int round = 0; round < 10; round++ )
+        {
+            QuarterRound( s, 0, 4, 8, 12 ); QuarterRound( s, 1, 5, 9, 13 ); QuarterRound( s, 2, 6, 10, 14 ); QuarterRound( s, 3, 7, 11, 15 );
+            QuarterRound( s, 0, 5, 10, 15 ); QuarterRound( s, 1, 6, 11, 12 ); QuarterRound( s, 2, 7, 8, 13 ); QuarterRound( s, 3, 4, 9, 14 );
+        }
+        byte[] subkey = new byte[32];
+        for ( int i = 0; i < 4; i++ )
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian( subkey.AsSpan( i * 4 ), s[i] );
+            BinaryPrimitives.WriteUInt32LittleEndian( subkey.AsSpan( 16 + i * 4 ), s[12 + i] );
+        }
+        return subkey;
+    }
+
+    static byte[] IndependentSeal( byte[] block, byte[] nonce, byte[] associatedData, byte[] key )
+    {
+        Check( ChaCha20Poly1305.IsSupported, "this platform has no ChaCha20Poly1305, so the independent seal cannot run" );
+        byte[] subkey = HChaCha20( key, nonce.AsSpan( 0, 16 ) );
+        byte[] ietfNonce = new byte[12];
+        nonce.AsSpan( 16, 8 ).CopyTo( ietfNonce.AsSpan( 4 ) );
+        byte[] sealedBlock = new byte[block.Length + ConnectToken.TagBytes];
+        using ( ChaCha20Poly1305 aead = new ChaCha20Poly1305( subkey ) )
+        {
+            aead.Encrypt( ietfNonce, block, sealedBlock.AsSpan( 0, block.Length ), sealedBlock.AsSpan( block.Length ), associatedData );
+        }
+        return sealedBlock;
+    }
+
+    // the independent seal against the draft's own known answers: HChaCha20
+    // (section 2.2.1) and the XChaCha20-Poly1305 AEAD (appendix A.3.1)
+
+    static void test_independent_seal_matches_draft()
+    {
+        byte[] key = Enumerable.Range( 0, 32 ).Select( i => (byte) i ).ToArray();
+        Check( HChaCha20( key, Convert.FromHexString( "000000090000004a0000000031415927" ) ).AsSpan()
+               .SequenceEqual( Convert.FromHexString( "82413b4227b27bfed30e42508a877d73a0f9e4d58a74a853c12ec41326d3ecdc" ) ), "HChaCha20 test vector" );
+        byte[] aeadKey = Enumerable.Range( 0x80, 32 ).Select( i => (byte) i ).ToArray();
+        byte[] nonce = Enumerable.Range( 0x40, 24 ).Select( i => (byte) i ).ToArray();
+        byte[] message = System.Text.Encoding.ASCII.GetBytes( "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it." );
+        byte[] sealedMessage = IndependentSeal( message, nonce, Convert.FromHexString( "50515253c0c1c2c3c4c5c6c7" ), aeadKey );
+        string hex = Convert.ToHexString( sealedMessage ).ToLowerInvariant();
+        Check( hex.StartsWith( "bd6d179d3e83d43b9576579493c0e939572a1700252bfaccbed2902c21396cbb", StringComparison.Ordinal ) &&
+               hex.EndsWith( "c0875924c1c7987947deafd8780acf49", StringComparison.Ordinal ), "XChaCha20-Poly1305 test vector" );
+        Check( ConnectToken.Seal( message, nonce, Convert.FromHexString( "50515253c0c1c2c3c4c5c6c7" ), aeadKey ).AsSpan().SequenceEqual( sealedMessage ), "libsodium agrees with the independent seal" );
+    }
+
+    // ---------------------------------------------------------------------
+
+    static void test_server_key_derivations()
+    {
+        JsonElement root = LoadFile();
+        byte[] masterKey = Unhex( root, "master_key", ConnectToken.KeyBytes );
+        int count = 0;
+        foreach ( JsonElement d in root.GetProperty( "derivations" ).EnumerateArray() )
+        {
+            string serverId = d.GetProperty( "server_id" ).GetString() ?? "";
+            byte[] serverKey = ConnectToken.DeriveServerKey( masterKey, serverId );
+            Check( serverKey.AsSpan().SequenceEqual( Unhex( d, "server_key", ConnectToken.KeyBytes ) ), $"server key of \"{serverId}\": {Convert.ToHexString( serverKey ).ToLowerInvariant()}" );
+            Check( ConnectToken.ServerKeyId( serverKey ).AsSpan().SequenceEqual( Unhex( d, "server_key_id", ConnectToken.ServerKeyIdBytes ) ), $"server key id of \"{serverId}\"" );
+            count++;
+        }
+        Check( count >= 4, "at least four derivations" );
+        foreach ( int bytes in new[] { 0, ConnectToken.ServerIdMaxBytes + 1 } )
+        {
+            bool refused = false;
+            try { ConnectToken.DeriveServerKey( masterKey, new byte[bytes] ); }
+            catch ( ArgumentException ) { refused = true; }
+            Check( refused, $"a server id of {bytes} bytes was accepted" );
+        }
     }
 
     static void test_connect_token_vectors()
@@ -90,7 +190,10 @@ static class Tests
         foreach ( JsonElement v in LoadVectors() )
         {
             string name = v.GetProperty( "name" ).GetString() ?? "";
-            SignedConnectData signedFields = new SignedConnectData
+            byte[] serverKey = VectorServerKey( v );
+            Check( serverKey.AsSpan().SequenceEqual( Unhex( v, "server_key", ConnectToken.KeyBytes ) ), $"{name}: server key" );
+            Check( ConnectToken.ServerKeyId( serverKey ).AsSpan().SequenceEqual( Unhex( v, "server_key_id", ConnectToken.ServerKeyIdBytes ) ), $"{name}: server key id" );
+            ConnectData publicFields = new ConnectData
             {
                 ProtocolId = UnhexUInt64( v, "protocol_id" ),
                 CreateTimestamp = UnhexUInt64( v, "create_timestamp" ),
@@ -99,7 +202,6 @@ static class Tests
                 AddressFlags = Unhex( v, "address_flags", 1 )[0],
                 Ipv4Address = Unhex( v, "ipv4_address", 6 ),
                 Ipv6Address = Unhex( v, "ipv6_address", 18 ),
-                ServerPublicKey = Unhex( v, "server_public_key", 32 ),
             };
             ConnectTokenPrivate privateFields = new ConnectTokenPrivate
             {
@@ -108,10 +210,18 @@ static class Tests
                 ServerToClientKey = Unhex( v, "server_to_client_key", 32 ),
                 UserData = Unhex( v, "user_data", 64 ),
             };
-            byte[] backendPrivateKey = PublicKeyAuth.GenerateKeyPair( Unhex( v, "backend_signing_seed", 32 ) ).PrivateKey;
+            byte[] nonce = Unhex( v, "token_nonce", ConnectToken.NonceBytes );
+            byte[] expected = Unhex( v, "token", ConnectToken.ConnectTokenBytes );
 
-            byte[] token = ConnectToken.Write( signedFields, privateFields, backendPrivateKey, SealWithEphemeral( Unhex( v, "ephemeral_secret", 32 ) ) );
-            Check( token.AsSpan().SequenceEqual( Unhex( v, "token", ConnectToken.ConnectTokenBytes ) ), $"{name}: token differs from the vector: {Convert.ToHexString( token ).ToLowerInvariant()}" );
+            byte[] token = ConnectToken.Write( publicFields, privateFields, serverKey, nonce, ConnectToken.Seal );
+            Check( token.AsSpan().SequenceEqual( expected ), $"{name}: token differs from the vector: {Convert.ToHexString( token ).ToLowerInvariant()}" );
+            byte[] independent = ConnectToken.Write( publicFields, privateFields, serverKey, nonce, IndependentSeal );
+            Check( independent.AsSpan().SequenceEqual( expected ), $"{name}: the independent seal differs from the vector" );
+
+            Check( ConnectToken.Open( expected, serverKey, out ConnectTokenPrivate? opened ) == TokenRefusal.None, $"{name}: the vector opens under its server key" );
+            Check( opened!.ClientId == privateFields.ClientId && opened.ClientToServerKey.AsSpan().SequenceEqual( privateFields.ClientToServerKey ) &&
+                   opened.ServerToClientKey.AsSpan().SequenceEqual( privateFields.ServerToClientKey ) && opened.UserData.AsSpan().SequenceEqual( privateFields.UserData ), $"{name}: opened fields" );
+            Check( ConnectToken.Parse( Convert.ToBase64String( expected ) ) is byte[] parsed && parsed.AsSpan().SequenceEqual( expected ), $"{name}: the 416 character string parses" );
         }
     }
 
@@ -130,11 +240,11 @@ static class Tests
         {
             string name = v.GetProperty( "name" ).GetString() ?? "";
             Check( addresses.ContainsKey( name ), $"no address strings for vector {name}" );
-            SignedConnectData signedFields = new SignedConnectData();
-            ConnectToken.WriteServerAddresses( signedFields, addresses[name] );
-            Check( signedFields.AddressFlags == Unhex( v, "address_flags", 1 )[0] &&
-                   signedFields.Ipv4Address.AsSpan().SequenceEqual( Unhex( v, "ipv4_address", 6 ) ) &&
-                   signedFields.Ipv6Address.AsSpan().SequenceEqual( Unhex( v, "ipv6_address", 18 ) ), $"{name}: addresses encode differently" );
+            ConnectData publicFields = new ConnectData();
+            ConnectToken.WriteServerAddresses( publicFields, addresses[name] );
+            Check( publicFields.AddressFlags == Unhex( v, "address_flags", 1 )[0] &&
+                   publicFields.Ipv4Address.AsSpan().SequenceEqual( Unhex( v, "ipv4_address", 6 ) ) &&
+                   publicFields.Ipv6Address.AsSpan().SequenceEqual( Unhex( v, "ipv6_address", 18 ) ), $"{name}: addresses encode differently" );
         }
     }
 
@@ -156,74 +266,129 @@ static class Tests
         foreach ( string[] list in lists )
         {
             bool refused = false;
-            try { ConnectToken.WriteServerAddresses( new SignedConnectData(), list ); }
+            try { ConnectToken.WriteServerAddresses( new ConnectData(), list ); }
             catch ( ArgumentException ) { refused = true; }
             Check( refused, $"[{string.Join( ',', list )}] was accepted" );
         }
     }
 
-    // the published development server keypair (sdk/rocketnet_connect_token.cpp),
-    // standing in for a server's own
+    // every refusal of t6.4, in its order, and a version 2 token refused
+    // before any field of it is read
 
-    internal static readonly byte[] DevServerPublicKey = Convert.FromHexString( "3d2490889d374c296fab1d5770cb71476a06f74ef2f2540cf2215f7614f4801c" );
-    internal static readonly byte[] DevServerSecretKey = Convert.FromHexString( "6ffb8f7337ec377697f568de3118d83959560b25928d22707ba2297589d08b97" );
+    static void test_open_refusals()
+    {
+        JsonElement v = LoadVectors()[0];
+        byte[] serverKey = VectorServerKey( v );
+        byte[] token = Unhex( v, "token", ConnectToken.ConnectTokenBytes );
+        byte[] otherKey = ConnectToken.DeriveServerKey( MasterKey(), "another server" );
+
+        byte[] v2 = new byte[ConnectToken.ConnectTokenV2Bytes];
+        BinaryPrimitives.WriteUInt32LittleEndian( v2, ConnectToken.WireVersionV2 );
+        Check( ConnectToken.Open( v2, serverKey, out _ ) == TokenRefusal.WrongLength, "a v2 token is refused by its length" );
+        Check( ConnectToken.Parse( Convert.ToBase64String( v2 ) ) == null, "a v2 token string (768 characters) is refused" );
+        Check( ConnectToken.Parse( Convert.ToBase64String( token ) + "=" ) == null && ConnectToken.Parse( new string( '!', ConnectToken.ConnectTokenStringChars ) ) == null, "a bad token string is refused" );
+
+        byte[] changed = token.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian( changed, ConnectToken.WireVersionV2 );
+        Check( ConnectToken.Open( changed, serverKey, out _ ) == TokenRefusal.WrongVersion, "the v2 version at v3 length is refused" );
+
+        foreach ( byte flags in new byte[] { 0x00, 0x05, 0x80 } )
+        {
+            changed = token.ToArray();
+            changed[ConnectToken.OffsetAddressFlags] = flags;
+            Check( ConnectToken.Open( changed, serverKey, out _ ) == TokenRefusal.BadAddressFlags, $"address flags {flags:x2} are refused" );
+        }
+        for ( int i = ConnectToken.OffsetPad; i < ConnectToken.OffsetServerKeyId; i++ )
+        {
+            changed = token.ToArray();
+            changed[i] = 1;
+            Check( ConnectToken.Open( changed, serverKey, out _ ) == TokenRefusal.NonzeroPad, $"pad byte {i} is refused" );
+        }
+        Check( ConnectToken.Open( token, otherKey, out _ ) == TokenRefusal.WrongServerKeyId, "another server's key refuses at the key id" );
+
+        // a public field changed after sealing, and a key id rewritten to
+        // the other server's, both fail the open
+        changed = token.ToArray();
+        BinaryPrimitives.WriteUInt64LittleEndian( changed.AsSpan( 20 ), BinaryPrimitives.ReadUInt64LittleEndian( changed.AsSpan( 20 ) ) + 1 );
+        Check( ConnectToken.Open( changed, serverKey, out _ ) == TokenRefusal.CouldNotOpen, "a raised expire timestamp fails the open" );
+        changed = token.ToArray();
+        ConnectToken.ServerKeyId( otherKey ).CopyTo( changed, ConnectToken.OffsetServerKeyId );
+        Check( ConnectToken.Open( changed, otherKey, out _ ) == TokenRefusal.CouldNotOpen, "a rewritten key id fails the open" );
+
+        // every bit of the connect data is covered
+        for ( int bit = 0; bit < ConnectToken.ConnectDataBytes * 8; bit++ )
+        {
+            changed = token.ToArray();
+            changed[bit / 8] ^= (byte) ( 1 << ( bit % 8 ) );
+            Check( ConnectToken.Open( changed, serverKey, out _ ) != TokenRefusal.None, $"connect data bit {bit} flipped is accepted" );
+        }
+    }
 
     static Func<string, string?> Environment( Dictionary<string, string> values ) => name => values.TryGetValue( name, out string? value ) ? value : null;
 
-    // a production mint (fresh ephemeral seal) verifies against the development
-    // backend public key and opens with the server's secret key, in the order a
-    // server checks it
+    static byte[] Counting( int bytes, byte start ) => Enumerable.Range( 0, bytes ).Select( i => (byte) ( start + i ) ).ToArray();
+
+    // a production mint (a random nonce and keys) opens with the server's
+    // own key, and with no other
 
     static void test_generated_token_opens()
     {
-        BackendConfig config = BackendConfig.Read( Environment( new Dictionary<string, string>
+        byte[] masterKey = MasterKey();
+        foreach ( bool development in new[] { true, false } )
         {
-            ["ROCKETNET_BACKEND_SERVER_PUBLIC_KEY"] = Convert.ToBase64String( DevServerPublicKey ),
-            ["ROCKETNET_BACKEND_SERVER_ADDRESSES"] = "127.0.0.1:40000,[::1]:40001",
-        } ) );
-        Check( config.DevelopmentKey, "no ROCKETNET_BACKEND_PRIVATE_KEY selects the development key" );
-        byte[] keys = Enumerable.Repeat( (byte) 0x5a, 64 ).ToArray();
-        int offset = 0;
-        byte[] token = ConnectToken.Generate( config, 0x0123456789abcdef, 1000, buffer => { Array.Copy( keys, offset, buffer, 0, buffer.Length ); offset += buffer.Length; }, ConnectToken.SealAnonymous );
-        Check( token.Length == ConnectToken.ConnectTokenBytes && Convert.ToBase64String( token ).Length == 768, "token size" );
+            Dictionary<string, string> values = new Dictionary<string, string>
+            {
+                ["ROCKETNET_BACKEND_SERVER_ID"] = "server-1",
+                ["ROCKETNET_BACKEND_SERVER_ADDRESSES"] = "127.0.0.1:40000,[::1]:40001",
+            };
+            if ( !development )
+            {
+                values["ROCKETNET_BACKEND_MASTER_KEY"] = Convert.ToBase64String( masterKey );
+            }
+            BackendConfig config = BackendConfig.Read( Environment( values ) );
+            Check( config.Development == development, "no ROCKETNET_BACKEND_MASTER_KEY is development mode" );
+            byte[] serverKey = config.ServerKey( config.ServerId!, null );
+            byte[] expectedKey = development ? ConnectToken.DevServerKey : ConnectToken.DeriveServerKey( masterKey, "server-1" );
+            Check( serverKey.AsSpan().SequenceEqual( expectedKey ), "the server key is the development key, or derived from the id" );
 
-        byte[] devBackendPublicKey = BackendConfig.DevBackendPrivateKey.AsSpan( 32, 32 ).ToArray();
-        byte[] signedData = token.AsSpan( 0, ConnectToken.SignedConnectDataBytes ).ToArray();
-        byte[] signature = token.AsSpan( ConnectToken.SignedConnectDataBytes, ConnectToken.SignatureBytes ).ToArray();
-        Check( PublicKeyAuth.VerifyDetached( signature, signedData, devBackendPublicKey ), "signature verifies" );
-        Check( BinaryPrimitives.ReadUInt32LittleEndian( token.AsSpan( 0 ) ) == ConnectToken.WireVersion &&
-               BinaryPrimitives.ReadUInt64LittleEndian( token.AsSpan( 4 ) ) == BackendConfig.ExampleProtocolId &&
-               BinaryPrimitives.ReadUInt64LittleEndian( token.AsSpan( 12 ) ) == 1000 &&
-               BinaryPrimitives.ReadUInt64LittleEndian( token.AsSpan( 20 ) ) == 1030 &&
-               BinaryPrimitives.ReadInt32LittleEndian( token.AsSpan( 28 ) ) == 10 &&
-               token[32] == ( ConnectToken.AddressFlagIpv4 | ConnectToken.AddressFlagIpv6 ), "signed fields" );
-
-        byte[] block = SealedPublicKeyBox.Open( token.AsSpan( ConnectToken.OffsetSealedBlock, ConnectToken.SealedBlockBytes ).ToArray(), DevServerSecretKey, DevServerPublicKey );
-        Check( block.Length == ConnectToken.PrivateBlockBytes, "sealed block opens with the server key" );
-        Check( BinaryPrimitives.ReadUInt64LittleEndian( block.AsSpan( 0 ) ) == 0x0123456789abcdef &&
-               BinaryPrimitives.ReadUInt64LittleEndian( block.AsSpan( 8 ) ) == BackendConfig.ExampleProtocolId &&
-               BinaryPrimitives.ReadUInt64LittleEndian( block.AsSpan( 16 ) ) == 1030 &&
-               block.AsSpan( 24, 64 ).SequenceEqual( keys ) &&
-               token.AsSpan( ConnectToken.SignedConnectDataBytes + ConnectToken.SignatureBytes, 64 ).SequenceEqual( keys ), "private block" );
-        Check( block.AsSpan( 88 ).IndexOfAnyExcept( (byte) 0 ) < 0 && token.AsSpan( 512 ).IndexOfAnyExcept( (byte) 0 ) < 0, "padding is zero" );
+            byte[] draws = Counting( ConnectToken.NonceBytes + 64, 0x40 );
+            int offset = 0;
+            byte[] token = ConnectToken.Generate( config, config.ServerAddresses, serverKey, 0x0123456789abcdef, 1000,
+                                                  buffer => { Array.Copy( draws, offset, buffer, 0, buffer.Length ); offset += buffer.Length; }, ConnectToken.Seal );
+            Check( token.Length == ConnectToken.ConnectTokenBytes && Convert.ToBase64String( token ).Length == ConnectToken.ConnectTokenStringChars, "token size" );
+            Check( BinaryPrimitives.ReadUInt32LittleEndian( token.AsSpan( 0 ) ) == ConnectToken.WireVersion &&
+                   BinaryPrimitives.ReadUInt64LittleEndian( token.AsSpan( 4 ) ) == BackendConfig.ExampleProtocolId &&
+                   BinaryPrimitives.ReadUInt64LittleEndian( token.AsSpan( 12 ) ) == 1000 &&
+                   BinaryPrimitives.ReadUInt64LittleEndian( token.AsSpan( 20 ) ) == 1030 &&
+                   BinaryPrimitives.ReadInt32LittleEndian( token.AsSpan( 28 ) ) == 10 &&
+                   token[32] == ( ConnectToken.AddressFlagIpv4 | ConnectToken.AddressFlagIpv6 ) &&
+                   token.AsSpan( ConnectToken.OffsetNonce, ConnectToken.NonceBytes ).SequenceEqual( draws.AsSpan( 0, ConnectToken.NonceBytes ) ), "public fields" );
+            Check( ConnectToken.Open( token, serverKey, out ConnectTokenPrivate? opened ) == TokenRefusal.None, "the token opens under the server's key" );
+            Check( opened!.ClientId == 0x0123456789abcdef &&
+                   opened.ClientToServerKey.Concat( opened.ServerToClientKey ).SequenceEqual( draws.Skip( ConnectToken.NonceBytes ) ) &&
+                   token.AsSpan( ConnectToken.OffsetClientToServerKey, 64 ).SequenceEqual( draws.AsSpan( ConnectToken.NonceBytes ) ), "private block and clear keys" );
+            byte[] otherKey = development ? ConnectToken.DeriveServerKey( masterKey, "server-1" ) : ConnectToken.DevServerKey;
+            Check( ConnectToken.Open( token, otherKey, out _ ) == TokenRefusal.WrongServerKeyId, "the token does not open under another key" );
+        }
     }
 
     static void test_config_refused()
     {
-        string serverKey = Convert.ToBase64String( DevServerPublicKey );
-        byte[] badPrivateKey = BackendConfig.DevBackendPrivateKey.ToArray();
-        badPrivateKey[63] ^= 1;
+        string masterKey = Convert.ToBase64String( MasterKey() );
         Dictionary<string, string>[] cases =
         {
             new(),
-            new() { ["ROCKETNET_BACKEND_SERVER_PUBLIC_KEY"] = "AAAA" },
-            new() { ["ROCKETNET_BACKEND_SERVER_PUBLIC_KEY"] = serverKey, ["ROCKETNET_BACKEND_PRIVATE_KEY"] = Convert.ToBase64String( BackendConfig.DevBackendPrivateKey.AsSpan( 0, 32 ) ) },
-            new() { ["ROCKETNET_BACKEND_SERVER_PUBLIC_KEY"] = serverKey, ["ROCKETNET_BACKEND_PRIVATE_KEY"] = Convert.ToBase64String( badPrivateKey ) },
-            new() { ["ROCKETNET_BACKEND_SERVER_PUBLIC_KEY"] = serverKey, ["ROCKETNET_BACKEND_PROTOCOL_ID"] = "0" },
-            new() { ["ROCKETNET_BACKEND_SERVER_PUBLIC_KEY"] = serverKey, ["ROCKETNET_BACKEND_SERVER_ADDRESSES"] = "127.0.0.1:1,10.0.0.1:1" },
-            new() { ["ROCKETNET_BACKEND_SERVER_PUBLIC_KEY"] = serverKey, ["ROCKETNET_BACKEND_PORT"] = "65536" },
-            new() { ["ROCKETNET_BACKEND_SERVER_PUBLIC_KEY"] = serverKey, ["ROCKETNET_BACKEND_TOKEN_EXPIRE_SECONDS"] = "0" },
-            new() { ["ROCKETNET_BACKEND_SERVER_PUBLIC_KEY"] = serverKey, ["ROCKETNET_BACKEND_TOKEN_TIMEOUT_SECONDS"] = "-1" },
+            new() { ["ROCKETNET_BACKEND_SERVER_ADDRESSES"] = "127.0.0.1:40000" },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", ["ROCKETNET_BACKEND_PRIVATE_KEY"] = Convert.ToBase64String( new byte[64] ) },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", ["ROCKETNET_BACKEND_SERVER_PUBLIC_KEY"] = Convert.ToBase64String( new byte[32] ) },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", ["ROCKETNET_BACKEND_MASTER_KEY"] = "AAAA" },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", ["ROCKETNET_BACKEND_MASTER_KEY"] = Convert.ToBase64String( new byte[32] ) },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = new string( 'x', 65 ), ["ROCKETNET_BACKEND_MASTER_KEY"] = masterKey },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", ["ROCKETNET_BACKEND_PROTOCOL_ID"] = "0" },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", ["ROCKETNET_BACKEND_SERVER_ADDRESSES"] = "127.0.0.1:1,10.0.0.1:1" },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", ["ROCKETNET_BACKEND_PORT"] = "65536" },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", ["ROCKETNET_BACKEND_TOKEN_EXPIRE_SECONDS"] = "0" },
+            new() { ["ROCKETNET_BACKEND_SERVER_ID"] = "s", ["ROCKETNET_BACKEND_TOKEN_TIMEOUT_SECONDS"] = "-1" },
         };
         foreach ( Dictionary<string, string> values in cases )
         {
@@ -234,54 +399,71 @@ static class Tests
         }
     }
 
-    static void test_keygen_matches_signing_vector()
+    static void test_keygen_prints_one_master_key()
     {
-        JsonElement vector = LoadVectors()[0];
-        byte[] seed = Unhex( vector, "backend_signing_seed", 32 );
-        var expected = PublicKeyAuth.GenerateKeyPair( seed );
+        byte[] key = Counting( ConnectToken.KeyBytes, 0x10 );
         using StringWriter output = new StringWriter();
-        BackendKeys.Write( output, buffer => seed.CopyTo( buffer, 0 ) );
+        BackendKeys.Write( output, buffer => key.CopyTo( buffer, 0 ) );
         string[] lines = output.ToString().Split( '\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries );
-        Check( lines.Length == 2, "keygen emits two environment assignments" );
-        Check( lines[0] == "ROCKETNET_SERVER_BACKEND_PUBLIC_KEY=" + Convert.ToBase64String( expected.PublicKey ), "keygen public key" );
-        Check( lines[1] == "ROCKETNET_BACKEND_PRIVATE_KEY=" + Convert.ToBase64String( expected.PrivateKey ), "keygen expanded 64-byte private key" );
+        Check( lines.Length == 1 && lines[0] == "ROCKETNET_BACKEND_MASTER_KEY=" + Convert.ToBase64String( key ), "keygen emits one master key assignment" );
+        BackendConfig config = BackendConfig.Read( Environment( new Dictionary<string, string> { ["ROCKETNET_BACKEND_MASTER_KEY"] = lines[0].Split( '=', 2 )[1] } ), requireServer: false );
+        Check( config.MasterKey != null && config.MasterKey.AsSpan().SequenceEqual( key ), "the backend reads the key keygen prints" );
     }
+
+    static readonly string[] PortZero = { "127.0.0.1:0" };
 
     static void test_server_registry()
     {
-        ServerRegistry registry = new ServerRegistry( count => count - 1 );
+        byte[] masterKey = MasterKey();
+        BackendConfig production = BackendConfig.Read( Environment( new Dictionary<string, string> { ["ROCKETNET_BACKEND_MASTER_KEY"] = Convert.ToBase64String( masterKey ) } ), requireServer: false );
+        BackendConfig development = BackendConfig.Read( Environment( new Dictionary<string, string>() ), requireServer: false );
+        Check( production.ServerId == null && development.ServerId == null && development.Development && !production.Development, "service starts with an empty registry" );
+
+        ServerRegistry registry = new ServerRegistry( production, count => count - 1 );
         Check( registry.Random() == null, "empty registry" );
-        byte[] keyA = Enumerable.Repeat( (byte) 0x11, ConnectToken.KeyBytes ).ToArray();
-        byte[] keyB = Enumerable.Repeat( (byte) 0x22, ConnectToken.KeyBytes ).ToArray();
         string[] addressA = { "127.0.0.1:40000" };
         string[] addressB = { "127.0.0.1:40001" };
         string[] addressC = { "[::1]:40002" };
-        registry.Register( "one", addressA, Convert.ToBase64String( keyA ) );
-        registry.Register( "one", addressB, Convert.ToBase64String( keyB ) );
+        registry.Register( "one", addressA );
+        registry.Register( "one", addressB );
         RegisteredServer? server = registry.Random();
-        Check( server != null && server.Addresses.SequenceEqual( addressB ) && server.PublicKey.SequenceEqual( keyB ), "re-registration replaces" );
-        registry.Register( "two", addressC, Convert.ToBase64String( keyA ) );
+        Check( server != null && server.Addresses.SequenceEqual( addressB ) && server.Key.SequenceEqual( ConnectToken.DeriveServerKey( masterKey, "one" ) ), "re-registration replaces; the key is derived from the id" );
+        registry.Register( "two", addressC );
         server = registry.Random();
-        Check( server != null &&
-               ( server.Addresses.SequenceEqual( addressB ) && server.PublicKey.SequenceEqual( keyB ) ||
-                 server.Addresses.SequenceEqual( addressC ) && server.PublicKey.SequenceEqual( keyA ) ),
-               "random selection stays in the registered set" );
-        bool refused = false;
-        string[] invalidAddress = { "127.0.0.1:0" };
-        try { registry.Register( "bad", invalidAddress, Convert.ToBase64String( keyA ) ); }
-        catch ( ArgumentException ) { refused = true; }
-        Check( refused, "invalid address refused" );
-        refused = false;
-        try { registry.Register( "bad", new string[] { null! }, Convert.ToBase64String( keyA ) ); }
-        catch ( ArgumentException ) { refused = true; }
-        Check( refused, "null address refused" );
-        refused = false;
-        try { registry.Register( "bad", addressA, "AAAA" ); }
-        catch ( ArgumentException ) { refused = true; }
-        Check( refused, "invalid public key refused" );
+        Check( server != null && server.Addresses.SequenceEqual( addressC ) && server.Key.SequenceEqual( ConnectToken.DeriveServerKey( masterKey, "two" ) ), "selection in id order" );
 
-        BackendConfig config = BackendConfig.Read( Environment( new Dictionary<string, string>() ), requireServer: false );
-        Check( !config.ServerConfigured && config.ServerAddresses.Length == 0, "service starts with an empty registry" );
+        string hostKey = Convert.ToBase64String( Counting( ConnectToken.KeyBytes, 0x20 ) );
+        (string What, Action Register)[] refusals =
+        {
+            ( "invalid address", () => registry.Register( "bad", PortZero ) ),
+            ( "null address", () => registry.Register( "bad", new string[] { null! } ) ),
+            ( "empty id", () => registry.Register( "", addressA ) ),
+            ( "65 byte id", () => registry.Register( new string( 'x', 65 ), addressA ) ),
+            ( "a host key in production", () => registry.Register( "bad", addressA, hostKey ) ),
+            ( "a v2 public key", () => registry.Register( "bad", addressA, null, hostKey ) ),
+        };
+        foreach ( (string what, Action register) in refusals )
+        {
+            bool refused = false;
+            try { register(); }
+            catch ( ArgumentException ) { refused = true; }
+            Check( refused, $"{what} was accepted" );
+        }
+        Check( !registry.Has( "bad" ), "a refused registration registers nothing" );
+
+        // development mode: a key the host registers, else the development key
+        ServerRegistry local = new ServerRegistry( development, count => count - 1 );
+        local.Register( "host", addressA, hostKey );
+        Check( local.Random()!.Key.SequenceEqual( Convert.FromBase64String( hostKey ) ), "a registered host key is used" );
+        local.Register( "keyless", addressB );
+        Check( local.Random()!.Key.SequenceEqual( ConnectToken.DevServerKey ), "a server that registers no key gets the development key" );
+        foreach ( string bad in new[] { "AAAA", Convert.ToBase64String( new byte[32] ) } )
+        {
+            bool refused = false;
+            try { local.Register( "host", addressA, bad ); }
+            catch ( ArgumentException ) { refused = true; }
+            Check( refused, $"host key {bad} was accepted" );
+        }
     }
 
     static void test_listen_address()
@@ -302,24 +484,21 @@ static class Tests
         }
     }
 
-    // a mint that fails, at either random fill or at the seal, leaves no key
-    // byte in the arrays it filled or in the plain private block it sealed
+    // a mint that fails, at any random fill (the nonce, then the two keys)
+    // or at the seal, leaves no key byte in the arrays it filled or in the
+    // plain private block it sealed
 
     static void test_failed_mint_wipes_the_keys()
     {
-        BackendConfig config = BackendConfig.Read( Environment( new Dictionary<string, string>
-        {
-            ["ROCKETNET_BACKEND_SERVER_PUBLIC_KEY"] = Convert.ToBase64String( DevServerPublicKey ),
-            ["ROCKETNET_BACKEND_SERVER_ADDRESSES"] = "127.0.0.1:40000",
-        } ) );
-        for ( int fail = 1; fail <= 3; fail++ )
+        BackendConfig config = BackendConfig.Read( Environment( new Dictionary<string, string> { ["ROCKETNET_BACKEND_SERVER_ID"] = "s" } ) );
+        for ( int fail = 1; fail <= 4; fail++ )
         {
             List<byte[]> handed = new List<byte[]>();
             byte[]? sealedPlain = null;
             bool threw = false;
             try
             {
-                ConnectToken.Generate( config, 1, 1000, buffer =>
+                ConnectToken.Generate( config, config.ServerAddresses, ConnectToken.DevServerKey, 1, 1000, buffer =>
                 {
                     handed.Add( buffer );
                     if ( handed.Count == fail )
@@ -328,7 +507,7 @@ static class Tests
                         throw new CryptographicException( "planted random failure" );
                     }
                     buffer.AsSpan().Fill( 0x5a );
-                }, ( block, serverPublicKey ) =>
+                }, ( block, nonce, associatedData, serverKey ) =>
                 {
                     sealedPlain = block;
                     throw new CryptographicException( "planted seal failure" );
@@ -339,12 +518,13 @@ static class Tests
                 threw = true;
             }
             Check( threw, $"failure {fail}: the mint did not fail" );
-            Check( handed.Count == ( fail <= 2 ? fail : 2 ), $"failure {fail}: {handed.Count} random fills" );
-            foreach ( byte[] key in handed )
+            Check( handed.Count == Math.Min( fail, 3 ), $"failure {fail}: {handed.Count} random fills" );
+            // the first fill is the nonce, which is public; the others are keys
+            foreach ( byte[] key in handed.Skip( 1 ) )
             {
-                Check( key.AsSpan().IndexOfAnyExcept( (byte) 0 ) < 0, $"failure {fail}: a key still holds {Convert.ToHexString( key )}" );
+                Check( key.Length == ConnectToken.KeyBytes && key.AsSpan().IndexOfAnyExcept( (byte) 0 ) < 0, $"failure {fail}: a key still holds {Convert.ToHexString( key )}" );
             }
-            Check( fail <= 2 ? sealedPlain == null : sealedPlain != null && sealedPlain.AsSpan().IndexOfAnyExcept( (byte) 0 ) < 0,
+            Check( fail <= 3 ? sealedPlain == null : sealedPlain != null && sealedPlain.AsSpan().IndexOfAnyExcept( (byte) 0 ) < 0,
                    $"failure {fail}: the plain private block was not wiped" );
         }
     }
@@ -353,14 +533,17 @@ static class Tests
     {
         (string, Action)[] tests =
         {
-            ( nameof( test_keygen_matches_signing_vector ), test_keygen_matches_signing_vector ),
-            ( nameof( test_server_registry ), test_server_registry ),
+            ( nameof( test_independent_seal_matches_draft ), test_independent_seal_matches_draft ),
+            ( nameof( test_server_key_derivations ), test_server_key_derivations ),
             ( nameof( test_connect_token_vectors ), test_connect_token_vectors ),
             ( nameof( test_server_addresses_match_vectors ), test_server_addresses_match_vectors ),
             ( nameof( test_server_addresses_refused ), test_server_addresses_refused ),
+            ( nameof( test_open_refusals ), test_open_refusals ),
             ( nameof( test_generated_token_opens ), test_generated_token_opens ),
             ( nameof( test_failed_mint_wipes_the_keys ), test_failed_mint_wipes_the_keys ),
             ( nameof( test_config_refused ), test_config_refused ),
+            ( nameof( test_keygen_prints_one_master_key ), test_keygen_prints_one_master_key ),
+            ( nameof( test_server_registry ), test_server_registry ),
             ( nameof( test_listen_address ), test_listen_address ),
             ( nameof( UsersTests.test_mock_ticket ), UsersTests.test_mock_ticket ),
             ( nameof( UsersTests.test_user_hash ), UsersTests.test_user_hash ),
@@ -386,6 +569,7 @@ static class Tests
                 return 1;
             }
         }
+        Console.WriteLine( $"PASS: {tests.Length} tests" );
         return 0;
     }
 }
