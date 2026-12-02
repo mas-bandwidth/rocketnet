@@ -12,6 +12,7 @@
 // it and carry its id. Development builds only: a production header compiles
 // the macro out. No socket, no clock.
 
+#include "unit_shutdown.h"
 #include "test_unit_registry.h"
 #include "../sdk/rocketnet.h"
 #include "../sdk/rocketnet_connect_token.h"
@@ -67,7 +68,7 @@ static void test_public_dev_keys_match_the_library()
     rocketnet_server_t * server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &config, NULL );
     check( server != NULL );
     check( rocketnet_server_start( server ) == ROCKETNET_STATUS_OK );
-    rocketnet_server_destroy( server );
+    rn_test_server_stop_and_destroy( server );
 
     // the public minter takes the development key as a backend would
 

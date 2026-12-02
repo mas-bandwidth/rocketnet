@@ -62,7 +62,7 @@ static void test_public_server_key_all_zero_refused_at_start()
     check( server != NULL );
     check( rocketnet_server_start( server ) == ROCKETNET_STATUS_OK );
     check( rocketnet_server_running( server ) );
-    rocketnet_server_destroy( server );
+    rn_test_server_stop_and_destroy( server );
 }
 
 REGISTER_UNIT_TEST( test_public_server_key_all_zero_refused_at_start );
