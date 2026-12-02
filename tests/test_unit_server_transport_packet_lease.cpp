@@ -58,10 +58,7 @@ struct lease_assert_scope_t
 
 struct lease_world_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[32];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
     rocketnet_server_transport_t * server;
     rocketnet_client_transport_io_t client_io;
     rocketnet_client_protocol_t client;
@@ -112,8 +109,7 @@ static int lease_world_create( lease_world_t * world, uint8_t seed_tag )
     {
         seed[i] = (uint8_t) ( seed_tag ^ i );
     }
-    check( rocketnet_generate_backend_keypair_from_seed( seed, world->backend_public, world->backend_secret ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( world->server_public, world->server_secret ) == ROCKETNET_STATUS_OK );
+    memcpy( world->server_key, seed, sizeof( world->server_key ) );
 
     rocketnet_server_transport_config_t server_config;
     rocketnet_server_transport_default_config_current( &server_config );
@@ -121,9 +117,7 @@ static int lease_world_create( lease_world_t * world, uint8_t seed_tag )
     server_config.max_clients = 2;
     server_config.token_epoch_unix_seconds = LEASE_TEST_EPOCH;
     memset( server_config.packet_filter, 0x5A, sizeof( server_config.packet_filter ) );
-    memcpy( server_config.backend_public_key, world->backend_public, sizeof( server_config.backend_public_key ) );
-    memcpy( server_config.server_public_key, world->server_public, sizeof( server_config.server_public_key ) );
-    memcpy( server_config.server_secret_key, world->server_secret, sizeof( server_config.server_secret_key ) );
+    memcpy( server_config.server_key, world->server_key, sizeof( server_config.server_key ) );
     snprintf( server_config.transport, sizeof( server_config.transport ), "%s", "loopback" );
     server_config.loopback_hub = rocketnet_test_loopback_hub();
 
@@ -137,7 +131,7 @@ static int lease_world_create( lease_world_t * world, uint8_t seed_tag )
     const char * addresses[] = { address };
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
     const uint64_t now_ts = LEASE_TEST_EPOCH + (uint64_t) world->time;
-    check( rocketnet_write_production_connect_token( world->backend_secret, world->server_public,
+    check( rocketnet_write_production_connect_token( world->server_key,
                                                      LEASE_TEST_PROTOCOL, addresses, 1, 0x1EA5E01ULL,
                                                      now_ts, now_ts + 300, 30, NULL,
                                                      token, sizeof( token ) ) == ROCKETNET_STATUS_OK );

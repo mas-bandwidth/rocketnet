@@ -1027,9 +1027,7 @@ static void test_xdp_transport_ipv6_pin_reaches_the_xdp_transport_at_create()
 
     struct rocketnet_server_transport_config_t config;
     rocketnet_server_transport_default_config( &config );
-    memset( config.backend_public_key, 0x42, 32 );
-    memset( config.server_public_key, 0x43, 32 );
-    memset( config.server_secret_key, 0x44, 32 );
+    memset( config.server_key, 0x42, 32 );
     config.protocol_id = 1;
     strcpy( config.transport, "xdp" );
 

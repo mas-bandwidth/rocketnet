@@ -101,8 +101,6 @@ static void tc_mint_token( uint8_t * token_data, uint64_t client_id )
     struct rocketnet_connect_token_private_t private_fields;
     memset( &private_fields, 0, sizeof( private_fields ) );
     private_fields.client_id = client_id;
-    private_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields.expire_timestamp = token_fields.expire_timestamp;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 
@@ -283,7 +281,7 @@ REGISTER_UNIT_TEST( test_server_admits_sequential_fresh_tokens_past_twice_max_cl
 
 // One token, one live connection. A token a connected client holds is
 // refused from any other address by the used-token history, before the
-// signature verify or the open: a hash and a lookup. With the history flushed
+// open: a hash and a lookup. With the history flushed
 // -- it holds one entry here, so a second client's binding evicts the first's
 // -- the replay passes the history and the open, and the client-id check
 // refuses it: never a second seat.
@@ -333,7 +331,6 @@ static void test_server_refuses_a_token_connected_now()
                                      { ROCKETNET_COUNTER_CONNECTION_REQUEST_RECEIVED, requests },
                                      { ROCKETNET_COUNTER_CONNECTION_REQUEST_NO_COOKIE, 1 },
                                      { ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_ALREADY_USED, requests - 1 } } );
-        check( rocketnet_crypto_tally_get().signature_verify == tally_before.signature_verify );
         check( rocketnet_crypto_tally_get().token_open == tally_before.token_open );
         check( rocketnet_client_slots_num_connected( t.server.client_slots ) == 1 );
 
@@ -382,9 +379,9 @@ static void test_server_refuses_a_token_connected_now()
 
 REGISTER_UNIT_TEST( test_server_refuses_a_token_connected_now );
 
-// The short expiry is the fast reject: the expire timestamp is in the signed
+// The short expiry is the fast reject: the expire timestamp is in the public
 // connect data, read at a fixed offset before the cookie gate, so an expired
-// token is refused before any MAC, signature verify or open runs.
+// token is refused before any MAC or open runs.
 
 static void test_server_rejects_an_expired_token_before_any_crypto()
 {
@@ -419,7 +416,6 @@ static void test_server_rejects_an_expired_token_before_any_crypto()
     check( response_bytes == 0 );
     check( t.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_EXPIRED] == 1 );
     check( t.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_NO_COOKIE] == 0 );
-    check( rocketnet_crypto_tally_get().signature_verify == tally_before.signature_verify );
     check( rocketnet_crypto_tally_get().token_open == tally_before.token_open );
     check( rocketnet_crypto_tally_get().aead_open == tally_before.aead_open );
     check( rocketnet_encryption_map_num_mappings( t.server.encryption_map ) == 0 );

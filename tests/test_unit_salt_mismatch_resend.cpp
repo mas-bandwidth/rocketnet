@@ -8,7 +8,7 @@
 // mapping's token, is answered with the mapping's stored challenge,
 // byte-identical. A request with another salt and another token is a new
 // attempt: it replaces the half-open mapping only once it passes every
-// check, its signature verified and its token bound to no address.
+// check, its sealed block opened and its token bound to no address.
 
 #include "test_unit_registry.h"
 
@@ -93,8 +93,6 @@ static void salt_mismatch_build_request( uint8_t * request, const uint8_t * salt
 
     memset( &private_fields, 0, sizeof( private_fields ) );
     private_fields.client_id = ROCKETNET_TEST_CLIENT_ID;
-    private_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 
@@ -107,7 +105,7 @@ static void salt_mismatch_build_request( uint8_t * request, const uint8_t * salt
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, NULL, salt,
                                                rocketnet_test_client_eph_public,
-                                               token.connect_data, token.signature );
+                                               token.connect_data );
 }
 
 static int salt_mismatch_process( struct salt_mismatch_server_t * test,
@@ -186,7 +184,8 @@ REGISTER_UNIT_TEST( test_salt_mismatch_resends_stored_challenge );
 // ---- a new token replaces a stale half-open mapping -------------------------
 
 // a request for a token of its own (create offset picks the token), with
-// the given salt and no cookie; forged flips one signature byte
+// the given salt and no cookie; forged flips the last byte of the sealed
+// block's tag, so the seal does not open
 
 static void salt_mismatch_build_token_request( uint8_t * request, const uint8_t * salt, uint64_t create_offset, bool forged )
 {
@@ -206,8 +205,6 @@ static void salt_mismatch_build_token_request( uint8_t * request, const uint8_t 
 
     memset( &private_fields, 0, sizeof( private_fields ) );
     private_fields.client_id = ROCKETNET_TEST_CLIENT_ID;
-    private_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 
@@ -220,7 +217,7 @@ static void salt_mismatch_build_token_request( uint8_t * request, const uint8_t 
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, NULL, salt,
                                                rocketnet_test_client_eph_public,
-                                               token.connect_data, token.signature );
+                                               token.connect_data );
 
     if ( forged )
     {
@@ -281,6 +278,9 @@ static void salt_mismatch_replace_case( const char * client_address )
     salt_mismatch_build_token_request( forged, salt_mismatch_alternate_salt, 2, true );
     check( salt_mismatch_process_with_cookie( &test, forged, response, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
     check( response_bytes == 0 );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == 1 );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY] == 0 );
+    check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SEALED_MISMATCH] == 0 );
     {
         const int index = rocketnet_encryption_map_find( test.server.encryption_map, &test.client_address );
         check( index != -1 );

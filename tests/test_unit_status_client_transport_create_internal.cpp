@@ -205,8 +205,8 @@ static void test_client_transport_create_ex_reports_every_status()
     state.fail_at = 0;
 
     // a valid token for the connect-refusal cases. the client reads the
-    // signed fields directly at connect (no signature check until the server),
-    // so the signed data is enough to reach C8 and C9.
+    // public fields directly at connect (the seal is opened only by the server),
+    // so the connect data is enough to reach C8 and C9.
 
     struct rocketnet_connect_data_t token_fields;
     memset( &token_fields, 0, sizeof( token_fields ) );
@@ -222,6 +222,8 @@ static void test_client_transport_create_ex_reports_every_status()
     token_fields.ipv4_address[3] = 1;
     token_fields.ipv4_address[4] = 0x40;
     token_fields.ipv4_address[5] = 0x9c;
+    // the published development key id: a production client refuses it below
+    memcpy( token_fields.server_key_id, rocketnet_dev_server_key_id, ROCKETNET_SERVER_KEY_ID_BYTES );
 
     {
         uint8_t good[ROCKETNET_CONNECT_TOKEN_BYTES];
@@ -256,7 +258,7 @@ static void test_client_transport_create_ex_reports_every_status()
     }
 
 #if !ROCKETNET_DEV
-    // a valid token sealed to the published development server key is
+    // a valid token carrying the published development key id is
     // refused in a production build, before any socket opens
     check_create_status( ROCKETNET_STATUS_DEV_CONNECT_TOKEN_IN_PRODUCTION, token, &production, &state, &status );
 #endif // #if !ROCKETNET_DEV

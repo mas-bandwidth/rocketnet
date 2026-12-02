@@ -3,9 +3,9 @@
     Licensed under the GNU Affero General Public License v3.0 or later, or the Más Bandwidth Source License 1.0 (MBSL-1.0). See LICENSE and MBSL.md.
 */
 
-// test_unit_public_connect_token.cpp -- the public keygen and production
-// connect-token minting in sdk/rocketnet.h, checked against the internal
-// reader, verifier and opener. Every case carries its own timestamps: no case
+// test_unit_public_connect_token.cpp -- the public key generation and
+// production connect-token minting in sdk/rocketnet.h, checked against the
+// internal reader and opener. Every case carries its own timestamps: no case
 // reads a clock, opens a socket or touches anything outside the process.
 
 #include "test_unit_registry.h"
@@ -50,22 +50,19 @@ static void public_token_fill_user_data( uint8_t * user_data )
     }
 }
 
-static void public_token_make_keys( uint8_t * backend_public_key, uint8_t * backend_secret_key,
-                                    uint8_t * server_public_key, uint8_t * server_secret_key )
+static void public_token_make_key( uint8_t * server_key )
 {
-    rocketnet_unit_check( rocketnet_generate_backend_keypair( backend_public_key, backend_secret_key ) == ROCKETNET_STATUS_OK );
-    rocketnet_unit_check( rocketnet_generate_server_keypair( server_public_key, server_secret_key ) == ROCKETNET_STATUS_OK );
+    rocketnet_unit_check( rocketnet_generate_key( server_key ) == ROCKETNET_STATUS_OK );
 }
 
-static int public_token_mint( const uint8_t * backend_secret_key,
-                              const uint8_t * server_public_key,
+static int public_token_mint( const uint8_t * server_key,
                               uint64_t protocol_id,
                               uint8_t * token,
                               size_t token_bytes )
 {
     uint8_t user_data[ROCKETNET_USER_DATA_BYTES];
     public_token_fill_user_data( user_data );
-    return rocketnet_write_production_connect_token( backend_secret_key, server_public_key, protocol_id,
+    return rocketnet_write_production_connect_token( server_key, protocol_id,
                                                      public_token_addresses, 2,
                                                      public_token_client_id, public_token_create_timestamp,
                                                      public_token_expire_timestamp, public_token_timeout_seconds,
@@ -82,17 +79,14 @@ struct public_token_server_t
 };
 
 static void public_token_server_setup( struct public_token_server_t * t, uint64_t protocol_id,
-                                       const uint8_t * backend_public_key,
-                                       const uint8_t * server_public_key,
-                                       const uint8_t * server_secret_key )
+                                       const uint8_t * server_key )
 {
     memset( t, 0, sizeof( *t ) );
     struct rocketnet_server_protocol_t * server = &t->server;
     server->protocol_id = protocol_id;
     memcpy( server->packet_filter, rocketnet_test_filter_value, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( server->backend_public_key, backend_public_key, ROCKETNET_KEY_BYTES );
-    memcpy( server->server_public_key, server_public_key, ROCKETNET_KEY_BYTES );
-    memcpy( server->server_secret_key, server_secret_key, ROCKETNET_KEY_BYTES );
+    memcpy( server->server_key, server_key, ROCKETNET_TOKEN_SERVER_KEY_BYTES );
+    rocketnet_server_key_id( server->server_key_id, server_key );
     server->encryption_map = rocketnet_encryption_map_create( NULL, 4 );
     server->used_token_history = rocketnet_used_token_history_create( NULL, 8 );
     server->client_slots = rocketnet_client_slots_create( NULL, 2 );
@@ -126,21 +120,15 @@ static int public_token_connection_request( const uint8_t * token, uint8_t * pac
 
 void test_public_connect_token_round_trip()
 {
-    uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret_key[64];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret_key[sizeof( rocketnet_dev_server_secret_key )];
-    public_token_make_keys( backend_public_key, backend_secret_key, server_public_key, server_secret_key );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    public_token_make_key( server_key );
 
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    rocketnet_unit_check( public_token_mint( backend_secret_key, server_public_key, public_token_protocol_id,
+    rocketnet_unit_check( public_token_mint( server_key, public_token_protocol_id,
                                              token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_connect_token_t parsed;
     rocketnet_read_connect_token( &parsed, token );
-
-    rocketnet_unit_check( rocketnet_verify_signed_connect_data( parsed.connect_data, parsed.signature,
-                                                                backend_public_key ) == 1 );
 
     struct rocketnet_connect_data_t token_fields;
     rocketnet_read_connect_data( &token_fields, parsed.connect_data );
@@ -151,7 +139,9 @@ void test_public_connect_token_round_trip()
     rocketnet_unit_check( token_fields.timeout_seconds == public_token_timeout_seconds );
     rocketnet_unit_check( token_fields.address_flags ==
                           ( ROCKETNET_ADDRESS_FLAG_IPV4 | ROCKETNET_ADDRESS_FLAG_IPV6 ) );
-    rocketnet_unit_check( memcmp( token_fields.server_public_key, server_public_key, ROCKETNET_KEY_BYTES ) == 0 );
+    uint8_t key_id[ROCKETNET_SERVER_KEY_ID_BYTES];
+    rocketnet_server_key_id( key_id, server_key );
+    rocketnet_unit_check( memcmp( token_fields.server_key_id, key_id, ROCKETNET_SERVER_KEY_ID_BYTES ) == 0 );
 
     static const uint8_t expected_ipv4[6] = { 203, 0, 113, 10, 0x40, 0x9c };
     static const uint8_t expected_ipv6[18] = {
@@ -161,12 +151,8 @@ void test_public_connect_token_round_trip()
     rocketnet_unit_check( memcmp( token_fields.ipv6_address, expected_ipv6, sizeof( expected_ipv6 ) ) == 0 );
 
     struct rocketnet_connect_token_private_t opened;
-    rocketnet_unit_check( rocketnet_open_connect_token_private( &opened, parsed.connect_data,
-                                                                server_public_key, server_secret_key ) == 1 );
+    rocketnet_unit_check( rocketnet_open_connect_token( &opened, parsed.connect_data, server_key ) == 1 );
     rocketnet_unit_check( opened.client_id == public_token_client_id );
-    rocketnet_unit_check( opened.protocol_id == public_token_protocol_id );
-    rocketnet_unit_check( opened.expire_timestamp == public_token_expire_timestamp );
-    rocketnet_unit_check( rocketnet_connect_token_private_consistent( &opened, parsed.connect_data ) == 1 );
     rocketnet_unit_check( memcmp( opened.client_to_server_key, parsed.client_to_server_key, ROCKETNET_KEY_BYTES ) == 0 );
     rocketnet_unit_check( memcmp( opened.server_to_client_key, parsed.server_to_client_key, ROCKETNET_KEY_BYTES ) == 0 );
 
@@ -177,53 +163,51 @@ void test_public_connect_token_round_trip()
 
 void test_public_connect_token_wrong_server_key_refused()
 {
-    uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret_key[64];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret_key[sizeof( rocketnet_dev_server_secret_key )];
-    public_token_make_keys( backend_public_key, backend_secret_key, server_public_key, server_secret_key );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    public_token_make_key( server_key );
 
-    uint8_t other_server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t other_server_secret_key[sizeof( rocketnet_dev_server_secret_key )];
-    rocketnet_unit_check( rocketnet_generate_server_keypair( other_server_public_key, other_server_secret_key ) == ROCKETNET_STATUS_OK );
+    uint8_t other_server_key[ROCKETNET_SERVER_KEY_BYTES];
+    public_token_make_key( other_server_key );
+    rocketnet_unit_check( memcmp( other_server_key, server_key, ROCKETNET_SERVER_KEY_BYTES ) != 0 );
 
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    rocketnet_unit_check( public_token_mint( backend_secret_key, server_public_key, public_token_protocol_id,
+    rocketnet_unit_check( public_token_mint( server_key, public_token_protocol_id,
                                              token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_connect_token_t parsed;
     rocketnet_read_connect_token( &parsed, token );
-    rocketnet_unit_check( rocketnet_verify_signed_connect_data( parsed.connect_data, parsed.signature,
-                                                                backend_public_key ) == 1 );
 
     struct rocketnet_connect_token_private_t opened;
-    rocketnet_unit_check( rocketnet_open_connect_token_private( &opened, parsed.connect_data,
-                                                                server_public_key, server_secret_key ) == 1 );
-    rocketnet_unit_check( rocketnet_open_connect_token_private( &opened, parsed.connect_data,
-                                                                other_server_public_key, other_server_secret_key ) == 0 );
+    rocketnet_unit_check( rocketnet_open_connect_token( &opened, parsed.connect_data, server_key ) == 1 );
+    memset( &opened, 0x5a, sizeof( opened ) );
+    rocketnet_unit_check( rocketnet_open_connect_token( &opened, parsed.connect_data, other_server_key ) == 0 );
+    rocketnet_unit_check( opened.client_id == 0x5a5a5a5a5a5a5a5aULL );
+
+    // the key id names the minting server's key, not the other one, so a
+    // server holding the other key refuses the token before trying to open it
+
+    uint8_t other_id[ROCKETNET_SERVER_KEY_ID_BYTES];
+    rocketnet_server_key_id( other_id, other_server_key );
+    rocketnet_unit_check( memcmp( parsed.connect_data + ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID, other_id, ROCKETNET_SERVER_KEY_ID_BYTES ) != 0 );
 }
 
 void test_public_connect_token_wrong_protocol_id_refused()
 {
-    uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret_key[64];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret_key[sizeof( rocketnet_dev_server_secret_key )];
-    public_token_make_keys( backend_public_key, backend_secret_key, server_public_key, server_secret_key );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    public_token_make_key( server_key );
 
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    rocketnet_unit_check( public_token_mint( backend_secret_key, server_public_key, 0,
+    rocketnet_unit_check( public_token_mint( server_key, 0,
                                              token, sizeof( token ) ) == ROCKETNET_STATUS_INVALID_PROTOCOL_ID );
 
-    rocketnet_unit_check( public_token_mint( backend_secret_key, server_public_key, public_token_protocol_id,
+    rocketnet_unit_check( public_token_mint( server_key, public_token_protocol_id,
                                              token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
 
     // the same keys, a server listening for a different protocol id: the
     // request is ignored before any crypto runs and the counter names why
 
     struct public_token_server_t server;
-    public_token_server_setup( &server, public_token_other_protocol_id, backend_public_key,
-                               server_public_key, server_secret_key );
+    public_token_server_setup( &server, public_token_other_protocol_id, server_key );
 
     uint8_t request[ROCKETNET_RECEIVE_CEILING];
     int request_bytes = 0;
@@ -262,11 +246,8 @@ static void public_token_expected_null_assert( const char *, const char *, const
 
 void test_public_connect_token_null_or_short_buffer_refused()
 {
-    uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret_key[64];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret_key[sizeof( rocketnet_dev_server_secret_key )];
-    public_token_make_keys( backend_public_key, backend_secret_key, server_public_key, server_secret_key );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    public_token_make_key( server_key );
 
     uint8_t user_data[ROCKETNET_USER_DATA_BYTES];
     public_token_fill_user_data( user_data );
@@ -276,7 +257,7 @@ void test_public_connect_token_null_or_short_buffer_refused()
     public_token_expected_null_asserts = 0;
     rocketnet_assert_function( public_token_expected_null_assert );
 #endif // #if ROCKETNET_ASSERTS
-    rocketnet_unit_check( rocketnet_write_production_connect_token( backend_secret_key, server_public_key,
+    rocketnet_unit_check( rocketnet_write_production_connect_token( server_key,
                                                                     public_token_protocol_id, public_token_addresses, 2,
                                                                     public_token_client_id, public_token_create_timestamp,
                                                                     public_token_expire_timestamp, public_token_timeout_seconds,
@@ -290,7 +271,7 @@ void test_public_connect_token_null_or_short_buffer_refused()
 
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
     memset( token, 0xa5, sizeof( token ) );
-    rocketnet_unit_check( rocketnet_write_production_connect_token( backend_secret_key, server_public_key,
+    rocketnet_unit_check( rocketnet_write_production_connect_token( server_key,
                                                                     public_token_protocol_id, public_token_addresses, 2,
                                                                     public_token_client_id, public_token_create_timestamp,
                                                                     public_token_expire_timestamp, public_token_timeout_seconds,
@@ -306,7 +287,7 @@ void test_public_connect_token_null_or_short_buffer_refused()
     public_token_expected_null_asserts = 0;
     rocketnet_assert_function( public_token_expected_null_assert );
 #endif // #if ROCKETNET_ASSERTS
-    rocketnet_unit_check( rocketnet_write_production_connect_token( NULL, server_public_key,
+    rocketnet_unit_check( rocketnet_write_production_connect_token( NULL,
                                                                     public_token_protocol_id, public_token_one_address, 1,
                                                                     public_token_client_id, public_token_create_timestamp,
                                                                     public_token_expire_timestamp, public_token_timeout_seconds,
@@ -318,14 +299,14 @@ void test_public_connect_token_null_or_short_buffer_refused()
     rocketnet_unit_check( public_token_expected_null_asserts == 1 );
 #endif // #if ROCKETNET_ASSERTS
 
-    rocketnet_unit_check( rocketnet_write_production_connect_token( backend_secret_key, server_public_key,
+    rocketnet_unit_check( rocketnet_write_production_connect_token( server_key,
                                                                     public_token_protocol_id, public_token_one_address, 0,
                                                                     public_token_client_id, public_token_create_timestamp,
                                                                     public_token_expire_timestamp, public_token_timeout_seconds,
                                                                     user_data, token,
                                                                     sizeof( token ) ) == ROCKETNET_STATUS_INVALID_ARGUMENT );
 
-    rocketnet_unit_check( rocketnet_write_production_connect_token( backend_secret_key, server_public_key,
+    rocketnet_unit_check( rocketnet_write_production_connect_token( server_key,
                                                                     public_token_protocol_id, public_token_one_address, 1,
                                                                     public_token_client_id, public_token_create_timestamp,
                                                                     public_token_expire_timestamp, public_token_timeout_seconds,
@@ -333,23 +314,20 @@ void test_public_connect_token_null_or_short_buffer_refused()
                                                                     sizeof( token ) ) == ROCKETNET_STATUS_OK );
 }
 
-// two mints of the same inputs draw fresh sealing and session material: a
-// fixed ephemeral key would repeat the sealed block, tied to every token the
-// backend ever minted for that server
+// two mints of the same inputs under one server key draw a fresh token nonce
+// each (t6.5 rule 3) and fresh session keys: a repeated nonce under one key
+// repeats the keystream and breaks the seal of every token that shares it
 
 void test_public_connect_token_sealed_block_varies()
 {
-    uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret_key[64];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret_key[sizeof( rocketnet_dev_server_secret_key )];
-    public_token_make_keys( backend_public_key, backend_secret_key, server_public_key, server_secret_key );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    public_token_make_key( server_key );
 
     uint8_t token_a[ROCKETNET_CONNECT_TOKEN_BYTES];
     uint8_t token_b[ROCKETNET_CONNECT_TOKEN_BYTES];
-    rocketnet_unit_check( public_token_mint( backend_secret_key, server_public_key, public_token_protocol_id,
+    rocketnet_unit_check( public_token_mint( server_key, public_token_protocol_id,
                                              token_a, sizeof( token_a ) ) == ROCKETNET_STATUS_OK );
-    rocketnet_unit_check( public_token_mint( backend_secret_key, server_public_key, public_token_protocol_id,
+    rocketnet_unit_check( public_token_mint( server_key, public_token_protocol_id,
                                              token_b, sizeof( token_b ) ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_connect_token_t parsed_a;
@@ -365,11 +343,11 @@ void test_public_connect_token_sealed_block_varies()
     rocketnet_unit_check( memcmp( fields_a.sealed_private_block, fields_b.sealed_private_block,
                                   ROCKETNET_SEALED_BLOCK_BYTES ) != 0 );
 
-    // the sealed block opens with the ephemeral public key, so a fixed
-    // ephemeral key shows here even though the session keys still differ
+    // the nonce itself differs, so a fixed nonce shows here even though the
+    // session keys under the seal still differ
 
-    rocketnet_unit_check( memcmp( fields_a.sealed_private_block, fields_b.sealed_private_block,
-                                  ROCKETNET_KEY_BYTES ) != 0 );
+    rocketnet_unit_check( memcmp( fields_a.token_nonce, fields_b.token_nonce, ROCKETNET_TOKEN_NONCE_BYTES ) != 0 );
+    rocketnet_unit_check( memcmp( fields_a.server_key_id, fields_b.server_key_id, ROCKETNET_SERVER_KEY_ID_BYTES ) == 0 );
     rocketnet_unit_check( memcmp( token_a, token_b, ROCKETNET_CONNECT_TOKEN_BYTES ) != 0 );
 }
 
