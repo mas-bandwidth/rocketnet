@@ -831,6 +831,7 @@ static constexpr size_t rn_server_config_field_ends[] = {
     RN_PUBLIC_FIELD_END( rocketnet_server_config_t, disconnect_packets_per_update ),
     ROCKETNET_SERVER_CONFIG_BYTES_2,
     RN_PUBLIC_FIELD_END( rocketnet_server_config_t, loopback_hub ),
+    ROCKETNET_SERVER_CONFIG_BYTES_4,
     RN_PUBLIC_FIELD_END( rocketnet_server_config_t, token_epoch_unix_seconds ),
     RN_PUBLIC_FIELD_END( rocketnet_server_config_t, bind_ipv4_address ),
     RN_PUBLIC_FIELD_END( rocketnet_server_config_t, bind_ipv6_address ),
@@ -852,8 +853,10 @@ static_assert( rn_server_config_field_ends[sizeof( rn_server_config_field_ends )
 static constexpr size_t rn_connect_token_config_field_ends[] = {
     RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, config_bytes ),
     RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, server_key ),
+    RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, reserved_0 ),
     RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, server_address_ipv4 ),
     RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, server_address_ipv6 ),
+    RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, reserved_1 ),
     RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, client_id ),
     RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, protocol_id ),
     RN_PUBLIC_FIELD_END( rocketnet_connect_token_config_t, user_data ),

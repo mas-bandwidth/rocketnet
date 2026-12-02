@@ -2034,6 +2034,12 @@ struct rocketnet_server_config_t
 
     struct rocketnet_loopback_hub_t * loopback_hub;
 
+    /// Reserved. It keeps every later field at the offset it had in 1.3, so
+    /// a program built against an earlier 1.x header still loads. The library
+    /// never reads it. Leave it zero. It has no environment form.
+
+    uint8_t reserved_0[32];
+
     /// ROCKETNET_SERVER_TOKEN_EPOCH_UNIX_SECONDS is the Unix time, in seconds,
     /// at zero of the time the caller passes to rocketnet_server_update. The connect
     /// token's create and expire checks read this epoch plus that time, in
@@ -2381,6 +2387,11 @@ struct rocketnet_connect_token_config_t
 
     uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 
+    /// Reserved. It keeps every later field at the offset it had in 1.3. The
+    /// library never reads it. Leave it zero.
+
+    uint8_t reserved_0[32];
+
     /// The server's IPv4 address as "a.b.c.d:port", or NULL. Pass the address
     /// rocketnet_server_ipv4_address returns. Default is NULL.
 
@@ -2393,6 +2404,11 @@ struct rocketnet_connect_token_config_t
     /// Default is NULL.
 
     const char * server_address_ipv6;
+
+    /// Reserved. It keeps every later field at the offset it had in 1.3. The
+    /// library never reads it. Leave it zero.
+
+    uint8_t reserved_1[32];
 
     /// The client's id, carried to the server. Default is 0.
 

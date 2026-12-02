@@ -12390,7 +12390,8 @@ static const struct rocketnet_config_field_t * rocketnet_test_find_field( const 
 // tables below (one row per field, offsetof and sizeof), is one row of the
 // tables the env overlay reads -- the endpoint's transport table, the message
 // table or the budget table -- except config_bytes, the two callbacks
-// (state_change_callback, time_callback) and loopback_hub, which have no env
+// (state_change_callback, time_callback), loopback_hub and the server
+// config's reserved_0 (the slot that keeps 1.3's offsets), which have no env
 // form. The descriptors are proven complete first: there are as
 // many as the struct has members (rn_test_has_exactly_members, which a field
 // hidden in existing padding cannot pass), and sorted by offset they tile the
@@ -12467,6 +12468,7 @@ static const struct rn_test_config_field_t rn_test_server_config_fields[] = {
     RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, disconnect_packets_per_update ),
     RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, handshakes_per_update ),
     RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, loopback_hub ),
+    RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, reserved_0 ),
     RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, token_epoch_unix_seconds ),
     RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, bind_ipv4_address ),
     RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, bind_ipv6_address ),
@@ -12564,7 +12566,7 @@ static void rocketnet_test_public_config_fields_have_env( const char * type, con
         offsets[i] = descriptors[i].offset;
         sizes[i] = descriptors[i].size;
 
-        if ( strcmp( name, "config_bytes" ) == 0 || strcmp( name, "state_change_callback" ) == 0 || strcmp( name, "time_callback" ) == 0 || strcmp( name, "loopback_hub" ) == 0 )
+        if ( strcmp( name, "config_bytes" ) == 0 || strcmp( name, "state_change_callback" ) == 0 || strcmp( name, "time_callback" ) == 0 || strcmp( name, "loopback_hub" ) == 0 || strcmp( name, "reserved_0" ) == 0 )
         {
             continue;
         }
