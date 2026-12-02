@@ -15,8 +15,8 @@
    64 bits of a BLAKE2b keyed with a backend secret, over
    "<provider>:<user id>".
    The client never sends or picks a client id. The id travels inside the
-   private block, sealed to the server, and the backend's signature covers
-   it, so the client can neither read nor change it.
+   private block, sealed under the server's key with XChaCha20-Poly1305, so
+   the client can neither read nor change it.
 
    Bans are by user hash. A banned user gets no token. Each user hash sits on
    at most one server's whitelist, the server it was last matched to, and a
