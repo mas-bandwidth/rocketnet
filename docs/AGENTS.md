@@ -33,16 +33,23 @@ do not copy RocketNet's build. Its public include directory holds only
 Follow [Production integration](PRODUCTION.md). The essential boundaries are:
 
 - Build with `-DROCKETNET_DEV=OFF` and link that production library.
-- Keep the backend signing secret on the backend. Give game servers its public
-  key, a title protocol id, and a title packet filter; clients get opaque tokens.
+- Keep the master key on the backend. Give each game server only its own
+  `server_key`, a title protocol id, and a title packet filter; clients get
+  opaque tokens.
 - Load deployment settings through documented environment variables or config
-  fields. Callbacks, `loopback_hub`, `server_secret_key`, and `config_bytes`
-  have no environment form. Do not hard-code production secrets.
-- A server generates a key by default, or copies a supplied `server_secret_key`
-  at create. Always start from `rocketnet_server_default_config`: create takes
-  any nonzero bytes in that field as the key, including uninitialized ones.
-  Wipe your own copy of a supplied secret once create returns. Register its public key and its advertised addresses, with the bound port, through an
-  authenticated application channel. [Keys](KEYS.md) owns the rotation rules.
+  fields (the server key through `ROCKETNET_SERVER_SERVER_KEY`, base64, logged
+  redacted). Callbacks, `loopback_hub`, the reserved slots (`reserved_0`,
+  `reserved_1`), and `config_bytes` have no environment form. Do not
+  hard-code production secrets.
+- A server generates no key: it copies the supplied `server_key` at create,
+  and start refuses an all-zero key with `ROCKETNET_STATUS_MISSING_KEYS`.
+  Always start from `rocketnet_server_default_config`. Wipe your own copy of
+  the key once create returns. The backend derives the key from its master
+  key and the server's id (`rocketnet_derive_server_key`), or the host draws
+  it (`rocketnet_generate_key`) and registers it with the backend over TLS 1.3
+  with X25519MLKEM768; register the advertised addresses, with the bound
+  port, through an authenticated application channel. To rotate, create the
+  server again with a new key. [Keys](KEYS.md) owns the rotation rules.
 - Add authentication and authorization to the example backend before deployment.
 - Qualify the chosen client count, transport, workload, and host resources.
   The 100-microsecond main-call target is not established at 1000 clients.
@@ -93,17 +100,21 @@ are per channel; reliability does not guarantee delivery after disconnection.
 ## Connect tokens and security
 
 Use [Sessions](SESSION.md), [Keys](KEYS.md), and [Security](SECURITY.md).
-Never put the backend signing secret in a client or game server. Reconnect
-with a fresh token after the previous I/O worker has completed.
+Never put the master key in a client or game server, and never give a server
+key to a client or to another server. Reconnect with a fresh token after the
+previous I/O worker has completed.
 
-For in-process minting with ephemeral keys (singleplayer and listen servers,
-tools, a title's own C or C++ backend), `rocketnet_generate_backend_keypair`,
-`rocketnet_generate_server_keypair` and `rocketnet_create_connect_token` are
-public and legal in a production build. Fill a
+`rocketnet_generate_key`, `rocketnet_derive_server_key` and
+`rocketnet_create_connect_token` are public and legal in a production build,
+for a title's own C or C++ backend, for tools, and for in-process minting with
+an ephemeral key. In-process minting is for a client in the same process
+only: singleplayer, and a listen server's own host client. Every other client
+gets its token from the backend, and the host registers its server key with
+the backend over TLS. Fill a
 `struct rocketnet_connect_token_config_t` from
 `rocketnet_connect_token_default_config`, pass the creation time in
 `unix_timestamp` (the call reads no clock), and check the status. A production
-build refuses the published development keys
+build refuses the published development server key
 ([Keys, "Writing production tokens"](KEYS.md#writing-production-tokens)).
 
 Token time is the caller's: the token checks read `token_epoch_unix_seconds`
