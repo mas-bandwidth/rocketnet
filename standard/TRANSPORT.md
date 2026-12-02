@@ -4195,8 +4195,8 @@ development build only, and a build without the development flag refuses it
 
 * The development server key is
   `d7 80 35 84 ca 62 86 1b 1f 23 22 1b c1 c0 ac de b0 48 17 51 11 ea 1b da 15 4f 74 8e 65 08 4e 80`.
-  Its server key id is the output of the vector t6.server-key-id
-  ([t6.6 Server keys](#t6.6)).
+  Its server key id is the output of the server key id vector of
+  [t6.6 Server keys](#t6.6).
 
 The frozen connect token of [t6 Connect token](#t6) is sealed under the
 development server key.

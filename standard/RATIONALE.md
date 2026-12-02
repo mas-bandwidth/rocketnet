@@ -305,7 +305,7 @@ fingerprint for every RocketNet deployment in existence, readable by anyone scan
 traffic, which would undo in the connect path what the per-title prefilter constant is
 for. A future version takes an unrelated constant rather than an increment, as version 3
 did, and a server accepts exactly one: a version 2 token fails the first check of
-[RN-1 t6.4](TRANSPORT.md#t6.4) and is never interpreted, so there is no older,
+[RN-1 t6.4 Verification and refusal order](TRANSPORT.md#t6.4) and is never interpreted, so there is no older,
 weaker form for an attacker to steer a server back to.
 
 [RN-1 t6 Connect token](TRANSPORT.md#t6)
