@@ -187,14 +187,13 @@ static void reasons_pair_connect( reasons_pair_t * pair, int reliable_message_ti
     {
         seed[i] = (uint8_t) ( 0x3C ^ i );
     }
-    uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret_key[64];
-    reasons_check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public_key, backend_secret_key ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    rn_test_server_key_from_seed( seed, server_key );
 
     struct rocketnet_server_config_t server_config;
     reasons_check( rocketnet_server_default_config( &server_config ) == ROCKETNET_STATUS_OK );
     server_config.protocol_id = reasons_protocol_id;
-    memcpy( server_config.backend_public_key, backend_public_key, sizeof( backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     memcpy( server_config.packet_filter, reasons_packet_filter, sizeof( server_config.packet_filter ) );
     server_config.max_clients = 2;
     server_config.transport = "portable";
@@ -215,7 +214,7 @@ static void reasons_pair_connect( reasons_pair_t * pair, int reliable_message_ti
     const char * server_addresses[] = { server_address };
     const uint64_t create_timestamp = rocketnet_functional_token_timestamp( 0, reasons_now( pair ) );
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    reasons_check( rn_test_server_token_string( backend_secret_key, pair->server, reasons_protocol_id, server_addresses, 1, 1,
+    reasons_check( rn_test_production_token_string( server_key, reasons_protocol_id, server_addresses, 1, 1,
                                                 create_timestamp, create_timestamp + 30, timeout_seconds, NULL, token ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_client_config_t client_config;

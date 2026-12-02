@@ -18,12 +18,12 @@ static struct rocketnet_client_t * module_client = NULL;
 static int module_sent = 0;
 static int module_received = 0;
 
-LOOPBACK_HUB_MODULE_EXPORT int loopback_hub_client_module_start( struct rocketnet_loopback_hub_t * hub, const char * address, const uint8_t * public_key );
+LOOPBACK_HUB_MODULE_EXPORT int loopback_hub_client_module_start( struct rocketnet_loopback_hub_t * hub, const char * address );
 LOOPBACK_HUB_MODULE_EXPORT int loopback_hub_client_module_update( double time );
 LOOPBACK_HUB_MODULE_EXPORT enum rocketnet_status_t loopback_hub_client_module_destroy_hub( struct rocketnet_loopback_hub_t * hub );
 LOOPBACK_HUB_MODULE_EXPORT int loopback_hub_client_module_stop( double time );
 
-int loopback_hub_client_module_start( struct rocketnet_loopback_hub_t * hub, const char * address, const uint8_t * public_key )
+int loopback_hub_client_module_start( struct rocketnet_loopback_hub_t * hub, const char * address )
 {
     if ( rocketnet_init( NULL, NULL, NULL ) != ROCKETNET_STATUS_OK )
     {
@@ -37,7 +37,7 @@ int loopback_hub_client_module_start( struct rocketnet_loopback_hub_t * hub, con
     }
 
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    if ( rocketnet_create_dev_connect_token( address, NULL, public_key, 60, 15, LOOPBACK_HUB_MODULE_CLIENT_ID, LOOPBACK_HUB_MODULE_PROTOCOL_ID, (uint64_t) now, NULL, token ) != ROCKETNET_STATUS_OK )
+    if ( rocketnet_create_dev_connect_token( address, NULL, 60, 15, LOOPBACK_HUB_MODULE_CLIENT_ID, LOOPBACK_HUB_MODULE_PROTOCOL_ID, (uint64_t) now, NULL, token ) != ROCKETNET_STATUS_OK )
     {
         return 0;
     }

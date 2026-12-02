@@ -225,6 +225,7 @@ extern "C" int LLVMFuzzerTestOneInput( const uint8_t * data, size_t size )
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     memcpy( server.packet_filter, tag, ROCKETNET_FILTER_VALUE_BYTES );
     memcpy( server.server_key, rocketnet_dev_server_key, 32 );
+    rocketnet_server_key_id( server.server_key_id, server.server_key );
     rocketnet_address_parse( &server.advertised_ipv4, "203.0.113.10:40000" );
     randombytes_buf( server.cookie_key, ROCKETNET_COOKIE_KEY_BYTES );
     server.cookie_lifetime_seconds = 3;

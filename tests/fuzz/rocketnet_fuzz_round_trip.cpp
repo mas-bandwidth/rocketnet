@@ -26,7 +26,7 @@
 //       accepts it whole, and every sequence it names is one the window
 //       holds, at or above the window's floor
 //   5 = unassigned: the input is ignored
-//   6 = the signed connect data and the private block: every field survives
+//   6 = the connect data and the private block: every field survives
 //   7 = addresses: text -> parse -> to_string -> parse is the same address,
 //       and an address from fuzz bytes -> to_string -> parse is itself
 //
@@ -127,17 +127,15 @@ static void fuzz_request( struct fuzz_reader_t * r )
     uint8_t cookie[ROCKETNET_COOKIE_FIELD_BYTES];
     uint8_t salt[ROCKETNET_CONNECTION_SALT_BYTES];
     uint8_t ephemeral[ROCKETNET_KEY_BYTES];
-    static uint8_t signed_data[ROCKETNET_CONNECT_DATA_BYTES];
-    uint8_t signature[ROCKETNET_SIGNATURE_BYTES];
+    static uint8_t connect_data[ROCKETNET_CONNECT_DATA_BYTES];
     const bool with_cookie = ( fuzz_u8( r ) & 1 ) != 0;
     fuzz_bytes( r, cookie, sizeof( cookie ) );
     fuzz_bytes( r, salt, sizeof( salt ) );
     fuzz_bytes( r, ephemeral, sizeof( ephemeral ) );
-    fuzz_bytes( r, signed_data, sizeof( signed_data ) );
-    fuzz_bytes( r, signature, sizeof( signature ) );
+    fuzz_bytes( r, connect_data, sizeof( connect_data ) );
 
     static uint8_t packet[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
-    rocketnet_write_connection_request_packet( packet, fuzz_filter, with_cookie ? cookie : NULL, salt, ephemeral, signed_data, signature );
+    rocketnet_write_connection_request_packet( packet, fuzz_filter, with_cookie ? cookie : NULL, salt, ephemeral, connect_data );
 
     rocketnet_fuzz_require( rocketnet_prefilter_check( packet, (int) sizeof( packet ), fuzz_filter ) == ROCKETNET_CONNECTION_REQUEST_PACKET,
                             "a written request passes the prefilter as type 0" );
@@ -150,10 +148,8 @@ static void fuzz_request( struct fuzz_reader_t * r )
     p += sizeof( salt );
     rocketnet_fuzz_require( memcmp( p, ephemeral, sizeof( ephemeral ) ) == 0, "the request carries its ephemeral key" );
     p += sizeof( ephemeral );
-    rocketnet_fuzz_require( memcmp( p, signed_data, sizeof( signed_data ) ) == 0, "the request carries the signed data verbatim" );
-    p += sizeof( signed_data );
-    rocketnet_fuzz_require( memcmp( p, signature, sizeof( signature ) ) == 0, "the request carries the signature" );
-    p += sizeof( signature );
+    rocketnet_fuzz_require( memcmp( p, connect_data, sizeof( connect_data ) ) == 0, "the request carries the connect data verbatim" );
+    p += sizeof( connect_data );
     rocketnet_fuzz_require( p == packet + ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES, "the request is its fixed wire size" );
 }
 
@@ -404,28 +400,29 @@ static void fuzz_token_layouts( struct fuzz_reader_t * r )
     s.address_flags = fuzz_u8( r );
     fuzz_bytes( r, s.ipv4_address, sizeof( s.ipv4_address ) );
     fuzz_bytes( r, s.ipv6_address, sizeof( s.ipv6_address ) );
-    fuzz_bytes( r, s.server_public_key, sizeof( s.server_public_key ) );
+    fuzz_bytes( r, s.server_key_id, sizeof( s.server_key_id ) );
+    fuzz_bytes( r, s.token_nonce, sizeof( s.token_nonce ) );
     fuzz_bytes( r, s.sealed_private_block, sizeof( s.sealed_private_block ) );
 
-    static uint8_t signed_data[ROCKETNET_CONNECT_DATA_BYTES];
-    rocketnet_write_connect_data( &s, signed_data );
+    static uint8_t connect_data[ROCKETNET_CONNECT_DATA_BYTES];
+    rocketnet_write_connect_data( &s, connect_data );
+    rocketnet_fuzz_require( rocketnet_connect_data_pad_is_zero( connect_data ) != 0, "the connect data writer zero-fills the pad" );
 
     struct rocketnet_connect_data_t t;
     memset( &t, 0xA5, sizeof( t ) );
-    rocketnet_read_connect_data( &t, signed_data );
+    rocketnet_read_connect_data( &t, connect_data );
     rocketnet_fuzz_require( t.version == s.version && t.protocol_id == s.protocol_id && t.create_timestamp == s.create_timestamp &&
                                 t.expire_timestamp == s.expire_timestamp && t.timeout_seconds == s.timeout_seconds && t.address_flags == s.address_flags &&
                                 memcmp( t.ipv4_address, s.ipv4_address, sizeof( s.ipv4_address ) ) == 0 &&
                                 memcmp( t.ipv6_address, s.ipv6_address, sizeof( s.ipv6_address ) ) == 0 &&
-                                memcmp( t.server_public_key, s.server_public_key, sizeof( s.server_public_key ) ) == 0 &&
+                                memcmp( t.server_key_id, s.server_key_id, sizeof( s.server_key_id ) ) == 0 &&
+                                memcmp( t.token_nonce, s.token_nonce, sizeof( s.token_nonce ) ) == 0 &&
                                 memcmp( t.sealed_private_block, s.sealed_private_block, sizeof( s.sealed_private_block ) ) == 0,
-                            "the signed connect data round-trips every field" );
+                            "the connect data round-trips every field" );
 
     struct rocketnet_connect_token_private_t p;
     memset( &p, 0, sizeof( p ) );
     p.client_id = fuzz_u64( r );
-    p.protocol_id = fuzz_u64( r );
-    p.expire_timestamp = fuzz_u64( r );
     fuzz_bytes( r, p.client_to_server_key, sizeof( p.client_to_server_key ) );
     fuzz_bytes( r, p.server_to_client_key, sizeof( p.server_to_client_key ) );
     fuzz_bytes( r, p.user_data, sizeof( p.user_data ) );
@@ -436,7 +433,7 @@ static void fuzz_token_layouts( struct fuzz_reader_t * r )
     struct rocketnet_connect_token_private_t q;
     memset( &q, 0xA5, sizeof( q ) );
     rocketnet_read_connect_token_private( &q, block );
-    rocketnet_fuzz_require( q.client_id == p.client_id && q.protocol_id == p.protocol_id && q.expire_timestamp == p.expire_timestamp &&
+    rocketnet_fuzz_require( q.client_id == p.client_id &&
                                 memcmp( q.client_to_server_key, p.client_to_server_key, sizeof( p.client_to_server_key ) ) == 0 &&
                                 memcmp( q.server_to_client_key, p.server_to_client_key, sizeof( p.server_to_client_key ) ) == 0 &&
                                 memcmp( q.user_data, p.user_data, sizeof( p.user_data ) ) == 0,
@@ -553,7 +550,7 @@ static void fuzz_write_seeds( const char * dir )
     // 0, 1, 6: the fields at their defaults
 
     body[0] = 1;
-    fuzz_write_seed( dir, "request_with_cookie", 0, body, 1 + ROCKETNET_COOKIE_FIELD_BYTES + ROCKETNET_CONNECTION_SALT_BYTES + ROCKETNET_KEY_BYTES + ROCKETNET_CONNECT_DATA_BYTES + ROCKETNET_SIGNATURE_BYTES );
+    fuzz_write_seed( dir, "request_with_cookie", 0, body, 1 + ROCKETNET_COOKIE_FIELD_BYTES + ROCKETNET_CONNECTION_SALT_BYTES + ROCKETNET_KEY_BYTES + ROCKETNET_CONNECT_DATA_BYTES );
     fuzz_write_seed( dir, "cookie_fields", 1, body, ROCKETNET_CONNECTION_SALT_BYTES + 8 + ROCKETNET_COOKIE_MAC_BYTES );
     fuzz_write_seed( dir, "token_layout_fields", 6, body, 900 );
 

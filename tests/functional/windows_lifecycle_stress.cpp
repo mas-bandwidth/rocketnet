@@ -618,13 +618,11 @@ static double windows_client_clock_callback( void * context )
     return windows_client_clock_now( (windows_client_clock_t *) context );
 }
 
-// server_public_key NULL: the token is sealed to the development server key,
-// which the transport-only servers of these cases hold. A public server
-// (rocketnet_server_create) makes its own keypair, and ignores a token sealed
-// to any other key (ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_SERVER_KEY),
-// so its client's token is sealed to rocketnet_server_public_key.
-static rocketnet_client_transport_t * windows_client_create( const windows_cell_t * cell, const char * server_address, windows_client_clock_t * clock,
-                                                             const uint8_t * server_public_key )
+// The token is sealed under the development server key, which the
+// transport-only servers of these cases hold and the public server of the
+// restart cases is configured with; a server ignores a token whose key id is
+// another key's (ROCKETNET_COUNTER_CONNECTION_REQUEST_WRONG_SERVER_KEY).
+static rocketnet_client_transport_t * windows_client_create( const windows_cell_t * cell, const char * server_address, windows_client_clock_t * clock )
 {
     clock->skipped.store( 0, std::memory_order_release );
 
@@ -634,21 +632,8 @@ static rocketnet_client_transport_t * windows_client_create( const windows_cell_
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
     const uint64_t create_timestamp = rocketnet_functional_token_timestamp( server_config.token_epoch_unix_seconds, 1000.0 );
 
-    if ( server_public_key )
-    {
-        const char * addresses[1] = { server_address };
-
-        windows_lifecycle_check( rocketnet_write_production_connect_token( rocketnet_dev_backend_secret_key, server_public_key, ROCKETNET_DEV_PROTOCOL_ID,
-                                                                           addresses, 1, rocketnet_random_uint64(), create_timestamp,
-                                                                           create_timestamp + ROCKETNET_DEV_CONNECT_TOKEN_EXPIRE_SECONDS,
-                                                                           ROCKETNET_DEV_CONNECT_TOKEN_TIMEOUT_SECONDS, NULL,
-                                                                           token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
-    }
-    else
-    {
-        windows_lifecycle_check( rocketnet_write_test_connect_token( server_address, rocketnet_random_uint64(), create_timestamp,
-                                                                     token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
-    }
+    windows_lifecycle_check( rocketnet_write_test_connect_token( server_address, rocketnet_random_uint64(), create_timestamp,
+                                                                 token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_client_transport_config_t config;
     rocketnet_client_transport_default_config( &config );
@@ -1107,14 +1092,14 @@ static void windows_server_create_destroy_cycle( const windows_cell_t * cell )
 static void windows_client_create_destroy_cycle( const windows_cell_t * cell )
 {
     windows_client_clock_t clock;
-    rn_native_client_transport_stop_and_destroy( windows_client_create( cell, "127.0.0.1:40000", &clock, NULL ) );
+    rn_native_client_transport_stop_and_destroy( windows_client_create( cell, "127.0.0.1:40000", &clock ) );
 }
 
 static void windows_connect_disconnect_cycle( const windows_cell_t * cell, rocketnet_server_transport_t * server,
                                               const char * server_address, int cycle )
 {
     windows_client_clock_t clock;
-    rocketnet_client_transport_t * client = windows_client_create( cell, server_address, &clock, NULL );
+    rocketnet_client_transport_t * client = windows_client_create( cell, server_address, &clock );
     if ( !windows_wait_connected( server, client, &clock, 5.0 ) )
     {
         printf( "[%s]: connect stalled at cycle %d\n", cell->name, cycle );
@@ -1140,11 +1125,8 @@ static void windows_server_restart_cycle( const windows_cell_t * cell, rocketnet
     windows_lifecycle_check( rocketnet_server_start( server ) == ROCKETNET_STATUS_OK );
     windows_lifecycle_check( rocketnet_server_port( server ) == fixed_port );
 
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_server_public_key( server, server_public_key );
-
     windows_client_clock_t clock;
-    rocketnet_client_transport_t * client = windows_client_create( cell, fixed_address, &clock, server_public_key );
+    rocketnet_client_transport_t * client = windows_client_create( cell, fixed_address, &clock );
     const double deadline = rocketnet_platform_time() + 5.0;
     int previous_state = rocketnet_client_transport_state( client );
     while ( rocketnet_platform_time() < deadline )

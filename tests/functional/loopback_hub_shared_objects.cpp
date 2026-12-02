@@ -224,10 +224,9 @@ void test_loopback_hub_two_shared_objects()
 
     struct rocketnet_loopback_hub_t * hub = NULL;
     char address[ROCKETNET_MAX_ADDRESS_STRING_BYTES];
-    uint8_t public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_check( server_start( &hub, address, (int) sizeof( address ), public_key ) == 1 );
+    rocketnet_check( server_start( &hub, address, (int) sizeof( address ) ) == 1 );
     rocketnet_check( hub != NULL );
-    rocketnet_check( client_start( hub, address, public_key ) == 1 );
+    rocketnet_check( client_start( hub, address ) == 1 );
 
     // frames at the caller's time; the transports' I/O threads run in real
     // time, so the host sleeps a frame's millisecond between them

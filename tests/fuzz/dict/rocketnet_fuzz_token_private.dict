@@ -2,14 +2,14 @@
 # little-endian spelling of a named constant in sdk/ (cited beside it), the
 # bytes the token readers and the request check sequence compare against.
 
-# selectors: private layout, signed layout, minted, raw signed (input[0] & 3)
+# selectors: private layout, connect data layout, minted, raw sealed (input[0] & 3)
 sel_private="\x00"
-sel_signed="\x01"
+sel_connect_data="\x01"
 sel_minted="\x02"
-sel_raw_signed="\x03"
+sel_raw_sealed="\x03"
 
-# ROCKETNET_WIRE_VERSION 0x065014D9 (sdk/rocketnet_connect_token.h)
-version="\xd9\x14\x50\x06"
+# ROCKETNET_WIRE_VERSION 0x1737BC9C (sdk/rocketnet_connect_token.h)
+version="\x9c\xbc\x37\x17"
 
 # ROCKETNET_DEV_PROTOCOL_ID 0x1122334455667788 (sdk/rocketnet_connect_token.h)
 dev_protocol_id="\x88\x77\x66\x55\x44\x33\x22\x11"
@@ -23,8 +23,14 @@ addr_both="\x03"
 test_create_ts="\x00\xf9\xac\x68\x00\x00\x00\x00"
 harness_now="\x64\xf9\xac\x68\x00\x00\x00\x00"
 
-# the advertised vector address 203.0.113.10:40000 in the signed ipv4 layout
+# the advertised vector address 203.0.113.10:40000 in the connect data ipv4 layout
 dev_server_ipv4="\xcb\x00\x71\x0a\x40\x9c"
 
-# ROCKETNET_DEV_CONNECT_TOKEN_TIMEOUT_SECONDS 10, as the signed int32
+# ROCKETNET_DEV_CONNECT_TOKEN_TIMEOUT_SECONDS 10, as the connect data int32
 dev_timeout="\x0a\x00\x00\x00"
+
+# rocketnet_dev_server_key_id, the id of the development server key, at ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID (sdk/rocketnet_connect_token.cpp)
+server_key_id="\xe7\xfc\xff\xd4\x63\xbf\xf9\x25"
+
+# rocketnet_test_token_nonce, the nonce the minted tokens are sealed with (sdk/rocketnet_test_vectors.h)
+token_nonce="\x30\x31\x32\x33\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\x3e\x3f\x40\x41\x42\x43\x44\x45\x46\x47"

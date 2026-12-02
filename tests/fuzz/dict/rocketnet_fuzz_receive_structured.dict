@@ -39,8 +39,8 @@ type_reserved="\x0a"
 # The first keyed epoch after ROCKETNET_FILTER_EPOCH_UNKEYED (sdk/rocketnet_wire.h)
 epoch_keyed="\x01"
 
-# ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES, 518, u16 little-endian (sdk/rocketnet_wire.h)
-request_wire_bytes="\x06\x02"
+# ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES, 318, u16 little-endian (sdk/rocketnet_wire.h)
+request_wire_bytes="\x3e\x01"
 
 # ROCKETNET_CONNECTION_DENIED_WIRE_BYTES, 34, u16 little-endian (sdk/rocketnet_wire.h)
 denied_wire_bytes="\x22\x00"
@@ -96,8 +96,8 @@ sequence_wrap_low="\xff\xff\xff\xff"
 # The sequence reconstruction window's half-window edge, u32 little-endian (sdk/rocketnet_replay.cpp)
 sequence_half="\x00\x00\x00\x80"
 
-# ROCKETNET_WIRE_VERSION, 0x065014D9, little-endian (sdk/rocketnet_connect_token.h)
-version="\xd9\x14\x50\x06"
+# ROCKETNET_WIRE_VERSION, 0x1737BC9C, little-endian (sdk/rocketnet_connect_token.h)
+version="\x9c\xbc\x37\x17"
 
 # ROCKETNET_DEV_PROTOCOL_ID, 0x1122334455667788, little-endian (sdk/rocketnet_connect_token.h)
 protocol_id="\x88\x77\x66\x55\x44\x33\x22\x11"
@@ -117,8 +117,8 @@ address_ipv6="\x02"
 # The vector server address 203.0.113.10:40000 in ROCKETNET_CONNECT_DATA_OFFSET_IPV4's layout (sdk/rocketnet_test_vectors.h)
 ipv4_address="\xcb\x00\x71\x0a\x40\x9c"
 
-# rocketnet_dev_server_public_key (sdk/rocketnet_connect_token.cpp)
-server_public_key="\x3d\x24\x90\x88\x9d\x37\x4c\x29\x6f\xab\x1d\x57\x70\xcb\x71\x47\x6a\x06\xf7\x4e\xf2\xf2\x54\x0c\xf2\x21\x5f\x76\x14\xf4\x80\x1c"
+# rocketnet_dev_server_key_id, the id of the development server key a token carries (sdk/rocketnet_connect_token.cpp)
+server_key_id="\xe7\xfc\xff\xd4\x63\xbf\xf9\x25"
 
 # An ack block with largest received 1, one range, and range length 1 (sdk/rocketnet_ack.h)
 ack_block_one_range="\x01\x00\x00\x00\x01\x01\x00"
