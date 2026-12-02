@@ -178,7 +178,7 @@
 #define ROCKETNET_PACKET_FILTER_BYTES                       4
 
 /// Server key bytes: the 256-bit symmetric key a server's connect tokens are
-/// sealed under. Each server has its own; see docs/KEYS.md.
+/// sealed under. Each server has its own.
 
 #define ROCKETNET_SERVER_KEY_BYTES                          32
 

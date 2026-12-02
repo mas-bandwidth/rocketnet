@@ -391,12 +391,14 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // holds it stays 10131520 bytes, the growth taken by the padding to its
 // 64-byte alignment: actual=15046730 (CI, macos Debug unit, Apple clang,
 // DEV=ON).
-// Connect token v3 (the symmetric token, wire format version 3): 320 fewer
-// to the client and 128 fewer to the server at 1000 clients, derived from the
-// Linux reading (actual=15195090 and 2146872050, hetzner2, gcc, Debug, DEV
-// ON), not measured on this platform.
+// Connect token v3 (the symmetric token, wire format version 3): 128 fewer
+// to the server at 1000 clients, derived from the Linux reading
+// (actual=2146872050, hetzner2, gcc, Debug, DEV ON); 256 fewer to the client,
+// measured here, the 64-byte rounding of the client's token storage landing
+// one line higher than on Linux: actual=15046474 (studio, Apple clang, Debug,
+// DEV ON).
 #define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1663740795 )
-#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 13997834 )
+#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 13997898 )
 #else
 // Linux x86-64 with io_uring and XDP built (vision), gcc, Release (a Debug build reports the same figure).
 // The RTT reader added to the message link crosses the message object's
