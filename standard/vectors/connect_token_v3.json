@@ -1,0 +1,105 @@
+{
+  "description": "RocketNet 312-byte connect token known answers (wire format version 3), minted by rocketnet_write_connect_token_deterministic and regenerated only by the connect_token_vectors tool (tools/connect_token_vectors/main.cpp). Every field but description, name and server_id is lower-case hex; server_id is the server id's bytes as text, and an empty server_id means the published development server key. Integers are their value as fixed-width big-endian hex (u64: 16 digits; version: 8 digits; timeout_seconds: 8 digits, int32 two's complement). Byte fields are in wire order: ipv4_address is 4 octets then the port little-endian; ipv6_address is 8 uint16 groups little-endian then the port little-endian. A derived server key is BLAKE2b with a 32-byte output keyed by master_key over \"RKTNSKEY\" then server_id; a server key id is the first 8 bytes of unkeyed BLAKE2b-256 over \"RKTNKYID\" then the server key. The private block (client id, the two keys, user data) is sealed with XChaCha20-Poly1305-IETF under server_key with token_nonce, and the associated data is connect data bytes 0 to 71. All keys are the published test keys; never use them in a deployment.",
+  "version": "1737bc9c",
+  "master_key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "derivations": [
+    {
+      "server_id": "a",
+      "server_key": "a8aa75522c75eaa692beb9bd54f869c5c00172f79da6092ef04b142f0d3394a8",
+      "server_key_id": "290ce6886e9b85ef"
+    },
+    {
+      "server_id": "server-1",
+      "server_key": "2af7ec26ef27d6b26990b9572ac1afca515a6692b0e95f3f6f2173821bc993c5",
+      "server_key_id": "f2fbd9dfba6f0b65"
+    },
+    {
+      "server_id": "eu-west-2/rack-07/host-3",
+      "server_key": "03b9adec577f15e8a7c77277a8150a8b7616570ebc57e3b0d0bb580981ba8932",
+      "server_key_id": "93623d08f874f891"
+    },
+    {
+      "server_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "server_key": "cac41961b6b3402f1b43f7f08a1fc79c228d3f6a0114d05f0ee74675dcfe04ea",
+      "server_key_id": "05a6ed411de1eb4b"
+    }
+  ],
+  "vectors": [
+    {
+      "name": "ipv4_appendix_inputs",
+      "server_id": "",
+      "server_key": "d7803584ca62861b1f23221bc1c0acdeb048175111ea1bda154f748e65084e80",
+      "server_key_id": "e7fcffd463bff925",
+      "token_nonce": "505152535455565758595a5b5c5d5e5f6061626364656667",
+      "client_id": "0123456789abcdef",
+      "protocol_id": "1122334455667788",
+      "create_timestamp": "0000000068acf900",
+      "expire_timestamp": "0000000068acfa2c",
+      "timeout_seconds": "0000000a",
+      "address_flags": "01",
+      "ipv4_address": "7f000001409c",
+      "ipv6_address": "000000000000000000000000000000000000",
+      "user_data": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "client_to_server_key": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+      "server_to_client_key": "a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0",
+      "token": "9cbc3717887766554433221100f9ac68000000002cfaac68000000000a000000017f000001409c00000000000000000000000000000000000000000000000000e7fcffd463bff925505152535455565758595a5b5c5d5e5f606162636465666716c34897d32d71eedd35c3c662141a15e8303018b64bea1e46892798725ba42431be7bb5c7b3cb34b8be1305d77fdfabcb50e3561894f1b1893b471eca43452b75996c36b5f72464837c1f35b31e712aa98f88965f08df8d8b0d843b03f6cf231268cfcc89bc2456e5f939bcbd990c7c43bff67e2552f5e71b746a373102279ad875eefa20c24fe11fed8ddd1f9a5f93d93c2e462145cc210102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0"
+    },
+    {
+      "name": "ipv6_loopback_counting_user_data",
+      "server_id": "server-1",
+      "server_key": "2af7ec26ef27d6b26990b9572ac1afca515a6692b0e95f3f6f2173821bc993c5",
+      "server_key_id": "f2fbd9dfba6f0b65",
+      "token_nonce": "707172737475767778797a7b7c7d7e7f8081828384858687",
+      "client_id": "0000000000000001",
+      "protocol_id": "fedcba9876543210",
+      "create_timestamp": "0000000000000000",
+      "expire_timestamp": "000000000000012c",
+      "timeout_seconds": "00000005",
+      "address_flags": "02",
+      "ipv4_address": "000000000000",
+      "ipv6_address": "0000000000000000000000000000010050c3",
+      "user_data": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "client_to_server_key": "4b4d630cdb00c87b73d46b3421d891c24cfd0ab928c987515aabbbd78be27350",
+      "server_to_client_key": "86045b5f8e2da94dbf445a658086d63d50b73b1e666c76c4952fabf998c0c0e0",
+      "token": "9cbc37171032547698badcfe00000000000000002c0100000000000005000000020000000000000000000000000000000000000000010050c300000000000000f2fbd9dfba6f0b65707172737475767778797a7b7c7d7e7f80818283848586878a60ee6bfbe28c30ad8c9d97394947ac024802dd9177337833f6f5f74533217607aea32817a7303752e719c3b7a5636b1a802bfbc4dd5649f4f343d0d3ddfa34574581f56b2ac99a48aaf38c13d528f6aa4473b32561d2ab046ed9544d5d8df7c8ccf9a5152b4ff96f901d34b21eb6e0014b84c0c11022d685ca539f28c0b11e674682350df2962cd848119dabda58ef81c9a28ff69b33244b4d630cdb00c87b73d46b3421d891c24cfd0ab928c987515aabbbd78be2735086045b5f8e2da94dbf445a658086d63d50b73b1e666c76c4952fabf998c0c0e0"
+    },
+    {
+      "name": "dual_stack_negative_timeout",
+      "server_id": "eu-west-2/rack-07/host-3",
+      "server_key": "03b9adec577f15e8a7c77277a8150a8b7616570ebc57e3b0d0bb580981ba8932",
+      "server_key_id": "93623d08f874f891",
+      "token_nonce": "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7",
+      "client_id": "8000000000000001",
+      "protocol_id": "0000000000000001",
+      "create_timestamp": "0000000068acf900",
+      "expire_timestamp": "0000000068ad0710",
+      "timeout_seconds": "ffffffff",
+      "address_flags": "03",
+      "ipv4_address": "0a0000010100",
+      "ipv6_address": "0120b80d000000000000000000000100ffff",
+      "user_data": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "client_to_server_key": "aedc4656e3f82b7e8791279588c7f6204ed2c1bc0c17ba9779c04e3b1c9ef43c",
+      "server_to_client_key": "3c637e37b101b82c9edaa9a3b55a31a8a3bc108f133ba05e8a416b3cfb730ef0",
+      "token": "9cbc3717010000000000000000f9ac68000000001007ad6800000000ffffffff030a00000101000120b80d000000000000000000000100ffff0000000000000093623d08f874f891909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a793eea986fd2ff66fef15f7fda8f8fe4a14edbd1d28faad57dd2956f7100dbe305052808989f994d54617751aa27ef9e320a070fed0a80493838b60190aa6b12b3094daac344fa9802172389f5e7b3cc507585b6a5e10f0752176d6b071dbb0e3b48426ecd05a8853565c5a9b13c54fb0d6351627a07aa69de6b476bec80f0701f8dcf546df5948c906d3cded0e8366736c1fe68a57b5664caedc4656e3f82b7e8791279588c7f6204ed2c1bc0c17ba9779c04e3b1c9ef43c3c637e37b101b82c9edaa9a3b55a31a8a3bc108f133ba05e8a416b3cfb730ef0"
+    },
+    {
+      "name": "extreme_values_text_user_data",
+      "server_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "server_key": "cac41961b6b3402f1b43f7f08a1fc79c228d3f6a0114d05f0ee74675dcfe04ea",
+      "server_key_id": "05a6ed411de1eb4b",
+      "token_nonce": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7",
+      "client_id": "ffffffffffffffff",
+      "protocol_id": "0000000000000000",
+      "create_timestamp": "7fffffffffffffff",
+      "expire_timestamp": "ffffffffffffffff",
+      "timeout_seconds": "7fffffff",
+      "address_flags": "01",
+      "ipv4_address": "ffffffffffff",
+      "ipv6_address": "000000000000000000000000000000000000",
+      "user_data": "726f636b65746e657420636f6e6e65637420746f6b656e20766563746f722075736572206461746120726f636b65746e657420636f6e6e65637420746f6b656e",
+      "client_to_server_key": "a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0",
+      "server_to_client_key": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+      "token": "9cbc37170000000000000000ffffffffffffff7fffffffffffffffffffffff7f01ffffffffffff0000000000000000000000000000000000000000000000000005a6ed411de1eb4bb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c76813451e663b4c7f98aa6bcc797aaf53cdf32f2e1d19a040e49b39f289bd349be6b83d0c546a62ec419c249cac0b84cb5c353e402698e0d05b3e50736f750238fed86089067f1b06b514d41a63f45b4bfe92b2c20d72363914ba6675e68af907d6a2bcf292cb676ee40940bc0a807da686c4e1a14ab061b7df7801a9de6c90f09e928c68e1e4ae94863346163770ec62384184ed417b658ea1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc00102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+    }
+  ]
+}

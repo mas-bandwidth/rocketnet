@@ -3,11 +3,12 @@
     Licensed under the GNU Affero General Public License v3.0 or later, or the Más Bandwidth Source License 1.0 (MBSL-1.0). See LICENSE and MBSL.md.
 */
 
-// tools/connect_token_vectors/main.cpp -- mints the byte-stable 576-byte
-// connect token vectors of standard/vectors/connect_token_v2.json from their fixed
-// inputs, and writes them to the one path it is given:
+// tools/connect_token_vectors/main.cpp -- mints the byte-stable 312-byte
+// connect token vectors of standard/vectors/connect_token_v3.json from their
+// fixed inputs, with the server key derivations and key ids they use, and
+// writes them to the one path it is given:
 //
-//     ./bin/connect_token_vectors standard/vectors/connect_token_v2.json
+//     ./bin/connect_token_vectors standard/vectors/connect_token_v3.json
 //
 // The write goes to <path>.tmp and is renamed over <path>, so a reader never
 // sees half a file. Nothing else writes the file: the unit suite compiles the
@@ -18,13 +19,12 @@
 // for the inputs and the generator, so the tool and the check mint from one
 // source.
 //
-// rocketnet_write_connect_token seals the private block with crypto_box_seal,
-// which draws a fresh ephemeral key, so its output can never be a vector. The
-// vectors come from the test-only rocketnet_write_connect_token_deterministic:
-// the same layout, the sealed box built from a caller-given ephemeral secret
-// exactly as crypto_box_seal builds it (epk || crypto_box_easy, nonce =
-// blake2b-192(epk || server_pk)). Every key is a fixed test key from
-// sdk/rocketnet_test_vectors.h.
+// rocketnet_write_connect_token draws a fresh random token nonce, so its
+// output can never be a vector. The vectors come from the test-only
+// rocketnet_write_connect_token_deterministic: the same layout and the same
+// XChaCha20-Poly1305 seal, with a caller-given nonce. The server keys are the
+// published development key and keys derived from the published test master
+// key (sdk/rocketnet_test_vectors.h); never use any of them in a deployment.
 
 #include "rocketnet_connect_token.h"
 #include "rocketnet_test_vectors.h"
@@ -44,8 +44,9 @@
 // ---------------------------------------------------------------------------
 // the vector inputs. integers are values; addresses are their wire bytes
 // (ipv4: four octets then the port little-endian; ipv6: eight uint16 groups
-// little-endian then the port little-endian), as the signed connect data
-// carries them.
+// little-endian then the port little-endian), as the connect data carries
+// them. a vector's server key is the development key when server_id is NULL,
+// else the key derived from the test master key and server_id.
 
 struct ctv_input_t
 {
@@ -61,8 +62,22 @@ struct ctv_input_t
     int user_data_pattern;                      // see ctv_fill_user_data
     const uint8_t * client_to_server_key;
     const uint8_t * server_to_client_key;
-    const uint8_t * ephemeral_secret;
+    const char * server_id;                     // NULL: the development key
+    const uint8_t * token_nonce;
 };
+
+// the server ids of the derivation vectors, every one 1 to 64 bytes: the
+// shortest, the t6.server-key-derivation vector's own, a typical name and
+// the longest
+
+static const char * const ctv_server_ids[] = {
+    "a",
+    "server-1",
+    "eu-west-2/rack-07/host-3",
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+};
+
+static const int ctv_server_id_count = (int) ( sizeof( ctv_server_ids ) / sizeof( ctv_server_ids[0] ) );
 
 static void ctv_fill_user_data( int pattern, uint8_t * user_data )
 {
@@ -96,7 +111,8 @@ static const struct ctv_input_t ctv_inputs[] = {
         0,
         rocketnet_test_token_c2s_key,
         rocketnet_test_token_s2c_key,
-        rocketnet_test_token_vector_ephemeral_secret[0],
+        NULL,
+        rocketnet_test_token_vector_nonce[0],
     },
     // ipv6 [::1]:50000, counting user data
     {
@@ -112,7 +128,8 @@ static const struct ctv_input_t ctv_inputs[] = {
         1,
         rocketnet_test_handshake_c2s_key,
         rocketnet_test_handshake_s2c_key,
-        rocketnet_test_token_vector_ephemeral_secret[1],
+        "server-1",
+        rocketnet_test_token_vector_nonce[1],
     },
     // both families, 10.0.0.1:1 and [2001:db8::1]:65535, all-ones user data,
     // a negative timeout, which both ends refuse, to pin the int32 encoding
@@ -129,7 +146,8 @@ static const struct ctv_input_t ctv_inputs[] = {
         2,
         rocketnet_test_session_c2s_key,
         rocketnet_test_session_s2c_key,
-        rocketnet_test_token_vector_ephemeral_secret[2],
+        "eu-west-2/rack-07/host-3",
+        rocketnet_test_token_vector_nonce[2],
     },
     // extremes: every integer at its top, text user data, the token keys swapped
     {
@@ -145,7 +163,8 @@ static const struct ctv_input_t ctv_inputs[] = {
         3,
         rocketnet_test_token_s2c_key,
         rocketnet_test_token_c2s_key,
-        rocketnet_test_token_vector_ephemeral_secret[3],
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        rocketnet_test_token_vector_nonce[3],
     },
 };
 
@@ -167,21 +186,39 @@ static void ctv_fields( const struct ctv_input_t * input,
 
     memset( private_fields, 0, sizeof( *private_fields ) );
     private_fields->client_id = input->client_id;
-    private_fields->protocol_id = input->protocol_id;
-    private_fields->expire_timestamp = input->expire_timestamp;
     memcpy( private_fields->client_to_server_key, input->client_to_server_key, ROCKETNET_KEY_BYTES );
     memcpy( private_fields->server_to_client_key, input->server_to_client_key, ROCKETNET_KEY_BYTES );
     ctv_fill_user_data( input->user_data_pattern, private_fields->user_data );
 }
 
+// the vector's server key; 1 on success
+static int ctv_server_key( const struct ctv_input_t * input, uint8_t * server_key )
+{
+    if ( !input->server_id )
+    {
+        memcpy( server_key, rocketnet_test_server_key, ROCKETNET_SERVER_KEY_BYTES );
+        return 1;
+    }
+
+    return rocketnet_derive_server_key( rocketnet_test_master_key, (const uint8_t *) input->server_id,
+                                        (int) strlen( input->server_id ), server_key ) == ROCKETNET_STATUS_OK;
+}
+
 static int ctv_mint( const struct ctv_input_t * input, uint8_t * token )
 {
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    if ( !ctv_server_key( input, server_key ) )
+    {
+        return 0;
+    }
+
     struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
     ctv_fields( input, &token_fields, &private_fields );
-    return rocketnet_write_connect_token_deterministic( &token_fields, &private_fields,
-                                                        rocketnet_test_backend_secret_key,
-                                                        input->ephemeral_secret, token );
+    const int result = rocketnet_write_connect_token_deterministic( &token_fields, &private_fields, server_key,
+                                                                    input->token_nonce, token );
+    sodium_memzero( server_key, sizeof( server_key ) );
+    return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -240,22 +277,47 @@ static bool ctv_generate_json( std::string & out )
 {
     out.clear();
 
-    uint8_t backend_seed[32];
-    if ( crypto_sign_ed25519_sk_to_seed( backend_seed, rocketnet_test_backend_secret_key ) != 0 )
+    out += "{\n";
+    out += "  \"description\": \"RocketNet 312-byte connect token known answers (wire format version 3), minted by "
+           "rocketnet_write_connect_token_deterministic and regenerated only by the connect_token_vectors tool "
+           "(tools/connect_token_vectors/main.cpp). Every field but description, name and server_id is lower-case hex; "
+           "server_id is the server id's bytes as text, and an empty server_id means the published development server key. "
+           "Integers are their value as fixed-width big-endian hex (u64: 16 digits; version: 8 digits; timeout_seconds: 8 digits, "
+           "int32 two's complement). Byte fields are in wire order: ipv4_address is 4 octets then the port little-endian; "
+           "ipv6_address is 8 uint16 groups little-endian then the port little-endian. A derived server key is BLAKE2b with a "
+           "32-byte output keyed by master_key over \\\"RKTNSKEY\\\" then server_id; a server key id is the first 8 bytes of "
+           "unkeyed BLAKE2b-256 over \\\"RKTNKYID\\\" then the server key. The private block (client id, the two keys, user data) "
+           "is sealed with XChaCha20-Poly1305-IETF under server_key with token_nonce, and the associated data is connect data "
+           "bytes 0 to 71. All keys are the published test keys; never use them in a deployment.\",\n";
+    out += "  \"version\": \"" + ctv_hex_u32( ROCKETNET_WIRE_VERSION ) + "\",\n";
+    out += "  \"master_key\": \"" + ctv_hex( rocketnet_test_master_key, ROCKETNET_MASTER_KEY_BYTES ) + "\",\n";
+
+    // the derivations: each server id, the key it derives and that key's id
+
+    out += "  \"derivations\": [\n";
+
+    for ( int d = 0; d < ctv_server_id_count; d++ )
     {
-        return false;
+        uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+        if ( rocketnet_derive_server_key( rocketnet_test_master_key, (const uint8_t *) ctv_server_ids[d],
+                                          (int) strlen( ctv_server_ids[d] ), server_key ) != ROCKETNET_STATUS_OK )
+        {
+            out.clear();
+            return false;
+        }
+
+        uint8_t server_key_id[ROCKETNET_SERVER_KEY_ID_BYTES];
+        rocketnet_server_key_id( server_key_id, server_key );
+
+        out += "    {\n";
+        ctv_field( out, "server_id", ctv_server_ids[d], false );
+        ctv_field( out, "server_key", ctv_hex( server_key, ROCKETNET_SERVER_KEY_BYTES ), false );
+        ctv_field( out, "server_key_id", ctv_hex( server_key_id, ROCKETNET_SERVER_KEY_ID_BYTES ), true );
+        out += ( d + 1 < ctv_server_id_count ) ? "    },\n" : "    }\n";
+        sodium_memzero( server_key, sizeof( server_key ) );
     }
 
-    out += "{\n";
-    out += "  \"description\": \"RocketNet 576-byte connect token known answers, minted by rocketnet_write_connect_token_deterministic "
-           "and regenerated only by the connect_token_vectors tool (tools/connect_token_vectors/main.cpp). Every field but description and name is lower-case hex. Integers are their value "
-           "as fixed-width big-endian hex (u64: 16 digits; version: 8 digits; timeout_seconds: 8 digits, int32 two's complement). "
-           "Byte fields are in wire order: ipv4_address is 4 octets then the port little-endian; ipv6_address is 8 uint16 groups "
-           "little-endian then the port little-endian. The private block is sealed as crypto_box_seal does it, with ephemeral_secret as "
-           "the ephemeral X25519 secret: epk = X25519(ephemeral_secret, basepoint), nonce = BLAKE2b-192(epk || server_public_key), "
-           "sealed = epk || crypto_box_easy(private_block, nonce, server_public_key, ephemeral_secret). The token is signed with the "
-           "Ed25519 key expanded from backend_signing_seed. All keys are the published test keys; never use them in a deployment.\",\n";
-    out += "  \"version\": \"" + ctv_hex_u32( ROCKETNET_WIRE_VERSION ) + "\",\n";
+    out += "  ],\n";
     out += "  \"vectors\": [\n";
 
     for ( int v = 0; v < ctv_input_count; v++ )
@@ -264,21 +326,26 @@ static bool ctv_generate_json( std::string & out )
         uint8_t user_data[ROCKETNET_USER_DATA_BYTES];
         ctv_fill_user_data( input->user_data_pattern, user_data );
 
+        uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
         uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-        if ( ctv_mint( input, token ) != 1 )
+        if ( !ctv_server_key( input, server_key ) || ctv_mint( input, token ) != 1 )
         {
-            sodium_memzero( backend_seed, sizeof( backend_seed ) );
+            sodium_memzero( server_key, sizeof( server_key ) );
             out.clear();
             return false;
         }
+
+        uint8_t server_key_id[ROCKETNET_SERVER_KEY_ID_BYTES];
+        rocketnet_server_key_id( server_key_id, server_key );
 
         uint8_t flags = input->address_flags;
 
         out += "    {\n";
         ctv_field( out, "name", input->name, false );
-        ctv_field( out, "backend_signing_seed", ctv_hex( backend_seed, 32 ), false );
-        ctv_field( out, "server_public_key", ctv_hex( rocketnet_test_server_public_key, 32 ), false );
-        ctv_field( out, "ephemeral_secret", ctv_hex( input->ephemeral_secret, 32 ), false );
+        ctv_field( out, "server_id", input->server_id ? input->server_id : "", false );
+        ctv_field( out, "server_key", ctv_hex( server_key, ROCKETNET_SERVER_KEY_BYTES ), false );
+        ctv_field( out, "server_key_id", ctv_hex( server_key_id, ROCKETNET_SERVER_KEY_ID_BYTES ), false );
+        ctv_field( out, "token_nonce", ctv_hex( input->token_nonce, ROCKETNET_TOKEN_NONCE_BYTES ), false );
         ctv_field( out, "client_id", ctv_hex_u64( input->client_id ), false );
         ctv_field( out, "protocol_id", ctv_hex_u64( input->protocol_id ), false );
         ctv_field( out, "create_timestamp", ctv_hex_u64( input->create_timestamp ), false );
@@ -292,11 +359,11 @@ static bool ctv_generate_json( std::string & out )
         ctv_field( out, "server_to_client_key", ctv_hex( input->server_to_client_key, 32 ), false );
         ctv_field( out, "token", ctv_hex( token, ROCKETNET_CONNECT_TOKEN_BYTES ), true );
         out += ( v + 1 < ctv_input_count ) ? "    },\n" : "    }\n";
+        sodium_memzero( server_key, sizeof( server_key ) );
     }
 
     out += "  ]\n";
     out += "}\n";
-    sodium_memzero( backend_seed, sizeof( backend_seed ) );
 
     return true;
 }
@@ -315,7 +382,7 @@ int main( int argc, char ** argv )
     if ( argc != 2 || argv[1][0] == '\0' )
     {
         fprintf( stderr, "usage: connect_token_vectors <output path>\n"
-                         "writes the connect token known-answer vectors (standard/vectors/connect_token_v2.json) to <output path>\n" );
+                         "writes the connect token known-answer vectors (standard/vectors/connect_token_v3.json) to <output path>\n" );
         return 2;
     }
 
