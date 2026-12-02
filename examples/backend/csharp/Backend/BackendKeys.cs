@@ -6,29 +6,26 @@
 using System;
 using System.IO;
 using System.Security.Cryptography;
-using Sodium;
 
 namespace RocketNet.Backend
 {
     internal static class BackendKeys
     {
-        // The entropy callback lets the unit fixture supply a known signing seed.
+        // --keygen: one fresh 32 byte master key, as the one environment
+        // assignment the backend reads. Every server key is derived from it
+        // (docs/KEYS.md, flow 1). The entropy callback lets the unit fixture
+        // supply a known key.
         public static void Write( TextWriter output, Action<byte[]> random )
         {
-            byte[] seed = new byte[32];
-            byte[] privateKey = Array.Empty<byte>();
+            byte[] masterKey = new byte[ConnectToken.KeyBytes];
             try
             {
-                random( seed );
-                var pair = PublicKeyAuth.GenerateKeyPair( seed );
-                privateKey = pair.PrivateKey;
-                output.WriteLine( $"ROCKETNET_SERVER_BACKEND_PUBLIC_KEY={Convert.ToBase64String( pair.PublicKey )}" );
-                output.WriteLine( $"ROCKETNET_BACKEND_PRIVATE_KEY={Convert.ToBase64String( privateKey )}" );
+                random( masterKey );
+                output.WriteLine( $"ROCKETNET_BACKEND_MASTER_KEY={Convert.ToBase64String( masterKey )}" );
             }
             finally
             {
-                CryptographicOperations.ZeroMemory( seed );
-                CryptographicOperations.ZeroMemory( privateKey );
+                CryptographicOperations.ZeroMemory( masterKey );
             }
         }
     }
