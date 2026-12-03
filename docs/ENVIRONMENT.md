@@ -266,11 +266,3 @@ include:
   `ROCKETNET_SERVER_MAX_MESSAGE_BYTES`, set the matching client field to the
   same value. Local send buffers, queues, and rates may differ; each endpoint
   must still satisfy its own cross-field constraints.
-
-## Tools
-
-The SDK never reads these; the tools beside it do.
-
-| Variable | Read by | Meaning |
-| --- | --- | --- |
-| `ROCKETNET_MASTER_KEY` | `keygen derive <server-id>` (`tools/keygen.cpp`) | The master key, base64 of its 32 bytes (`ROCKETNET_MASTER_KEY_BYTES`). `keygen derive` prints the server key derived from it for that server id ([docs/KEYS.md](KEYS.md)). Unset, empty or not 32 bytes of base64 is refused with one error line and exit 1. |

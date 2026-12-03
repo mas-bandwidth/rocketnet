@@ -1625,12 +1625,9 @@ void rocketnet_test_connect_token_refusals()
 
     // a failed open writes nothing
 
-    uint8_t opened_bytes[sizeof( opened )];
-    memcpy( opened_bytes, &opened, sizeof( opened ) );
-    for ( int i = 0; i < (int) sizeof( opened ); i++ )
-    {
-        rocketnet_check( opened_bytes[i] == 0x5A );
-    }
+    struct rocketnet_connect_token_private_t untouched;
+    memset( &untouched, 0x5A, sizeof( untouched ) );
+    rocketnet_check( memcmp( &opened, &untouched, sizeof( opened ) ) == 0 );
 
     // the token identifier changes when any byte of the connect data changes
 
