@@ -168,7 +168,7 @@ static void test_send_room_query_public_api_client_and_server()
 
         char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
         check( rn_test_production_token_string( server_key, SEND_ROOM_PROTOCOL, addresses, 1,
-                                            (uint64_t) ( 0x51 + i ), 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+                                                (uint64_t) ( 0x51 + i ), 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
         check( rocketnet_client_connect( clients[i], token ) == ROCKETNET_STATUS_OK );
 
         // connecting: dropped like the start, so no room
@@ -447,7 +447,7 @@ static void test_conditions_public_api_client_and_server()
 
         char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
         check( rn_test_production_token_string( server_key, SEND_ROOM_PROTOCOL, addresses, 1,
-                                            (uint64_t) ( 0x61 + i ), 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+                                                (uint64_t) ( 0x61 + i ), 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
         check( rocketnet_client_connect( clients[i], token ) == ROCKETNET_STATUS_OK );
     }
 
@@ -728,7 +728,7 @@ static void test_conditions_values_follow_a_dark_remote_endpoint()
 
         char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
         check( rn_test_production_token_string( server_key, SEND_ROOM_PROTOCOL, addresses, 1,
-                                            (uint64_t) ( 0x71 + i ), 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+                                                (uint64_t) ( 0x71 + i ), 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
         check( rocketnet_client_connect( clients[i], token ) == ROCKETNET_STATUS_OK );
     }
 
@@ -1042,7 +1042,7 @@ static void refuse_world_connect( refuse_world_t * w, int i )
     const char * addresses[] = { w->address };
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
     check( rn_test_production_token_string( w->server_key, SEND_ROOM_PROTOCOL, addresses, 1,
-                                        (uint64_t) ( 0x91 + i ), 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+                                            (uint64_t) ( 0x91 + i ), 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
     check( rocketnet_client_connect( w->clients[i], token ) == ROCKETNET_STATUS_OK );
 }
 
@@ -2563,7 +2563,7 @@ static void test_send_room_skip_defer_drain_retry_and_preflight_race()
 
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
     check( rn_test_production_token_string( server_key, SEND_ROOM_PROTOCOL, addresses, 1,
-                                        (uint64_t) 0x77, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+                                            (uint64_t) 0x77, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
     check( rocketnet_client_connect( client, token ) == ROCKETNET_STATUS_OK );
 
     rocketnet_client_t * clients[] = { client };

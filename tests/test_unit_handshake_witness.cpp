@@ -1096,7 +1096,7 @@ static void test_claim_written_only_after_the_token_opens()
     // the first address holds a live claim on the token
 
     const uint8_t * connect_data = request + ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES +
-                                  ROCKETNET_CONNECTION_SALT_BYTES + ROCKETNET_KEY_BYTES;
+                                   ROCKETNET_CONNECTION_SALT_BYTES + ROCKETNET_KEY_BYTES;
     uint8_t identifier[ROCKETNET_TOKEN_IDENTIFIER_BYTES];
     rocketnet_connect_token_identifier( identifier, connect_data );
     rocketnet_unit_check( rocketnet_used_token_history_claim_record( test.server.used_token_history, identifier, &test.client_address,

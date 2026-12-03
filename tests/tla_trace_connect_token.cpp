@@ -277,7 +277,8 @@ static bool ct_mint( ct_walk_t & walk, tla_random_t & random, int s, int f, ct_s
 
     struct rocketnet_connect_data_t written;
     rocketnet_read_connect_data( &written, token );
-    const int ver = written.version == ROCKETNET_WIRE_VERSION ? 3 : written.version == CT_VERSION_2 ? 2 : -1;
+    const int ver = written.version == ROCKETNET_WIRE_VERSION ? 3 : written.version == CT_VERSION_2 ? 2
+                                                                                                    : -1;
     const int kid = ct_server_of_key_id( walk, written.server_key_id );
     const uint64_t expire = written.expire_timestamp;
     int written_f = -1;
@@ -437,7 +438,7 @@ static int trace_connect_token( uint64_t seed, int steps, const char * out )
             }
         }
         const int pick = ( !fresh.empty() && random.below( 4 ) != 0 ) ? fresh[(size_t) random.below( (int) fresh.size() )]
-                                                                       : random.below( (int) walk.wire.size() );
+                                                                      : random.below( (int) walk.wire.size() );
         const ct_seal_t seal = walk.wire[(size_t) pick];
 
         ct_token_t token;

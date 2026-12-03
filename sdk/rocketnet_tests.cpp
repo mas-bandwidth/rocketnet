@@ -1627,7 +1627,7 @@ void rocketnet_test_connect_token_refusals()
 
     for ( int i = 0; i < (int) sizeof( opened ); i++ )
     {
-        rocketnet_check( ( (const uint8_t*) &opened )[i] == 0x5A );
+        rocketnet_check( ( (const uint8_t *) &opened )[i] == 0x5A );
     }
 
     // the token identifier changes when any byte of the connect data changes

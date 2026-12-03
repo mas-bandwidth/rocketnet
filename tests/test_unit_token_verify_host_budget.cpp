@@ -32,7 +32,7 @@ static void test_token_verify_budget_tracks_hosts()
         rocketnet_unit_check( rocketnet_address_parse( &other, family ? "[2001:db8::8]:20000" : "198.51.100.8:20000" ) );
         rocketnet_unit_check( rocketnet_token_verify_budget_allow( &budget, &other, 1000 ) );
         rocketnet_unit_check( rocketnet_token_verify_budget_allow( &budget, &source,
-                                                                       1000 + ROCKETNET_TOKEN_VERIFY_FAILURE_WINDOW_SECONDS ) );
+                                                                   1000 + ROCKETNET_TOKEN_VERIFY_FAILURE_WINDOW_SECONDS ) );
     }
 }
 

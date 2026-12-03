@@ -145,13 +145,13 @@ static void fuzz_connect_data_layout( const uint8_t * data, size_t size )
     rocketnet_write_connect_data( &fields, rewritten );
     const size_t after_pad = ROCKETNET_CONNECT_DATA_OFFSET_PAD + ROCKETNET_CONNECT_DATA_PAD_BYTES;
     rocketnet_fuzz_require( memcmp( rewritten, connect_data, ROCKETNET_CONNECT_DATA_OFFSET_PAD ) == 0 &&
-                            memcmp( rewritten + after_pad, connect_data + after_pad, ROCKETNET_CONNECT_DATA_BYTES - after_pad ) == 0,
+                                memcmp( rewritten + after_pad, connect_data + after_pad, ROCKETNET_CONNECT_DATA_BYTES - after_pad ) == 0,
                             "connect data write(read) reproduces its fields" );
     rocketnet_fuzz_require( fuzz_all_zero( rewritten + ROCKETNET_CONNECT_DATA_OFFSET_PAD, ROCKETNET_CONNECT_DATA_PAD_BYTES ),
                             "connect data writer zero-fills its pad" );
     rocketnet_fuzz_require( rocketnet_connect_data_pad_is_zero( rewritten ) != 0, "the pad check reads the writer's pad as zero" );
     rocketnet_fuzz_require( ( rocketnet_connect_data_pad_is_zero( connect_data ) != 0 ) ==
-                            fuzz_all_zero( connect_data + ROCKETNET_CONNECT_DATA_OFFSET_PAD, ROCKETNET_CONNECT_DATA_PAD_BYTES ),
+                                fuzz_all_zero( connect_data + ROCKETNET_CONNECT_DATA_OFFSET_PAD, ROCKETNET_CONNECT_DATA_PAD_BYTES ),
                             "the pad check is exactly the pad bytes being zero" );
 }
 
