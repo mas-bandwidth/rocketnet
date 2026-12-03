@@ -37,6 +37,13 @@ A counter only summed, subtracted, printed, allowed in a list or looped over
 with every index is not observed: that test does not say which value it
 expects of that counter.
 
+A RETIRED counter keeps its index in the ABI and reads zero forever: the
+protocol no longer has the event it counted (connect token v3 has no
+signature, and no public field copied into the sealed block). Nothing can
+drive it, so it is not judged as observed; instead no library source outside
+sdk/rocketnet_counters.h may name it (nothing in the library counts it), and
+a test that observes it moving fails, since a retired counter never moves.
+
 The counters no test observes today are OWED, each a named gap in
 TESTS-MUTATION-GAPS.md. The list is a ratchet: a counter not observed and not
 owed fails (a new counter without a test), and an owed counter a test now
@@ -93,6 +100,18 @@ OWED = {
                                                   "the client's delivery batch filling within one update; checked only == 0 "
                                                   "(roadmap client-acked-batch-full-test)"),
 }
+
+# Counter -> why it is retired. Each keeps its index and reads zero
+# (sdk/rocketnet_counters.h marks it RETIRED); the list grows only when the
+# protocol drops the event a counter counted.
+RETIRED = {
+    "ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY":
+        "connect token v3 (TRANSPORT.md t18): the token carries no signature",
+    "ROCKETNET_COUNTER_CONNECTION_REQUEST_SEALED_MISMATCH":
+        "connect token v3 (TRANSPORT.md t18): the sealed block carries no copy of a public field",
+}
+# the library sources that name every counter as data, not as a count
+RETIRED_NAMED_BY = ("rocketnet_counters.h", "rocketnet_tests.cpp")
 
 # The rows a builtin transport's receive_drop_totals (sdk/rocketnet_driver_builtin.cpp)
 # does not feed yet, though that transport drops for the reason: (counter,
@@ -606,7 +625,27 @@ FAMILY_PLATFORMS = {
 }
 
 
-def check(root, owed, builds, platform):
+def retired_problems(root, counters, retired, seen):
+    problems = []
+    library = [p for p in sorted((root / "sdk").glob("*.h")) + sorted((root / "sdk").glob("*.cpp"))
+               if p.name not in RETIRED_NAMED_BY]
+    for name in sorted(retired):
+        if name not in counters:
+            problems.append("RETIRED names %s, which is no library counter" % name)
+            continue
+        if name in seen:
+            problems.append("%s is RETIRED, yet %s observes it moving: a retired counter never moves" % (name, seen[name]))
+        pattern = re.compile(r"\b%s\b" % re.escape(name))
+        for path in library:
+            if pattern.search(code_only(path.read_text(errors="replace"))):
+                problems.append("%s is RETIRED, yet sdk/%s names it: nothing in the library counts a retired counter"
+                                % (name, path.name))
+    return problems
+
+
+def check(root, owed, builds, platform, retired=None):
+    if retired is None:
+        retired = RETIRED
     counters, problems = library_counters(root)
     for family in sorted(set(counters.values()) - set(FAMILY_PLATFORMS)):
         problems.append("counter family in %s has no platform in FAMILY_PLATFORMS" % family)
@@ -616,7 +655,8 @@ def check(root, owed, builds, platform):
     scope = {n: f for n, f in counters.items() if platform in FAMILY_PLATFORMS.get(f, ())}
     seen = observed(root, scope, tests, dev)
     owed_here = {n for n, (platforms, _) in owed.items() if platform in platforms}
-    for name in sorted(scope):
+    problems.extend(retired_problems(root, counters, retired, seen))
+    for name in sorted(set(scope) - set(retired)):
         if name in seen and name in owed_here:
             problems.append("%s is observed by %s on %s: drop %s from its OWED row (the list only shrinks)"
                             % (name, seen[name], platform, platform))
@@ -660,9 +700,9 @@ def self_test():
 
     cases = [0]
 
-    def run(name, d, owed, want_problems, platform="linux"):
+    def run(name, d, owed, want_problems, platform="linux", retired=None):
         cases[0] += 1
-        _, _, _, problems = check(d.resolve(), owed, [d / "build"], platform)
+        _, _, _, problems = check(d.resolve(), owed, [d / "build"], platform, retired if retired is not None else {})
         got = bool(problems)
         if got != want_problems:
             failures.append("%s: problems=%s" % (name, problems))
@@ -682,6 +722,15 @@ def self_test():
         {"ROCKETNET_COUNTER_BETA": (("windows",), "gap")}, True)
     run("owed but observed: ratchet", tree(test_text=both), {"ROCKETNET_COUNTER_BETA": gap}, True)
     run("owed names no counter", tree(test_text=both), {"ROCKETNET_COUNTER_GAMMA": gap}, True)
+    gone = {"ROCKETNET_COUNTER_BETA": "the event is gone"}
+    unmoved = both.replace("check( beta == 2 );", "check( beta == 0 );")
+    run("retired, checked only as never moved", tree(test_text=unmoved), {}, False, retired=gone)
+    run("retired, never named by a test", tree(test_text=both.replace("check( beta == 2 );", "")), {}, False, retired=gone)
+    run("retired, yet a test observes it moving", tree(test_text=both), {}, True, retired=gone)
+    run("retired, yet the library counts it",
+        tree(sdk_extra="void count( uint64_t * c ) { c[ROCKETNET_COUNTER_BETA]++; }\n", test_text=unmoved), {}, True, retired=gone)
+    run("retired names no counter", tree(test_text=both), {}, True, retired={"ROCKETNET_COUNTER_GAMMA": "gone"})
+    run("not retired: the same unmoved check still fails", tree(test_text=unmoved), {}, True)
     support = "void beta_case() { check( c->values[ROCKETNET_COUNTER_BETA] == 1 ); }\n"
     run("a test source outside tests/, compiled into a test binary, observes",
         tree(test_text=both.replace("check( beta == 2 );", "")), {}, False)
