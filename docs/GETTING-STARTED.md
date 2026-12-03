@@ -116,7 +116,7 @@ Observe the expected state or message within a bounded deadline.
 Here is the receive portion of the hello example. The `batch` variable is
 declared earlier in its frame loop; the returned data is used before the next call.
 
-From [examples/hello.c](../examples/hello.c), lines 202 to 208:
+From [examples/hello.c](../examples/hello.c), lines 199 to 205:
 
 ```c
             while ( ( batch = rocketnet_server_receive_messages( server ) ) != NULL )
@@ -131,7 +131,7 @@ From [examples/hello.c](../examples/hello.c), lines 202 to 208:
 The sender waits for `CONNECTED`, then checks available room and the actual
 reservation. This fragment is inside that connected-state check:
 
-From [examples/hello.c](../examples/hello.c), lines 215 to 226:
+From [examples/hello.c](../examples/hello.c), lines 212 to 223:
 
 ```c
 

@@ -215,7 +215,7 @@ static void reasons_pair_connect( reasons_pair_t * pair, int reliable_message_ti
     const uint64_t create_timestamp = rocketnet_functional_token_timestamp( 0, reasons_now( pair ) );
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
     reasons_check( rn_test_production_token_string( server_key, reasons_protocol_id, server_addresses, 1, 1,
-                                                create_timestamp, create_timestamp + 30, timeout_seconds, NULL, token ) == ROCKETNET_STATUS_OK );
+                                                    create_timestamp, create_timestamp + 30, timeout_seconds, NULL, token ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_client_config_t client_config;
     reasons_check( rocketnet_client_default_config( &client_config ) == ROCKETNET_STATUS_OK );

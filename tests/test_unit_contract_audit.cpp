@@ -2100,9 +2100,9 @@ static void test_witness_server_mapping_ratio_and_verify_budget_decay()
     }
     check( rocketnet_token_verify_budget_allow( &budget, &srv.client_address, 1000 ) == 0 );
     check( rocketnet_token_verify_budget_allow( &budget, &srv.client_address,
-                                                    1000 + ROCKETNET_TOKEN_VERIFY_FAILURE_WINDOW_SECONDS - 1 ) == 0 );
+                                                1000 + ROCKETNET_TOKEN_VERIFY_FAILURE_WINDOW_SECONDS - 1 ) == 0 );
     check( rocketnet_token_verify_budget_allow( &budget, &srv.client_address,
-                                                    1000 + ROCKETNET_TOKEN_VERIFY_FAILURE_WINDOW_SECONDS ) == 1 );
+                                                1000 + ROCKETNET_TOKEN_VERIFY_FAILURE_WINDOW_SECONDS ) == 1 );
 
     witness_server_teardown( &srv );
 }

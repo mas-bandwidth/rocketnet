@@ -102,7 +102,7 @@ static void run_unreliable_exhaust_case( enum rocketnet_reliability_t probe_reli
 
         char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
         check( rn_test_production_token_string( server_key, UNRELIABLE_EXHAUST_PROTOCOL, addresses, 1,
-                                            (uint64_t) ( 0x81 + i ), 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+                                                (uint64_t) ( 0x81 + i ), 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
         check( rocketnet_client_connect( clients[i], token ) == ROCKETNET_STATUS_OK );
     }
 

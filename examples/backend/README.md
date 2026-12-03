@@ -295,7 +295,7 @@ address is hardcoded in source control.
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
-| `ROCKETNET_BACKEND_MASTER_KEY` | The backend's 32-byte master key, base64, printed by `--keygen` or `./bin/keygen`. Each server's key is derived from it and the server's id; give each server its derived key (`./bin/keygen derive <server-id>`) as `ROCKETNET_SERVER_SERVER_KEY`. | none: the backend refuses to start unless `ROCKETNET_BACKEND_DEVELOPMENT=1` |
+| `ROCKETNET_BACKEND_MASTER_KEY` | The backend's 32-byte master key, base64, printed by `--keygen` or `./bin/keygen`. Each server's key is derived from it and the server's id; give each server its derived key (`./bin/keygen derive <server-id>`, which reads the master key from `ROCKETNET_MASTER_KEY`) as `ROCKETNET_SERVER_SERVER_KEY`. | none: the backend refuses to start unless `ROCKETNET_BACKEND_DEVELOPMENT=1` |
 | `ROCKETNET_BACKEND_DEVELOPMENT` | `1` turns on **development mode** (`0` or unset leaves it off; anything else is refused): servers may register their own keys over the unauthenticated route, and with no master key every token is sealed under the published development server key (refused by `ROCKETNET_DEV=0` servers). Never deploy it. | off |
 | `ROCKETNET_BACKEND_SERVER_ID` | Optional initial server's id, 1 to 64 bytes, as `example_backend_server` prints it. When set, the HTTP service registers that server under this id; required for `--mint`. | none |
 | `ROCKETNET_BACKEND_SERVER_ADDRESSES` | Optional initial server's UDP address(es): `a.b.c.d:port`, `[ipv6]:port`, or one of each separated by a comma. | `127.0.0.1:40000` when `ROCKETNET_BACKEND_SERVER_ID` is set |

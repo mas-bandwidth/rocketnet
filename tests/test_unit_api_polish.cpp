@@ -464,7 +464,7 @@ static void test_api_polish_client_index_is_minus_one_until_connected()
     const char * addresses[] = { address };
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
     check( rn_test_production_token_string( server_key, API_POLISH_INDEX_PROTOCOL, addresses, 1,
-                                        0x1D, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+                                            0x1D, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_client_config_t client_config;
     check( rocketnet_client_default_config( &client_config ) == ROCKETNET_STATUS_OK );
@@ -584,7 +584,7 @@ static void test_api_polish_negative_first_update_time_is_misuse()
     const char * addresses[] = { address };
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
     check( rn_test_production_token_string( server_key, API_POLISH_INDEX_PROTOCOL, addresses, 1,
-                                        0x3E, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+                                            0x3E, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_client_config_t client_config;
     check( rocketnet_client_default_config( &client_config ) == ROCKETNET_STATUS_OK );

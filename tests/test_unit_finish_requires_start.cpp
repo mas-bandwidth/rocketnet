@@ -201,7 +201,7 @@ static void finish_world_token( const finish_world_t * world, uint64_t client_id
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( world->server ) );
     const char * addresses[] = { address };
     check( rn_test_production_token_string( world->server_key, FINISH_REQUIRES_START_PROTOCOL, addresses, 1, client_id,
-                                        1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+                                            1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
 }
 
 static void finish_world_connect( finish_world_t * world, int client_slot, uint64_t client_id )

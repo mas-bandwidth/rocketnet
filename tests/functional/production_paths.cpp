@@ -240,8 +240,8 @@ static void paths_client_connect( paths_world_t * world, int i, const char * tra
     const uint64_t create_timestamp = rocketnet_functional_token_timestamp( 0, paths_now( world ) );
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
     paths_check( rn_test_production_token_string( world->server_key, paths_protocol_id, addresses,
-                                              world->two_families && !one_family ? 2 : 1, client_id, create_timestamp, create_timestamp + 30, paths_token_timeout_seconds,
-                                              NULL, token ) == ROCKETNET_STATUS_OK );
+                                                  world->two_families && !one_family ? 2 : 1, client_id, create_timestamp, create_timestamp + 30, paths_token_timeout_seconds,
+                                                  NULL, token ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_client_config_t client_config;
     paths_check( rocketnet_client_default_config( &client_config ) == ROCKETNET_STATUS_OK );

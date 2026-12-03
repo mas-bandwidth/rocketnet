@@ -383,7 +383,7 @@ static void receive_latency_run( const struct receive_latency_row_t * row )
         const uint64_t create_timestamp = rocketnet_functional_token_timestamp( 0, rocketnet_time() );
         char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
         receive_latency_check( rn_test_production_token_string( server_key, RECEIVE_LATENCY_PROTOCOL_ID, server_addresses, 1, (uint64_t) c + 1,
-                                                            create_timestamp, create_timestamp + 120, 10, NULL, token ) == ROCKETNET_STATUS_OK,
+                                                                create_timestamp, create_timestamp + 120, 10, NULL, token ) == ROCKETNET_STATUS_OK,
                                name, "connect token" );
         clients[c] = rocketnet_client_create( NULL, &client_config, &status );
         receive_latency_check( clients[c] && status == ROCKETNET_STATUS_OK, name, "client create" );

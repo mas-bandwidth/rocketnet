@@ -195,8 +195,8 @@ static void session_mint_token( const uint8_t * server_key, rocketnet_server_t *
     const char * addresses[] = { ipv4_address };
     const uint64_t timestamp = rocketnet_functional_token_timestamp( 0, rocketnet_platform_time() );
     session_check( rn_test_production_token_string( server_key, SESSION_ISO_PROTOCOL_ID,
-                                                addresses, 1, client_id, timestamp, timestamp + 30ULL,
-                                                SESSION_TOKEN_TIMEOUT_SECONDS, NULL, token ) == ROCKETNET_STATUS_OK );
+                                                    addresses, 1, client_id, timestamp, timestamp + 30ULL,
+                                                    SESSION_TOKEN_TIMEOUT_SECONDS, NULL, token ) == ROCKETNET_STATUS_OK );
 }
 
 static void session_wait_client_disconnected( rocketnet_client_t * client, rocketnet_server_t * server_a, rocketnet_server_t * server_b, double wall_start )

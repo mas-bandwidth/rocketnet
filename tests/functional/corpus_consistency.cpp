@@ -253,7 +253,7 @@ static pcapng_outcome_t pcapng_connect_request( const uint8_t * packet, int byte
     // ephemeral public key (32), connect data (248)
 
     const uint8_t * connect_data = packet + ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES +
-                                          ROCKETNET_CONNECTION_SALT_BYTES + ROCKETNET_KEY_BYTES;
+                                   ROCKETNET_CONNECTION_SALT_BYTES + ROCKETNET_KEY_BYTES;
 
     {
         const uint8_t * p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_VERSION;
