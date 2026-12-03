@@ -36,8 +36,13 @@ server each token is for. A server holds only its own key, so a compromised
 server can mint tokens only for itself.
 
 The handshake still runs an ephemeral X25519 exchange for forward secrecy,
-but the session keys are keyed by the token keys, which only the server key
-opens: a break of X25519 alone opens no recorded session.
+and the session keys are keyed by the token keys. The server reads the token
+keys from the sealed block, which only the server key opens, but the client
+receives them in plain text inside its connect token v3, over the title's own
+TLS from the backend. So a recorded session is only as safe as the channel
+that delivered the connect token v3: if that TLS uses only X25519, a recording
+of both could still be opened by a curve break. Serve connect token v3 to
+clients over TLS 1.3 with X25519MLKEM768 too.
 
 ## Generating keys
 
