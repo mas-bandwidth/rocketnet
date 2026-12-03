@@ -383,9 +383,9 @@ static void fuzz_raw_sealed( const uint8_t * data, size_t size )
 
     struct rocketnet_connect_token_private_t opened;
     rocketnet_fuzz_require( rocketnet_open_connect_token( &opened, connect_data, rocketnet_dev_server_key ) != 0, "a sealed block opens under its key" );
-    struct rocketnet_connect_token_private_t sealed;
-    rocketnet_read_connect_token_private( &sealed, block );
-    rocketnet_fuzz_require( memcmp( &opened, &sealed, sizeof( sealed ) ) == 0, "the open yields the block sealed" );
+    struct rocketnet_connect_token_private_t sealed_block;
+    rocketnet_read_connect_token_private( &sealed_block, block );
+    rocketnet_fuzz_require( memcmp( &opened, &sealed_block, sizeof( sealed_block ) ) == 0, "the open yields the block sealed" );
     rocketnet_fuzz_require( rocketnet_open_connect_token( &opened, connect_data, rocketnet_test_other_server_key ) == 0, "a sealed block does not open under another key" );
 
     struct fuzz_server_t server;

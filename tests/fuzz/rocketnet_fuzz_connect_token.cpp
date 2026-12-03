@@ -548,7 +548,7 @@ static size_t rocketnet_fuzz_connect_build_seed( int kind, uint8_t * output, siz
         {
             // a flip in the clear client-to-server key, past the connect data
             const int clear_offset = ROCKETNET_CONNECT_DATA_BYTES + 8;
-            output[size++] = (uint8_t) clear_offset;
+            output[size++] = (uint8_t) ( clear_offset & 0xFF );
             output[size++] = (uint8_t) ( clear_offset >> 8 );
             output[size++] = 0x01;
         }
