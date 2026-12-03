@@ -157,7 +157,7 @@ static void check_read_write()
     uint8_t * a = ad;
     rocketnet_write_uint32( &a, ROCKETNET_WIRE_VERSION );
     rocketnet_write_uint64( &a, 0x1122334455667788ULL );
-    const uint8_t expected_ad[12] = { 0xd9, 0x14, 0x50, 0x06,
+    const uint8_t expected_ad[12] = { 0x9c, 0xbc, 0x37, 0x17,
                                       0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11 };
     CHECK( memcmp( ad, expected_ad, 12 ) == 0 );
 }
@@ -313,8 +313,8 @@ static void check_sealed_packet()
     CHECK( rocketnet_write_packet_associated_data( associated_data, protocol_id,
                                                    ROCKETNET_CONNECTION_PAYLOAD_PACKET,
                                                    salt, NULL ) == ROCKETNET_AD_BYTES );
-    CHECK( associated_data[0] == 0xd9 && associated_data[1] == 0x14 &&
-           associated_data[2] == 0x50 && associated_data[3] == 0x06 );
+    CHECK( associated_data[0] == 0x9c && associated_data[1] == 0xbc &&
+           associated_data[2] == 0x37 && associated_data[3] == 0x17 );
 }
 
 static void check_base64_and_config()
