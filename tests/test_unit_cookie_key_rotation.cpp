@@ -37,25 +37,22 @@ struct rocketnet_rotation_server_t
     struct rocketnet_address_t client_address;
 };
 
-static void rocketnet_rotation_fill_vector_fields( struct rocketnet_signed_connect_data_t * signed_fields,
+static void rocketnet_rotation_fill_vector_fields( struct rocketnet_connect_data_t * token_fields,
                                                    struct rocketnet_connect_token_private_t * private_fields,
                                                    uint64_t client_id )
 {
-    memset( signed_fields, 0, sizeof( *signed_fields ) );
-    signed_fields->version = ROCKETNET_WIRE_VERSION;
-    signed_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields->create_timestamp = ROCKETNET_TEST_CREATE_TS;
-    signed_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
-    signed_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
-    signed_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    memset( token_fields, 0, sizeof( *token_fields ) );
+    token_fields->version = ROCKETNET_WIRE_VERSION;
+    token_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields->create_timestamp = ROCKETNET_TEST_CREATE_TS;
+    token_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
+    token_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
+    token_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
     const uint8_t server_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };
-    memcpy( signed_fields->ipv4_address, server_address, 6 );
-    memcpy( signed_fields->server_public_key, rocketnet_test_server_public_key, 32 );
+    memcpy( token_fields->ipv4_address, server_address, 6 );
 
     memset( private_fields, 0, sizeof( *private_fields ) );
     private_fields->client_id = client_id;
-    private_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields->client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields->server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 }
@@ -69,9 +66,8 @@ static void rocketnet_rotation_server_setup( struct rocketnet_rotation_server_t 
 
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     memcpy( server->packet_filter, tag, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( server->backend_public_key, rocketnet_test_backend_public_key, 32 );
-    memcpy( server->server_public_key, rocketnet_test_server_public_key, 32 );
-    memcpy( server->server_secret_key, rocketnet_test_server_secret_key, 32 );
+    memcpy( server->server_key, rocketnet_test_server_key, 32 );
+    memcpy( server->server_key_id, rocketnet_test_server_key_id, 8 );
     rocketnet_unit_check( rocketnet_address_parse( &server->advertised_ipv4, "203.0.113.10:40000" ) );
     memcpy( server->cookie_key, rocketnet_test_cookie_key, ROCKETNET_COOKIE_KEY_BYTES );
     server->cookie_lifetime_seconds = 3;
@@ -108,12 +104,12 @@ static void rocketnet_rotation_build_request_with_key( struct rocketnet_rotation
                                                        uint64_t client_id,
                                                        const uint8_t * cookie_key )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    rocketnet_rotation_fill_vector_fields( &signed_fields, &private_fields, client_id );
+    rocketnet_rotation_fill_vector_fields( &token_fields, &private_fields, client_id );
 
     uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
-    rocketnet_unit_check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+    rocketnet_unit_check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 
     struct rocketnet_connect_token_t token;
     rocketnet_read_connect_token( &token, token_data );
@@ -130,7 +126,7 @@ static void rocketnet_rotation_build_request_with_key( struct rocketnet_rotation
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, return_cookie, rocketnet_test_salt,
                                                rocketnet_test_client_eph_public,
-                                               token.signed_connect_data, token.signature );
+                                               token.connect_data );
 }
 
 static int rocketnet_rotation_process_at( struct rocketnet_rotation_server_t * test,
@@ -160,12 +156,12 @@ static void rocketnet_rotation_clear_mapping( struct rocketnet_rotation_server_t
 
 static void rocketnet_rotation_build_request_no_cookie( uint8_t * request, uint64_t client_id )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    rocketnet_rotation_fill_vector_fields( &signed_fields, &private_fields, client_id );
+    rocketnet_rotation_fill_vector_fields( &token_fields, &private_fields, client_id );
 
     uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
-    rocketnet_unit_check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+    rocketnet_unit_check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 
     struct rocketnet_connect_token_t token;
     rocketnet_read_connect_token( &token, token_data );
@@ -173,7 +169,7 @@ static void rocketnet_rotation_build_request_no_cookie( uint8_t * request, uint6
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, NULL, rocketnet_test_salt,
                                                rocketnet_test_client_eph_public,
-                                               token.signed_connect_data, token.signature );
+                                               token.connect_data );
 }
 
 static void rocketnet_rotation_set_client_address( struct rocketnet_rotation_server_t * test, int i )
@@ -457,12 +453,12 @@ static void test_cookie_rotation_receive_after_stall_rejects_outgoing_key()
 // The handshake work budget is per update: it reopens at the top of
 // rocketnet_server_protocol_update (sdk/rocketnet_server_protocol.cpp,
 // rocketnet_server_protocol_update) and is spent only by a request that
-// reaches the signature verify (the check under "the handshake work budget"
+// reaches the token open (the check under "the handshake work budget"
 // in rocketnet_server_protocol_process_connection_request).
 
 // Spend the whole handshake budget of one update: each of budget requests,
 // from its own address with a fresh cookie, is answered with a challenge (it
-// passed the signature verify, so it spent budget; a request refused on any
+// passed the token open, so it spent budget; a request refused on any
 // earlier rung would not), and the next one is refused for budget alone. The
 // table has room for every half-open mapping, since a full table refuses
 // before the verify.

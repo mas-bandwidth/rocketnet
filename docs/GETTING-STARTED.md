@@ -58,7 +58,7 @@ In one terminal, run:
 Start the client in the next step within 30 seconds; this example has a bounded
 run and exits if no client arrives. The server
 binds UDP port 40000 and writes `client_server.keys` in its working directory.
-This file contains its public address and public key, not its secret key.
+This file contains only its address; the server key is the published development key.
 The client must run from the same directory. On Windows use
 `.\bin\Release\example_client_server_server.exe`.
 
@@ -85,7 +85,7 @@ server's echo, disconnects, and prints `PASS`. The server also prints `PASS`
 after serving the client and cleaning up. Both exit nonzero on failure.
 
 A connect token is an opaque credential. A production client gets it from
-your backend; it never holds the backend signing secret. Read [Sessions](SESSION.md)
+your backend; it never holds a server key or the master key. Read [Sessions](SESSION.md)
 for the handshake and [Keys](KEYS.md) for ownership.
 
 Check the return from `rocketnet_client_connect` independently of the create
@@ -116,7 +116,7 @@ Observe the expected state or message within a bounded deadline.
 Here is the receive portion of the hello example. The `batch` variable is
 declared earlier in its frame loop; the returned data is used before the next call.
 
-From [examples/hello.c](../examples/hello.c), lines 202 to 208:
+From [examples/hello.c](../examples/hello.c), lines 199 to 205:
 
 ```c
             while ( ( batch = rocketnet_server_receive_messages( server ) ) != NULL )
@@ -131,7 +131,7 @@ From [examples/hello.c](../examples/hello.c), lines 202 to 208:
 The sender waits for `CONNECTED`, then checks available room and the actual
 reservation. This fragment is inside that connected-state check:
 
-From [examples/hello.c](../examples/hello.c), lines 215 to 226:
+From [examples/hello.c](../examples/hello.c), lines 212 to 223:
 
 ```c
 
@@ -199,7 +199,7 @@ network threads and must satisfy the [threading contract](USAGE.md#threads).
 ## 8. Move from development tokens to a production backend (`ROCKETNET_DEV=0`)
 
 Follow [Production integration](PRODUCTION.md) for the production build,
-backend keys, authenticated server registration, token issuance, and refusal
+master and server keys, authenticated server registration, token issuance, and refusal
 handling. The example backend service needs application authentication before
 deployment. Read [qualification](TESTING.md) before choosing a deployment size.
 

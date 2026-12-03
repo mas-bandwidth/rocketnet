@@ -78,10 +78,9 @@ static bind_counted_t bind_counted( const char * bind_ipv4_address, uint64_t tar
 {
     struct rocketnet_server_config_t config;
     bind_check( rocketnet_server_default_config( &config ) == ROCKETNET_STATUS_OK );
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    bind_check( rocketnet_generate_backend_keypair( backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
-    memcpy( config.backend_public_key, backend_public, sizeof( config.backend_public_key ) );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    bind_check( rocketnet_generate_key( server_key ) == ROCKETNET_STATUS_OK );
+    memcpy( config.server_key, server_key, sizeof( config.server_key ) );
     config.protocol_id = 0x62696e6461646472ULL;
     config.max_clients = 1;
     config.packet_filter[0] = 0x62;
@@ -186,10 +185,9 @@ static enum rocketnet_status_t bind_refused_start( const char * transport, const
 {
     struct rocketnet_server_config_t config;
     bind_check( rocketnet_server_default_config( &config ) == ROCKETNET_STATUS_OK );
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    bind_check( rocketnet_generate_backend_keypair( backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
-    memcpy( config.backend_public_key, backend_public, sizeof( config.backend_public_key ) );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    bind_check( rocketnet_generate_key( server_key ) == ROCKETNET_STATUS_OK );
+    memcpy( config.server_key, server_key, sizeof( config.server_key ) );
     config.protocol_id = 0x62696e6472666564ULL;
     config.max_clients = 1;
     config.packet_filter[0] = 0x62;
@@ -307,10 +305,9 @@ static struct rocketnet_server_t * bind_started_msgx( const char * public_addres
 {
     struct rocketnet_server_config_t config;
     bind_check( rocketnet_server_default_config( &config ) == ROCKETNET_STATUS_OK );
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    bind_check( rocketnet_generate_backend_keypair( backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
-    memcpy( config.backend_public_key, backend_public, sizeof( config.backend_public_key ) );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    bind_check( rocketnet_generate_key( server_key ) == ROCKETNET_STATUS_OK );
+    memcpy( config.server_key, server_key, sizeof( config.server_key ) );
     config.protocol_id = 0x62696e6472666564ULL;
     config.max_clients = 1;
     config.packet_filter[0] = 0x62;
@@ -419,13 +416,12 @@ static enum rocketnet_status_t bind_dual_stack_start( const char * transport, un
 #if ROCKETNET_DEV
     // the both-families case connects with development tokens
     config.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
-    memcpy( config.backend_public_key, rocketnet_dev_backend_public_key, sizeof( config.backend_public_key ) );
+    memcpy( config.server_key, rocketnet_dev_server_key, 32 );
 #else // #if ROCKETNET_DEV
     // a production library refuses the published development keys
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    bind_check( rocketnet_generate_backend_keypair( backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
-    memcpy( config.backend_public_key, backend_public, sizeof( config.backend_public_key ) );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    bind_check( rocketnet_generate_key( server_key ) == ROCKETNET_STATUS_OK );
+    memcpy( config.server_key, server_key, sizeof( config.server_key ) );
     config.protocol_id = 0x6475616c73746b31ULL;
     config.packet_filter[0] = 0x64;
     config.packet_filter[1] = 0x75;
@@ -603,8 +599,6 @@ void rocketnet_test_server_msgx_dual_stack_both_families_connect()
     bind_check( bind_dual_stack_start( "msgx", 0, &server ) == ROCKETNET_STATUS_OK );
     bind_check( strcmp( rocketnet_server_transport_name( server ), "msgx" ) == 0 );
     const unsigned port = rocketnet_server_port( server );
-    uint8_t server_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_server_public_key( server, server_key );
 
     char ipv4_address[64];
     char ipv6_address[64];
@@ -616,7 +610,7 @@ void rocketnet_test_server_msgx_dual_stack_both_families_connect()
     for ( int family = 0; family < 2; family++ )
     {
         char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-        bind_check( rocketnet_create_dev_connect_token( family == 0 ? ipv4_address : NULL, family == 0 ? NULL : ipv6_address, server_key, 300, 10,
+        bind_check( rocketnet_create_dev_connect_token( family == 0 ? ipv4_address : NULL, family == 0 ? NULL : ipv6_address, 300, 10,
                                                         0x6475616c00ULL + (uint64_t) family, ROCKETNET_DEV_PROTOCOL_ID,
                                                         rocketnet_functional_token_timestamp( 0, case_start ), NULL, token ) == ROCKETNET_STATUS_OK );
         struct rocketnet_client_config_t client_config;
@@ -719,10 +713,9 @@ static enum rocketnet_status_t bind_refused_start( const char * transport, const
 {
     struct rocketnet_server_config_t config;
     bind_check( rocketnet_server_default_config( &config ) == ROCKETNET_STATUS_OK );
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    bind_check( rocketnet_generate_backend_keypair( backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
-    memcpy( config.backend_public_key, backend_public, sizeof( config.backend_public_key ) );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    bind_check( rocketnet_generate_key( server_key ) == ROCKETNET_STATUS_OK );
+    memcpy( config.server_key, server_key, sizeof( config.server_key ) );
     config.protocol_id = 0x62696e6472666564ULL;
     config.max_clients = 1;
     config.packet_filter[0] = 0x62;

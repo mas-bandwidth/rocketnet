@@ -60,7 +60,7 @@
 #include <unistd.h>
 #endif
 
-#define RN_BLASTER_TOKEN_BYTES 576u
+#define RN_BLASTER_TOKEN_BYTES ( (size_t) ROCKETNET_CONNECT_TOKEN_BYTES )
 #define RN_BLASTER_MAX_FILE_BYTES ( 2u * 1024u * 1024u )
 #define RN_BLASTER_UMEM_FRAMES 4096u
 #define RN_BLASTER_TX_RING_SIZE 2048u
@@ -629,17 +629,17 @@ static bool rn_blaster_tokens_name_server( const std::vector<rn_blaster_token_t>
     for ( const rn_blaster_token_t & bytes : tokens )
     {
         rocketnet_connect_token_t token = {};
-        rocketnet_signed_connect_data_t signed_fields = {};
+        rocketnet_connect_data_t token_fields = {};
         rocketnet_address_t selected = {};
         rocketnet_read_connect_token( &token, bytes.bytes.data() );
-        rocketnet_read_signed_connect_data( &signed_fields, token.signed_connect_data );
-        const uint8_t flags = signed_fields.address_flags;
+        rocketnet_read_connect_data( &token_fields, token.connect_data );
+        const uint8_t flags = token_fields.address_flags;
         const bool valid_flags = flags != 0 &&
                                  ( flags & ~( ROCKETNET_ADDRESS_FLAG_IPV4 | ROCKETNET_ADDRESS_FLAG_IPV6 ) ) == 0;
         if ( valid_flags && ( flags & ROCKETNET_ADDRESS_FLAG_IPV6 ) != 0 )
         {
             selected.type = ROCKETNET_ADDRESS_IPV6;
-            const uint8_t * cursor = signed_fields.ipv6_address;
+            const uint8_t * cursor = token_fields.ipv6_address;
             for ( int i = 0; i < 8; ++i )
             {
                 selected.data.ipv6[i] = rocketnet_read_uint16( &cursor );
@@ -649,13 +649,13 @@ static bool rn_blaster_tokens_name_server( const std::vector<rn_blaster_token_t>
         else if ( valid_flags )
         {
             selected.type = ROCKETNET_ADDRESS_IPV4;
-            const uint8_t * cursor = signed_fields.ipv4_address;
+            const uint8_t * cursor = token_fields.ipv4_address;
             rocketnet_read_bytes( &cursor, selected.data.ipv4, 4 );
             selected.port = rocketnet_read_uint16( &cursor );
         }
         const bool matches = valid_flags && selected.port != 0 && rocketnet_address_equal( &selected, &server );
         sodium_memzero( &selected, sizeof( selected ) );
-        sodium_memzero( &signed_fields, sizeof( signed_fields ) );
+        sodium_memzero( &token_fields, sizeof( token_fields ) );
         sodium_memzero( &token, sizeof( token ) );
         if ( !matches )
         {

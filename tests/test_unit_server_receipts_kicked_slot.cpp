@@ -30,10 +30,7 @@
 #if ROCKETNET_DEV
 struct receipts_kicked_identity_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[sizeof( rocketnet_dev_server_secret_key )];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 };
 
 static double receipts_kicked_now = 1000.0;
@@ -46,8 +43,7 @@ static void receipts_kicked_identity( receipts_kicked_identity_t * identity )
     {
         seed[i] = (uint8_t) ( 0x3C ^ i );
     }
-    check( rocketnet_generate_backend_keypair_from_seed( seed, identity->backend_public, identity->backend_secret ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( identity->server_public, identity->server_secret ) == ROCKETNET_STATUS_OK );
+    memcpy( identity->server_key, seed, sizeof( identity->server_key ) );
 }
 
 static rocketnet_server_t * receipts_kicked_server_create( receipts_kicked_identity_t * identity, bool short_reliable_timeout )
@@ -56,7 +52,7 @@ static rocketnet_server_t * receipts_kicked_server_create( receipts_kicked_ident
     rocketnet_server_default_config( &config );
     config.protocol_id = RECEIPTS_KICKED_PROTOCOL;
     config.max_clients = 2;
-    memcpy( config.backend_public_key, identity->backend_public, sizeof( config.backend_public_key ) );
+    memcpy( config.server_key, identity->server_key, sizeof( config.server_key ) );
     config.transport = "loopback";
     config.loopback_hub = rocketnet_test_loopback_hub();
     if ( short_reliable_timeout )
@@ -70,7 +66,6 @@ static rocketnet_server_t * receipts_kicked_server_create( receipts_kicked_ident
     }
     rocketnet_server_t * server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &config, NULL );
     check( server != NULL );
-    rocketnet_server_public_key( server, identity->server_public );
     check( rocketnet_server_start( server ) == ROCKETNET_STATUS_OK );
     return server;
 }
@@ -94,7 +89,7 @@ static void receipts_kicked_token( const receipts_kicked_identity_t * identity, 
     char address[64];
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) port );
     const char * addresses[] = { address };
-    check( rocketnet_write_production_connect_token( identity->backend_secret, identity->server_public,
+    check( rocketnet_write_production_connect_token( identity->server_key,
                                                      RECEIPTS_KICKED_PROTOCOL, addresses, 1, client_id, 1000, 1ULL << 40, 300, NULL,
                                                      token, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );
     check( rocketnet_base64_encode_data( token, sizeof( token ), token_string, ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES ) == ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 );

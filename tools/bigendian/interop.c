@@ -10,11 +10,12 @@
     written in host order fails here even when it has no byte vector.
 
         bigendian_interop server <a.b.c.d:port> <clients>
-        bigendian_interop client <a.b.c.d:port> <server public key hex> <clients>
+        bigendian_interop client <a.b.c.d:port> <clients>
 
-    The server serves the address it is given (the address in the tokens),
-    prints its public key, and waits for <clients> clients. Each client
-    connects with a development token minted for that address, then sends,
+    The server serves the address it is given (the address in the tokens)
+    under the published development server key, says it started, and waits
+    for <clients> clients. Each client connects with a development token
+    minted for that address and sealed under that key, then sends,
     one per frame, UNRELIABLE_MESSAGES unreliable and RELIABLE_MESSAGES
     reliable-ordered messages and one LARGE_MESSAGE_BYTES reliable message,
     which the library sends in fragments. The server checks every byte of
@@ -159,10 +160,10 @@ struct interop_record_t
 static int interop_server( const char * address, int clients )
 {
     struct rocketnet_server_config_t config;
-    static const uint8_t dev_backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES] = ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
+    static const uint8_t dev_server_key[ROCKETNET_SERVER_KEY_BYTES] = ROCKETNET_DEV_SERVER_KEY;
     rocketnet_server_default_config( &config );
     config.protocol_id = EXAMPLE_PROTOCOL_ID;
-    memcpy( config.backend_public_key, dev_backend_public_key, sizeof( config.backend_public_key ) );
+    memcpy( config.server_key, dev_server_key, sizeof( config.server_key ) );
     config.max_clients = clients;
 
     printf( "server required memory %llu bytes\n", (unsigned long long) rocketnet_server_required_memory( &config ) );
@@ -180,14 +181,6 @@ static int interop_server( const char * address, int clients )
         return 1;
     }
 
-    uint8_t server_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_server_public_key( server, server_key );
-    printf( "server public key " );
-    for ( int i = 0; i < ROCKETNET_SERVER_PUBLIC_KEY_BYTES; i++ )
-    {
-        printf( "%02x", server_key[i] );
-    }
-    printf( "\n" );
     printf( "server started on %s, transport %s\n", address, rocketnet_server_transport_name( server ) );
     fflush( stdout );
 
@@ -305,42 +298,6 @@ static int interop_server( const char * address, int clients )
     return result;
 }
 
-static int interop_parse_key( const char * hex, uint8_t * key )
-{
-    if ( strlen( hex ) != 2 * ROCKETNET_SERVER_PUBLIC_KEY_BYTES )
-    {
-        return 0;
-    }
-    for ( int i = 0; i < ROCKETNET_SERVER_PUBLIC_KEY_BYTES; i++ )
-    {
-        int value = 0;
-        for ( int j = 0; j < 2; j++ )
-        {
-            const char c = hex[2 * i + j];
-            int nibble = -1;
-            if ( c >= '0' && c <= '9' )
-            {
-                nibble = c - '0';
-            }
-            else if ( c >= 'a' && c <= 'f' )
-            {
-                nibble = c - 'a' + 10;
-            }
-            else if ( c >= 'A' && c <= 'F' )
-            {
-                nibble = c - 'A' + 10;
-            }
-            if ( nibble < 0 )
-            {
-                return 0;
-            }
-            value = value * 16 + nibble;
-        }
-        key[i] = (uint8_t) value;
-    }
-    return 1;
-}
-
 struct interop_client_t
 {
     struct rocketnet_client_t * client;
@@ -368,15 +325,8 @@ static int interop_send( struct interop_client_t * c, int kind, uint32_t number,
     return rocketnet_client_finish_message( c->client, bytes ) != 0;
 }
 
-static int interop_clients( const char * address, const char * key_hex, int clients )
+static int interop_clients( const char * address, int clients )
 {
-    uint8_t server_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    if ( !interop_parse_key( key_hex, server_key ) )
-    {
-        printf( "error: expected the server public key as %d hex characters\n", 2 * ROCKETNET_SERVER_PUBLIC_KEY_BYTES );
-        return 1;
-    }
-
     struct interop_client_t c[INTEROP_MAX_CLIENTS];
     memset( c, 0, sizeof( c ) );
     int result = 0;
@@ -390,7 +340,7 @@ static int interop_clients( const char * address, const char * key_hex, int clie
         c[k].index = -1;
 
         char connect_token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-        if ( rocketnet_create_dev_connect_token( address, NULL, server_key, 300, 60, c[k].client_id, EXAMPLE_PROTOCOL_ID,
+        if ( rocketnet_create_dev_connect_token( address, NULL, 300, 60, c[k].client_id, EXAMPLE_PROTOCOL_ID,
                                                  (uint64_t) time( NULL ), NULL, connect_token ) != ROCKETNET_STATUS_OK )
         {
             printf( "error: failed to create dev connect token\n" );
@@ -574,15 +524,15 @@ int main( int argc, char ** argv )
         const int clients = interop_parse_clients( argv[3] );
         result = clients ? interop_server( argv[2], clients ) : 2;
     }
-    else if ( argc == 5 && strcmp( argv[1], "client" ) == 0 )
+    else if ( argc == 4 && strcmp( argv[1], "client" ) == 0 )
     {
-        const int clients = interop_parse_clients( argv[4] );
-        result = clients ? interop_clients( argv[2], argv[3], clients ) : 2;
+        const int clients = interop_parse_clients( argv[3] );
+        result = clients ? interop_clients( argv[2], clients ) : 2;
     }
     else
     {
         printf( "usage: %s server <a.b.c.d:port> <clients>\n", argv[0] );
-        printf( "       %s client <a.b.c.d:port> <server public key hex> <clients>\n", argv[0] );
+        printf( "       %s client <a.b.c.d:port> <clients>\n", argv[0] );
     }
 
     rocketnet_term();

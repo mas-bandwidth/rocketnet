@@ -1185,11 +1185,11 @@ jobs:
         if: (matrix.leg == 'source_checks' || (matrix.leg == 'checks' && !matrix.split_checks)) && ( runner.os == 'Linux' )
         run: python3 tools/test_check_exports.py
 
-      # the 1.x C ABI against its recorded baseline, tools/abi_v1.txt (from
+      # the C ABI (revision 2) against its recorded baseline, tools/abi_v2.txt (from
       # v1.1.0): exports, prototypes, callback typedefs, struct sizes, field
       # offsets, sizes and types, enumerator values and macro values; one
       # small C compile. test_check_abi.py plants each kind of change
-      - name: Check the 1.x ABI baseline
+      - name: Check the ABI 2 baseline
         if: (matrix.leg == 'source_checks' || (matrix.leg == 'checks' && !matrix.split_checks)) && ( runner.os == 'Linux' )
         run: |
           python3 tools/test_check_abi.py
@@ -2742,7 +2742,7 @@ jobs:
 
   # THE BACKEND EXAMPLES: the Go and C# backends in examples/backend/ that mint
   # connect tokens. Their unit tests mint every token
-  # in standard/vectors/connect_token_v2.json from its fixed inputs and compare byte for
+  # in standard/vectors/connect_token_v3.json from its fixed inputs and compare byte for
   # byte, so a change to the token format that the vectors record and the
   # backends do not follow goes red here. No sockets and no real time, so no C
   # build: each leg is a toolchain and seconds of tests, its own job with NO

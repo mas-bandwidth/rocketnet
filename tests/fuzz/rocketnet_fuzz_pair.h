@@ -676,9 +676,7 @@ static inline bool rocketnet_fuzz_pair_create( struct rocketnet_fuzz_pair_t * pa
     server_config.protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
     server_config.max_clients = 1;
     server_config.token_epoch_unix_seconds = ROCKETNET_FUZZ_TOKEN_EPOCH_UNIX_SECONDS;
-    memcpy( server_config.backend_public_key, rocketnet_dev_backend_public_key, 32 );
-    memcpy( server_config.server_public_key, rocketnet_dev_server_public_key, 32 );
-    memcpy( server_config.server_secret_key, rocketnet_dev_server_secret_key, 32 );
+    memcpy( server_config.server_key, rocketnet_dev_server_key, 32 );
     snprintf( server_config.transport, sizeof( server_config.transport ), "%s", "loopback" );
     server_config.loopback_hub = pair->hub;
 
@@ -705,8 +703,7 @@ static inline bool rocketnet_fuzz_pair_create( struct rocketnet_fuzz_pair_t * pa
     const char * addresses[] = { ROCKETNET_FUZZ_SERVER_ADDRESS };
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
 
-    if ( rocketnet_write_production_connect_token( rocketnet_dev_backend_secret_key, rocketnet_dev_server_public_key,
-                                                   ROCKETNET_DEV_PROTOCOL_ID, addresses, 1, ROCKETNET_FUZZ_CLIENT_ID,
+    if ( rocketnet_write_production_connect_token( rocketnet_dev_server_key, ROCKETNET_DEV_PROTOCOL_ID, addresses, 1, ROCKETNET_FUZZ_CLIENT_ID,
                                                    ROCKETNET_TEST_CREATE_TS - 10, ROCKETNET_TEST_CREATE_TS + 3600, 10,
                                                    NULL, token, sizeof( token ) ) != ROCKETNET_STATUS_OK )
     {

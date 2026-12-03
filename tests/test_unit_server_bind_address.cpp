@@ -173,12 +173,11 @@ static enum rocketnet_status_t bind_public_start_served( const char * bind_ipv4,
     struct rocketnet_server_config_t config;
     check( rocketnet_server_default_config( &config ) == ROCKETNET_STATUS_OK );
     check( config.bind_ipv4_address == NULL && config.bind_ipv6_address == NULL );
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    check( rocketnet_generate_backend_keypair( backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    check( rocketnet_generate_key( server_key ) == ROCKETNET_STATUS_OK );
     config.protocol_id = 0x62696e6461646472ULL;
     config.max_clients = 1;
-    memcpy( config.backend_public_key, backend_public, sizeof( config.backend_public_key ) );
+    memcpy( config.server_key, server_key, sizeof( config.server_key ) );
     config.transport = "loopback";
     config.loopback_hub = rocketnet_test_loopback_hub();
     config.bind_ipv4_address = bind_ipv4;

@@ -73,10 +73,22 @@ Process-wide and platform-specific controls:
 | `ROCKETNET_LOG_LEVEL` | Maximum emitted log level before initialization logs: 0 .. 5 (`ROCKETNET_LOG_LEVEL_NONE` .. `ROCKETNET_LOG_LEVEL_SPAM`). Only a whole-string decimal integer is accepted; names such as `info` and values outside that range are ignored with a warning. |
 | `ROCKETNET_GATEWAY_ETHERNET_ADDRESS` | Linux XDP only: overrides gateway MAC discovery in `xx:xx:xx:xx:xx:xx` form. A malformed value refuses socket creation. |
 
+The server's key is the config field `server_key`, and its environment form is
+`ROCKETNET_SERVER_SERVER_KEY`: the base64 of the 32-byte key, read at create
+and redacted in the override log line. It replaced
+`ROCKETNET_SERVER_BACKEND_PUBLIC_KEY` in v1.4.0; a host still setting that
+variable sets nothing, and its server start is refused with
+`ROCKETNET_STATUS_MISSING_KEYS` until the server key is supplied
+([KEYS.md](KEYS.md)).
+
 Development token support is an API helper, not an environment variable.
-Development builds expose `ROCKETNET_DEV_BACKEND_PUBLIC_KEY` and
-`rocketnet_create_dev_connect_token`; see `sdk/rocketnet.h`. The public
-development key must not be used for production.
+Development builds expose `ROCKETNET_DEV_SERVER_KEY` and
+`rocketnet_create_dev_connect_token`; see `sdk/rocketnet.h`. Put the
+development key in the server config's `server_key` (or its base64 in
+`ROCKETNET_SERVER_SERVER_KEY`) and the server accepts the development tokens.
+The development key is published and must not be used for production; a
+production build compiles both out and refuses the key at server start with
+`ROCKETNET_STATUS_DEV_KEYS_IN_PRODUCTION`.
 
 ## Network threads, per transport
 

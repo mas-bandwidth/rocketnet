@@ -258,7 +258,7 @@ and verifies an explicit portable pin.
 Deployment fields have overlays named `ROCKETNET_<ENDPOINT>_<FIELD>` with
 `<ENDPOINT>` `CLIENT` or `SERVER`. The comment beside each field in
 `sdk/rocketnet.h` names its variable. Callback/context fields, `loopback_hub`,
-`server_secret_key`, and `config_bytes` have no environment form.
+`reserved_0`, and `config_bytes` have no environment form.
 
 The test suites clear every config overlay before they
 run, and keep only `ROCKETNET_SERVER_TRANSPORT` and
@@ -686,7 +686,7 @@ runs (Apple clang, `ROCKETNET_NIGHTLY_NO_TIMEOUT=1`):
 - **binaries-macos**: `test_wide` (`ROCKETNET_MAX_CHANNELS=512`),
   `test_platform_primitives`, `test_internal_c`, and
   `connect_token_vectors`, whose output must equal
-  `standard/vectors/connect_token_v2.json` byte for byte.
+  `standard/vectors/connect_token_v3.json` byte for byte.
 - **package-macos**: a library-only build with `ROCKETNET_BUILD_SHARED=OFF` or
   `ROCKETNET_BUILD_DEV_LIBRARIES=OFF`, installed, relocated and consumed by
   `tools/check_package.py --embedded`.

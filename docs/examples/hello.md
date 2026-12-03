@@ -7,12 +7,12 @@ over the in-memory `loopback` transport, which needs no socket and no network.
 
 1. Initialize the library.
 2. Fill a server config with `rocketnet_server_default_config`, copy
-   `ROCKETNET_DEV_BACKEND_PUBLIC_KEY` into `backend_public_key`, create a shared loopback hub, select a virtual ephemeral port, and pin the `loopback` transport. Server create generates
-   the server object's sealing keypair, retained until destroy.
-3. After start, read the served address and bound port with `rocketnet_server_ipv4_address`
-   and the generated public key with `rocketnet_server_public_key`. Pass both
-   to `rocketnet_create_dev_connect_token`, which writes an opaque,
-   NUL-terminated base64 token string.
+   `ROCKETNET_DEV_SERVER_KEY` into `server_key`, create a shared loopback hub, select a virtual ephemeral port, and pin the `loopback` transport. A real server takes its own
+   server key from its backend.
+3. After start, read the served address and bound port with `rocketnet_server_ipv4_address`.
+   Pass it to `rocketnet_create_dev_connect_token`, which seals the token
+   under the same development key and writes an opaque, NUL-terminated
+   base64 token string.
 4. Create a client pinned to `loopback`, then update both ends until the
    client reports `ROCKETNET_CLIENT_STATE_CONNECTED`.
 5. Send one `ROCKETNET_RELIABILITY_RELIABLE_ORDERED` message from the client to the

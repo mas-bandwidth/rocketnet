@@ -1186,14 +1186,13 @@ static uint64_t run_matrix( opts_t * o )
         r_event( res, o->label, window, "clock", "mint" );
 
         // bin/server is an internal message server on the transport dev config,
-        // so its server key is the fixed internal development server key
-        // (rocketnet_dev_server_public_key, sdk/rocketnet_connect_token.h): the
+        // so its server key is the published development server key
+        // (rocketnet_dev_server_key, sdk/rocketnet_connect_token.h): the
         // client needs nothing from the server process to mint its token.
 
         char connect_token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
         const int address_is_ipv6 = ( o->address[0] == '[' );
         if ( rocketnet_create_dev_connect_token( address_is_ipv6 ? NULL : o->address, address_is_ipv6 ? o->address : NULL,
-                                                 rocketnet_dev_server_public_key,
                                                  ROCKETNET_DEV_CONNECT_TOKEN_EXPIRE_SECONDS, ROCKETNET_DEV_CONNECT_TOKEN_TIMEOUT_SECONDS,
                                                  rocketnet_random_uint64(), ROCKETNET_DEV_PROTOCOL_ID, (uint64_t) now, NULL, connect_token ) != ROCKETNET_STATUS_OK )
         {
@@ -1672,7 +1671,7 @@ static int print_dev_tokens( int argc, char ** argv )
     for ( uint64_t i = 0; i < count; i++ )
     {
         char connect_token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-        if ( rocketnet_create_dev_connect_token( argv[3], NULL, rocketnet_dev_server_public_key, (int) expire,
+        if ( rocketnet_create_dev_connect_token( argv[3], NULL, (int) expire,
                                                  ROCKETNET_DEV_CONNECT_TOKEN_TIMEOUT_SECONDS, rocketnet_random_uint64(),
                                                  ROCKETNET_DEV_PROTOCOL_ID, now, NULL, connect_token ) != ROCKETNET_STATUS_OK )
         {

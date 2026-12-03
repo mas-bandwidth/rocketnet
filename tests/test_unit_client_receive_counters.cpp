@@ -73,28 +73,25 @@ enum
 
 static void rcr_mint_token( uint8_t * token_data, uint64_t client_id )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields.create_timestamp = ROCKETNET_TEST_CREATE_TS;
-    signed_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
-    signed_fields.timeout_seconds = 10;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    struct rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields.create_timestamp = ROCKETNET_TEST_CREATE_TS;
+    token_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
+    token_fields.timeout_seconds = 10;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
 
     const uint8_t server_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };   // 203.0.113.10:40000
-    memcpy( signed_fields.ipv4_address, server_address, 6 );
-    memcpy( signed_fields.server_public_key, rocketnet_test_server_public_key, 32 );
+    memcpy( token_fields.ipv4_address, server_address, 6 );
 
     struct rocketnet_connect_token_private_t private_fields;
     memset( &private_fields, 0, sizeof( private_fields ) );
     private_fields.client_id = client_id;
-    private_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields.expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 
-    check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+    check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 }
 
 static void rcr_server_setup( struct rocketnet_server_protocol_t * server, struct rocketnet_counters_t * counters )
@@ -102,9 +99,8 @@ static void rcr_server_setup( struct rocketnet_server_protocol_t * server, struc
     memset( server, 0, sizeof( *server ) );
     server->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
     memcpy( server->packet_filter, rocketnet_test_filter_value, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( server->backend_public_key, rocketnet_test_backend_public_key, 32 );
-    memcpy( server->server_public_key, rocketnet_test_server_public_key, 32 );
-    memcpy( server->server_secret_key, rocketnet_test_server_secret_key, 32 );
+    memcpy( server->server_key, rocketnet_test_server_key, 32 );
+    memcpy( server->server_key_id, rocketnet_test_server_key_id, 8 );
     check( rocketnet_address_parse( &server->advertised_ipv4, "203.0.113.10:40000" ) );
     memcpy( server->cookie_key, rocketnet_test_cookie_key, 32 );
     server->cookie_lifetime_seconds = 3;
@@ -380,7 +376,7 @@ static int rcr_seal( struct rcr_pair_t * pair, int to_server, uint8_t type, uint
     const uint64_t sealed_sequence = sequence ? sequence : 1;
     const int bytes = rocketnet_write_sealed_packet( out, type, pair->client.packet_filter, sealed_sequence, NULL,
                                                      plaintext, plaintext_bytes,
-                                                     pair->client.signed_fields.protocol_id, pair->client.connection_salt,
+                                                     pair->client.token_fields.protocol_id, pair->client.connection_salt,
                                                      NULL, key );
     check( bytes > 0 );
     if ( sequence == 0 )
@@ -815,7 +811,7 @@ static void test_client_small_order_challenge_is_a_protocol_violation()
         const uint8_t small_order_point[ROCKETNET_KEY_BYTES] = { 0 };
         const int bytes = rocketnet_write_sealed_packet( packet, ROCKETNET_CONNECTION_CHALLENGE_PACKET, pair.client.packet_filter, 1,
                                                          session_nonce, small_order_point, ROCKETNET_KEY_BYTES,
-                                                         pair.client.signed_fields.protocol_id, pair.client.connection_salt,
+                                                         pair.client.token_fields.protocol_id, pair.client.connection_salt,
                                                          pair.client.client_ephemeral_public_key, handshake.handshake_server_to_client );
         check( bytes == ROCKETNET_CONNECTION_CHALLENGE_WIRE_BYTES );
         before = pair.client_counters;

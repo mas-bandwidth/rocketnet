@@ -116,9 +116,8 @@ static void test_memory_plan_covers_lifecycle()
         seed[i] = (uint8_t) ( 0x5A ^ i );
     }
 
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    rn_test_server_key_from_seed( seed, server_key );
 
     // the server: create, start, stop, stopped, start, stop, stopped, destroy
 
@@ -126,7 +125,7 @@ static void test_memory_plan_covers_lifecycle()
     check( rocketnet_server_default_config( &server_config ) == ROCKETNET_STATUS_OK );
     server_config.protocol_id = MEMORY_PLAN_PROTOCOL;
     server_config.max_clients = 4;
-    memcpy( server_config.backend_public_key, backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = rocketnet_test_loopback_hub();
 #if !ROCKETNET_DEV
@@ -187,7 +186,7 @@ static void test_memory_plan_covers_lifecycle()
 
     const char * addresses[] = { address };
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    check( rn_test_server_token_string( backend_secret, server, MEMORY_PLAN_PROTOCOL, addresses, 1, 0x4D454D, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+    check( rn_test_production_token_string( server_key, MEMORY_PLAN_PROTOCOL, addresses, 1, 0x4D454D, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
 
     rocketnet_client_config_t client_config;
     check( rocketnet_client_default_config( &client_config ) == ROCKETNET_STATUS_OK );
@@ -592,7 +591,7 @@ static void bounded_take_receipts( const struct rocketnet_receipt_t * found, int
 // ways until both ends receive every message and report an ACKED receipt for
 // each of their own sends, at the fake clock
 
-static void bounded_exchange( rocketnet_server_t * server, rocketnet_client_t * client, const uint8_t * backend_secret, uint8_t tag )
+static void bounded_exchange( rocketnet_server_t * server, rocketnet_client_t * client, const uint8_t * server_key, uint8_t tag )
 {
     // a fresh token each cycle: a restarted server binds a new loopback port
 
@@ -601,7 +600,7 @@ static void bounded_exchange( rocketnet_server_t * server, rocketnet_client_t * 
 
     const char * addresses[] = { address };
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    check( rn_test_server_token_string( backend_secret, server, MEMORY_PLAN_PROTOCOL, addresses, 1, 0x4D454D, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+    check( rn_test_production_token_string( server_key, MEMORY_PLAN_PROTOCOL, addresses, 1, 0x4D454D, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
     check( rn_test_client_connect_after_completion( client, token ) == ROCKETNET_STATUS_OK );
     for ( int i = 0; i < 400 && rocketnet_client_state( client ) != ROCKETNET_CLIENT_STATE_CONNECTED; i++ )
     {
@@ -693,15 +692,14 @@ static void test_light_required_memory_sufficient_bounded()
         seed[i] = (uint8_t) ( 0x5A ^ i );
     }
 
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    rn_test_server_key_from_seed( seed, server_key );
 
     rocketnet_server_config_t server_config;
     check( rocketnet_server_light_config( &server_config ) == ROCKETNET_STATUS_OK );
     server_config.protocol_id = MEMORY_PLAN_PROTOCOL;
     server_config.max_clients = 4;
-    memcpy( server_config.backend_public_key, backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = rocketnet_test_loopback_hub();
 
@@ -740,7 +738,7 @@ static void test_light_required_memory_sufficient_bounded()
     check( client != NULL );
     check( status == ROCKETNET_STATUS_OK );
 
-    bounded_exchange( server, client, backend_secret, 0x10 );
+    bounded_exchange( server, client, server_key, 0x10 );
     rocketnet_client_disconnect( client );
     rn_test_client_wait_disconnected( client );
     rocketnet_server_stop( server );
@@ -751,7 +749,7 @@ static void test_light_required_memory_sufficient_bounded()
 
     check( rocketnet_server_start( server ) == ROCKETNET_STATUS_OK );
     rocketnet_server_update( server, memory_plan_now );
-    bounded_exchange( server, client, backend_secret, 0x20 );
+    bounded_exchange( server, client, server_key, 0x20 );
     rocketnet_client_disconnect( client );
     rn_test_client_wait_disconnected( client );
     rocketnet_server_stop( server );

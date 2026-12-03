@@ -89,20 +89,12 @@ void rocketnet_dev_set_server_abort_create_hold_hook( rocketnet_dev_server_abort
 
 void rocketnet_dev_fail_wake_create( int error );
 
-// The server keygen failure seam: while set, rocketnet_server_create fails
-// its X25519 key generation / derivation step as if
-// rocketnet_generate_server_keypair / crypto_scalarmult_base had failed, so
-// a unit case can reach the create failure path without a broken sodium.
-// Per process, false by default. Defined in sdk/rocketnet_api.cpp.
-
-void rocketnet_dev_set_server_keygen_failure( bool fail );
-
 // The crypto source failure seam: while set, opening sodium's random source
 // fails (rocketnet_crypto_open_locked in sdk/rocketnet.cpp, under the crypto
 // mutex), so rocketnet_crypto_acquire returns false and every caller takes
-// its real failure branch: rocketnet_generate_server_keypair answers
-// CRYPTO_INIT_FAILED, and so does the generated-pair step of
-// rocketnet_server_create. Per process, false by default. Defined in
+// its real failure branch: rocketnet_generate_key and
+// rocketnet_derive_server_key answer CRYPTO_INIT_FAILED. Per process, false
+// by default. Defined in
 // sdk/rocketnet.cpp.
 
 void rocketnet_dev_set_crypto_source_failure( bool fail );

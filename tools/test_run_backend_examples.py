@@ -3,14 +3,16 @@
 build, no sockets and no network.
 
 `go` is a fake on PATH that "builds" a fake backend script; the build
-directory holds fake example_backend_server, example_backend_client and
-backend_check_token programs. A backend whose generated private key does not
-carry its public key, and a token backend_check_token refuses, are refused
-by the tool as a process (it stops before the loopback end-to-end run, which
-needs sockets and so is not run here); a tree with none of the binaries is
-refused. The passing side is checked in process: generate_keys and
-check_token accept a good fake backend, and reported_sizes reads the packet
-size and largest unreliable message each example prints once connected."""
+directory holds fake example_backend_server, example_backend_client,
+backend_check_token and keygen programs. A backend whose master key is not
+32 bytes, a token backend_check_token refuses, and a server key the C keygen
+cannot derive are refused by the tool as a process (it stops before the
+loopback end-to-end run, which needs sockets and so is not run here); a tree
+with none of the binaries is refused. The passing side is checked in
+process: generate_keys and check_token accept a good fake backend, the token
+is checked under the key keygen derived for the check server id from the
+backend's master key, and reported_sizes reads the packet size and largest
+unreliable message each example prints once connected."""
 
 import base64
 import os
@@ -25,9 +27,8 @@ TOOL = TOOLS / "run_backend_examples.py"
 sys.path.insert(0, str(TOOLS))
 import run_backend_examples  # noqa: E402
 
-PUBLIC = bytes(range(32))
-GOOD_PRIVATE = bytes(range(100, 132)) + PUBLIC
-BAD_PRIVATE = bytes(range(100, 132)) + bytes(range(1, 33))
+GOOD_MASTER = bytes(range(32))
+SHORT_MASTER = bytes(range(31))
 
 FAKE_GO = """import shutil, sys, os
 args = sys.argv[1:]
@@ -36,19 +37,38 @@ shutil.copyfile(os.environ["FAKE_BACKEND"], args[2])
 os.chmod(args[2], 0o755)
 """
 
-FAKE_BACKEND = """import sys
+# --mint names the server id it minted for, from ROCKETNET_BACKEND_SERVER_ID
+FAKE_BACKEND = """import os, sys
 if sys.argv[1] == "--keygen":
-    print("ROCKETNET_SERVER_BACKEND_PUBLIC_KEY={public}")
-    print("ROCKETNET_BACKEND_PRIVATE_KEY={private}")
+    print("ROCKETNET_BACKEND_MASTER_KEY={master}")
 elif sys.argv[1] == "--mint":
-    print("token-for-" + sys.argv[2])
+    print("token-for-" + sys.argv[2] + "-at-" + os.environ["ROCKETNET_BACKEND_SERVER_ID"] + "-under-" + os.environ["ROCKETNET_BACKEND_MASTER_KEY"])
 else:
     sys.exit("fake backend: no server in this test")
 """
 
-FAKE_CHECK = """import sys
+# a stand-in derivation: the key is the master key's bytes with the id's
+# length added to each, so a different master or id gives a different key
+FAKE_KEYGEN = """import base64, os, sys
+assert sys.argv[1] == "derive", sys.argv
+master = base64.b64decode(os.environ["ROCKETNET_MASTER_KEY"])
+print("key base64 = " + base64.b64encode(bytes((b + len(sys.argv[2])) % 256 for b in master)).decode())
+print()
+print("const uint8_t key[] = { 0x00 };")
+"""
+
+BROKEN_KEYGEN = """import sys
+sys.exit("error: ROCKETNET_MASTER_KEY is not set")
+"""
+
+# PASS only for the token minted for the check server id under the master
+# key, opened under the key keygen derived for that id
+FAKE_CHECK = """import base64, sys
 token = sys.stdin.read().strip()
-print("PASS" if token == "token-for-" + sys.argv[1] and len(sys.argv) == 4 else "FAIL: token refused")
+client_id, key = sys.argv[1], sys.argv[3]
+master = bytes((b - len("check")) % 256 for b in base64.b64decode(key))
+expected = "token-for-" + client_id + "-at-check-under-" + base64.b64encode(master).decode()
+print("PASS" if token == expected else "FAIL: token refused")
 """
 
 
@@ -78,37 +98,51 @@ class RunBackendExamplesTest(unittest.TestCase):
         path.write_text(f"#!{sys.executable}\n{body}")
         path.chmod(0o755)
 
-    def plant(self, private, check=FAKE_CHECK):
-        self.script(self.backend, FAKE_BACKEND.format(public=b64(PUBLIC), private=b64(private)))
+    def plant(self, master, check=FAKE_CHECK, keygen=FAKE_KEYGEN):
+        self.script(self.backend, FAKE_BACKEND.format(master=b64(master)))
         for name in ("example_backend_server", "example_backend_client"):
             self.script(self.build / name, "import sys\nsys.exit('not run in this test')\n")
         self.script(self.build / "backend_check_token", check)
+        self.script(self.build / "keygen", keygen)
 
     def run_tool(self):
         return subprocess.run([sys.executable, str(TOOL), "--root", str(self.root), "--build", str(self.build),
                                "--backend", "go"], capture_output=True, text=True, timeout=30, env=self.env)
 
     def test_good_keys_and_token_are_accepted(self):
-        self.plant(GOOD_PRIVATE)
+        self.plant(GOOD_MASTER)
         command = [str(self.backend)]
         keys = run_backend_examples.generate_keys("go", command)
-        self.assertEqual(keys, {"ROCKETNET_SERVER_BACKEND_PUBLIC_KEY": b64(PUBLIC),
-                                "ROCKETNET_BACKEND_PRIVATE_KEY": b64(GOOD_PRIVATE)})
-        self.assertTrue(run_backend_examples.check_token("go", command, self.build / "backend_check_token", keys))
+        self.assertEqual(keys, {"ROCKETNET_BACKEND_MASTER_KEY": b64(GOOD_MASTER)})
+        self.assertTrue(run_backend_examples.check_token("go", command, self.build / "backend_check_token", self.build / "keygen", keys))
 
-    def test_a_private_key_not_carrying_its_public_key_is_refused(self):
-        self.plant(BAD_PRIVATE)
+    def test_the_token_is_checked_under_the_derived_key_of_the_check_server(self):
+        self.plant(GOOD_MASTER)
+        keys = {"ROCKETNET_BACKEND_MASTER_KEY": b64(GOOD_MASTER)}
+        derived = run_backend_examples.server_key(self.build / "keygen", keys, run_backend_examples.CHECK_SERVER_ID)
+        self.assertEqual(derived, b64(bytes((b + len("check")) % 256 for b in GOOD_MASTER)))
+        self.assertNotEqual(derived, run_backend_examples.server_key(self.build / "keygen", keys, "example"))
+
+    def test_a_master_key_of_the_wrong_size_is_refused(self):
+        self.plant(SHORT_MASTER)
         result = self.run_tool()
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("FAIL backend_go_keygen: invalid key output", result.stderr)
         self.assertNotIn("PASS backend_go_keygen", result.stdout)
 
     def test_a_refused_token_is_refused(self):
-        self.plant(GOOD_PRIVATE, check="print('FAIL: signature')\n")
+        self.plant(GOOD_MASTER, check="print('FAIL: the sealed block did not open')\n")
         result = self.run_tool()
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("PASS backend_go_keygen", result.stdout)
         self.assertIn("FAIL backend_go_token: backend_check_token exited 0", result.stderr)
+
+    def test_a_server_key_keygen_cannot_derive_is_refused(self):
+        self.plant(GOOD_MASTER, keygen=BROKEN_KEYGEN)
+        result = self.run_tool()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("FAIL keygen_derive_check: keygen derive exited 1", result.stderr)
+        self.assertNotIn("PASS backend_go_token", result.stdout)
 
     def test_no_binaries_is_refused(self):
         result = self.run_tool()

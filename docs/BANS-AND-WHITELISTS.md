@@ -97,8 +97,8 @@ Suppose Alice joins while her account is in good standing. An operator
 then bans her in the backend. The backend can refuse her next token, but
 her existing connection looks exactly the same to the game server as it
 did before the ban. An unused, unexpired token issued before the ban can
-also still pass the handshake. Its signature proves what the backend
-authorized when it issued the token.
+also still pass the handshake. Its seal, under the server's key, proves what
+the backend authorized when it issued the token.
 
 For bans that take effect during play, we recommend an authenticated path
 from the backend to the game server. Without fresh information from the
@@ -161,7 +161,7 @@ in memory. Running a second copy does not share those records.
 ## Run it
 
 Follow steps 1 through 3 of [Production integration](PRODUCTION.md) to build
-the examples, generate a signing keypair, and start one backend and one game
+the examples, generate the backend's master key, and start one backend and one game
 server in separate terminals. Wait for the server to report that it has
 registered. The example server runs for up to 60 seconds, so have the next
 two terminals ready.
@@ -210,10 +210,10 @@ Keep the hash key stable across backend instances and restarts. Changing it
 changes the mapping used to look up seats and bans. A game that already has
 a unique 64-bit account id can use that id directly.
 
-The backend puts the id in the token's private block, seals the block to the
-selected server's public key, and signs the data containing that block.
-The client gets its session keys and can present the token, but it cannot
-read or alter the id in it. After the handshake the server reads that id
+The backend puts the id in the token's private block and seals the block
+under the selected server's key, with the token's public fields as
+associated data. The client gets its session keys and can present the
+token, but it cannot read or alter the id in it. After the handshake the server reads that id
 with `rocketnet_server_client_id`. See the [token format](STANDARD.md).
 
 <a id="one-seat-per-account"></a>
@@ -257,8 +257,8 @@ credentials.
 
 ## The example game server
 
-The server registers its advertised UDP address and public key with the
-backend. By default it registers as `example-<port>` at `127.0.0.1:8080`.
+The server registers its advertised UDP address with the backend, which
+derives the server's key from its master key and the server's id. By default it registers as `example-<port>` at `127.0.0.1:8080`.
 Use `--server-id <id>` and `--backend <ip:port>` to change those settings.
 
 Every two seconds the main thread asks a worker to fetch the whitelist.
@@ -294,13 +294,13 @@ The Go and C# services expose the same [HTTP routes and configuration](../exampl
 | `POST /match` | The body is the ticket. An invalid or expired ticket gets 401. With a valid ticket, no registered servers gives 503. Otherwise a banned user gets 403, and a successful match returns a base64 connect token. |
 | `PUT /bans/{provider}/{userID}` | Bans the account and returns 204. Subsequent whitelist replies omit the id. |
 | `DELETE /bans/{provider}/{userID}` | Lifts the ban and returns 204. In this example the backend remembers the account's last seat. |
-| `PUT /servers/{serverID}` | Registers or updates the server's addresses and public key. |
+| `PUT /servers/{serverID}` | Registers or updates the server's addresses. In development mode only, the body may also carry a key the host drew for its server. |
 | `GET /servers/{serverID}/whitelist` | Returns the allowed ids as ascending unsigned 64-bit integers, each encoded little endian. The body has type `application/octet-stream` and a `Content-Length`. An empty list has zero bytes. |
 
 The mock ticket encodes an eight-byte little-endian expiry time, a one-byte
 user id length, the UTF-8 user id and a 32-byte keyed BLAKE2b-256 MAC over
 those fields. The service sends it as standard base64. The mock provider
-key is separate from the user hash key and the backend signing key.
+key is separate from the user hash key and the backend's master key.
 
 For a real game, remove the mock ticket route. Replace the verifier supplied
 by `verifyTicketWith` or `Users.VerifyWith` with one that validates the

@@ -136,14 +136,14 @@ def main() -> int:
         temporary_path = pathlib.Path(temporary)
         token_file = pathlib.Path(temporary) / "tokens.txt"
         # Structural dry-run token: the runtime later performs the full
-        # production connect/crypto/time checks. Signed-field offsets are the
+        # production connect/crypto/time checks. Connect data offsets are the
         # canonical rocketnet_connect_token.h layout.
-        token = bytearray(576)
+        token = bytearray(312)  # ROCKETNET_CONNECT_TOKEN_BYTES
         token[32] = 1  # ROCKETNET_ADDRESS_FLAG_IPV4
         token[33:37] = bytes((10, 40, 0, 1))
         struct.pack_into("<H", token, 37, 40000)
         token_text = base64.b64encode(token).decode("ascii")
-        assert len(token_text) == 768
+        assert len(token_text) == 416  # ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1
         token_file.write_text(token_text + "\n", encoding="ascii")
         args = dry_args(binary, manifest_path, str(token_file))
         first = run(args, 0)

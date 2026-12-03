@@ -131,7 +131,7 @@ struct paths_world_t
     struct rocketnet_server_t * server;
     struct rocketnet_client_t * client[2];
     double client_time[2];
-    uint8_t backend_secret_key[64];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
     double start;
     bool two_families;
 };
@@ -156,13 +156,12 @@ static void paths_server_start( paths_world_t * world, bool two_families )
     {
         seed[i] = (uint8_t) ( 0x6B ^ i );
     }
-    uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    paths_check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public_key, world->backend_secret_key ) == ROCKETNET_STATUS_OK );
+    rn_test_server_key_from_seed( seed, world->server_key );
 
     struct rocketnet_server_config_t server_config;
     paths_check( rocketnet_server_default_config( &server_config ) == ROCKETNET_STATUS_OK );
     server_config.protocol_id = paths_protocol_id;
-    memcpy( server_config.backend_public_key, backend_public_key, sizeof( backend_public_key ) );
+    memcpy( server_config.server_key, world->server_key, sizeof( server_config.server_key ) );
     memcpy( server_config.packet_filter, paths_packet_filter, sizeof( server_config.packet_filter ) );
     server_config.max_clients = 2;
     server_config.transport = "portable";
@@ -240,9 +239,9 @@ static void paths_client_connect( paths_world_t * world, int i, const char * tra
 
     const uint64_t create_timestamp = rocketnet_functional_token_timestamp( 0, paths_now( world ) );
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    paths_check( rn_test_server_token_string( world->backend_secret_key, world->server, paths_protocol_id, addresses,
-                                              world->two_families && !one_family ? 2 : 1, client_id, create_timestamp, create_timestamp + 30, paths_token_timeout_seconds,
-                                              NULL, token ) == ROCKETNET_STATUS_OK );
+    paths_check( rn_test_production_token_string( world->server_key, paths_protocol_id, addresses,
+                                                  world->two_families && !one_family ? 2 : 1, client_id, create_timestamp, create_timestamp + 30, paths_token_timeout_seconds,
+                                                  NULL, token ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_client_config_t client_config;
     paths_check( rocketnet_client_default_config( &client_config ) == ROCKETNET_STATUS_OK );

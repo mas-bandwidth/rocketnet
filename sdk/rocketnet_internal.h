@@ -539,18 +539,21 @@ int rocketnet_config_read_sized( const char * type, void * config, const void * 
 #define ROCKETNET_SEND_INTERVAL_TOLERANCE_SECONDS 1.0e-6
 
 // the handshake work budget (handshakes_per_update): the most connection
-// requests one server update takes to the signature verify, each one Ed25519 verify
-// and, when it verifies, the sealed-block open, a keypair and the key
-// exchange. A request past it is dropped before any asymmetric work and
-// counted; the client's next request, at its send rate, is processed in a
-// later update (proofs/tla/RNSecurityTables.tla HonestRequest). One request costs
-// about 130 to 190 us with a valid token and 42 to 67 us with a forged
-// signature on a Ryzen 7 255 (benchmarks/handshake_cost.cpp), so the old fixed
-// budget of 1024, now the ceiling, let one update run about 190 ms of
-// handshakes. The default of 16 bounds it to about 3 ms, and still seats a
-// 1000-client mass join in about 6.3 s when every client's request lands in
-// the same update each 10 Hz send interval, inside a 10-second token timeout
-// (tests/test_unit_server_mass_disconnect.cpp).
+// requests one server update takes to the token open, each one
+// XChaCha20-Poly1305 open of the sealed block and, when it opens, a keypair
+// and the key exchange. A request past it is dropped before any of that work
+// and counted; the client's next request, at its send rate, is processed in a
+// later update (proofs/tla/RNSecurityTables.tla HonestRequest). The cost of
+// one request is measured by benchmarks/handshake_cost.cpp; with the earlier
+// public-key token (a verify and an open per request) it was about 130
+// to 190 us with a valid token on a Ryzen 7 255, so the old fixed budget of
+// 1024, now the ceiling, let one update run about 190 ms of handshakes. The
+// default of 16 bounded that to about 3 ms and still seats a 1000-client mass
+// join in about 6.3 s when every client's request lands in the same update
+// each 10 Hz send interval, inside a 10-second token timeout
+// (tests/test_unit_server_mass_disconnect.cpp). The version 3 token removes
+// the verify and the sealed-box key exchange, so a request costs less, and
+// the default is kept.
 
 #define ROCKETNET_DEFAULT_SERVER_HANDSHAKES_PER_UPDATE   16
 #define ROCKETNET_SERVER_MAX_HANDSHAKES_PER_UPDATE       1024
@@ -559,9 +562,7 @@ int rocketnet_config_read_sized( const char * type, void * config, const void * 
     UINT64_FIELD( protocol_id,           0,                                                                                    0 )                          \
     INT_FIELD(    max_clients,        ROCKETNET_DEFAULT_MAX_CLIENTS,     1, ROCKETNET_MAX_CLIENTS,                             0 )                          \
     BYTES_FIELD(  packet_filter,          4,                              ROCKETNET_TEST_FILTER_VALUE,                          0 )                          \
-    BYTES_FIELD(  backend_public_key,   32,                              ROCKETNET_CONFIG_ZERO_BYTES,                          0 )                          \
-    BYTES_FIELD(  server_public_key,    32,                              ROCKETNET_CONFIG_ZERO_BYTES,                          ROCKETNET_CONFIG_NO_ENV )               \
-    BYTES_FIELD(  server_secret_key,    32,                              ROCKETNET_CONFIG_ZERO_BYTES,                          ROCKETNET_CONFIG_SECRET | ROCKETNET_CONFIG_NO_ENV )    \
+    BYTES_FIELD(  server_key,           32,                              ROCKETNET_CONFIG_ZERO_BYTES,                          ROCKETNET_CONFIG_SECRET )    \
     INT_FIELD(    num_xdp_threads,       0,                              1, ROCKETNET_XDP_MAX_THREADS,                         ROCKETNET_CONFIG_ZERO_MEANS_DEFAULT ) \
     INT_FIELD(    num_os_cpus,           0,                              1, 256,                                               ROCKETNET_CONFIG_ZERO_MEANS_DEFAULT ) \
     STRING_FIELD( transport,                ROCKETNET_TRANSPORT_STRING_LENGTH, "auto",                                               0 )                          \
@@ -828,7 +829,7 @@ void rocketnet_create_failed_allocation( int * status, const char * who, const c
 #if ROCKETNET_DEV
 // the server config staging seam (sdk/rocketnet_server_transport.cpp): each
 // stack copy of a server config is wiped on every exit of the function that
-// holds it, then its server_secret_key is handed to the hook with the stage
+// holds it, then its server_key is handed to the hook with the stage
 // that held it. NULL by default; set only by unit cases.
 enum
 {

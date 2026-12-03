@@ -68,7 +68,9 @@ the guarantees, and the explicit non-goals are normative in
 [standard/TRANSPORT.md](../standard/TRANSPORT.md) and
 [standard/MESSAGES.md](../standard/MESSAGES.md), each under **Security
 considerations**. Under RN-1, session traffic has forward secrecy while the handshake does
-not; a sealed box proves nothing about its sender; connection-request replay is a
+not; a connect token's seal proves only that a holder of that one server's key
+(the backend, or the server itself) minted it, so a leaked server key admits
+tokens to that server alone; connection-request replay is a
 denial of service against one client rather than an authentication break; no
 response may be larger than the packet that provoked it, and a source that has
 not returned a cookie is sent at most one cookie per update; and volumetric floods

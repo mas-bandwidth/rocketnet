@@ -158,9 +158,7 @@ static bool xdp_stop_scenario( int hard_error, bool buffer_empty, bool handoff_i
     config.protocol_id = 1;
     snprintf( config.transport, sizeof( config.transport ), "%s", "loopback" );
     config.loopback_hub = rocketnet_test_loopback_hub();
-    memset( config.backend_public_key, 0xAB, 32 );
-    memset( config.server_public_key, 0xCD, 32 );
-    memset( config.server_secret_key, 0xEF, 32 );
+    memset( config.server_key, 0xAB, 32 );
 
     int create_status = -1;
     rocketnet_server_transport_t * server =

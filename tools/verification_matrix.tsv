@@ -25,7 +25,7 @@ channel-seed-sweep|linux|x86_64|gcc|Release|devON|none|-~-|default	nightly-chann
 clang-tidy|linux|x86_64|gcc|Release|devON|none|-~-|default	static.yml	tidy	*	clang-tidy	per-commit	tidy
 client+server(tests/client_server)|linux|x86_64|gcc|Release|devON|none|-~-|default	nightly-frame-budget.yml	linux-frame-budget	Enforce P=32 frame budget	client	nightly	frame-budget pair
 client_main_thread_cost|linux|x86_64|gcc|Release|devON|none|-~-|default	nightly-frame-budget.yml	linux-frame-budget	*	client_main_thread_cost	nightly	client main-thread cost
-connect_token_vectors|linux|x86_64|gcc|Release|devON|none|-~-|default	nightly-matrix-linux.yml	singles	Connect-token vectors regenerated	connect_token_vectors	nightly	standard's token vectors generator/check: a fresh generation must equal standard/vectors/connect_token_v2.json byte for byte
+connect_token_vectors|linux|x86_64|gcc|Release|devON|none|-~-|default	nightly-matrix-linux.yml	singles	Connect-token vectors regenerated	connect_token_vectors	nightly	standard's token vectors generator/check: a fresh generation must equal standard/vectors/connect_token_v3.json byte for byte
 connect_token_vectors|macos|arm64|appleclang|Release|devON|none|-~-|default	nightly-matrix-macos.yml	binaries-macos	Connect token vectors	connect_token_vectors	nightly	standard's token vectors generator/check
 connect_token_vectors|windows|x86_64|msvc|Release|devON|none|-~-|default	nightly-matrix-windows.yml	windows-suites	Connect token vectors	connect_token_vectors	nightly	standard's token vectors generator/check: what the MSVC build mints must equal the committed file byte for byte
 docs(links,examples,api)|linux|x86_64|gcc|Release|devON|none|-~-|default	docs.yml	docs	*	docs	per-commit	docs
@@ -362,7 +362,7 @@ tests/load server-side send-drop term|linux|x86_64|gcc|Release|devON|none|portab
 tla(every CASES.tsv group)|linux|x86_64|gcc|Release|devON|none|-~-|default	tlc.yml	rerun	*	tla	nightly	TLC re-run slices
 tla-debt|linux|x86_64|gcc|Release|devON|none|-~-|default	tlc-debt.yml	case	*	tools/tlc_nightly.go	nightly	timeout-debt cases
 tools/bigendian/run_byte_cases.sh|linux|x86_64|gcc|Release|devON|none|-~-|default	ci.yml	lint-tools	Test and count the big-endian byte cases	tools/bigendian/run_byte_cases.sh	per-commit	registered checker; self-test and zero-input refusal (tools/checkers.txt)
-tools/check_abi.py|linux|x86_64|gcc|Release|devON|none|-~-|default	ci.yml	build-and-test	Check the 1.x ABI baseline	tools/check_abi.py	per-commit	registered checker; self-test and zero-input refusal (tools/checkers.txt)
+tools/check_abi.py|linux|x86_64|gcc|Release|devON|none|-~-|default	ci.yml	build-and-test	Check the ABI 2 baseline	tools/check_abi.py	per-commit	registered checker; self-test and zero-input refusal (tools/checkers.txt)
 tools/check_branch_protection.py|linux|x86_64|gcc|Release|devON|none|-~-|default	ci.yml	lint-source	The main ruleset requires exactly the per-commit jobs	tools/check_branch_protection.py	per-commit	registered checker; self-test and zero-input refusal (tools/checkers.txt)
 tools/check_byte_order.py|linux|x86_64|gcc|Release|devON|none|-~-|default	ci.yml	lint-source	Check byte order in the library	tools/check_byte_order.py	per-commit	registered checker; self-test and zero-input refusal (tools/checkers.txt)
 tools/check_cbmc_bounds.py|linux|x86_64|gcc|Release|devON|none|-~-|default	cbmc.yml	cbmc	Check the stated proof bounds against the SDK	tools/check_cbmc_bounds.py	per-commit	registered checker; self-test and zero-input refusal (tools/checkers.txt)

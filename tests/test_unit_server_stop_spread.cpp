@@ -178,9 +178,7 @@ static rocketnet_server_transport_t * stop_spread_server( stop_spread_fixture_t 
     // production create refuses dev keys and zero keys; any non-zero, non-dev
     // bytes satisfy the key check for this fixture, which runs no handshake
 
-    memset( config.backend_public_key, 0xAB, 32 );
-    memset( config.server_public_key, 0xCD, 32 );
-    memset( config.server_secret_key, 0xEF, 32 );
+    memset( config.server_key, 0xAB, 32 );
 
     int create_status = -1;
     rocketnet_server_transport_t * server = rocketnet_server_transport_create_current_internal( NULL, "127.0.0.1:0", &config, 1000.0, &create_status );
@@ -691,12 +689,8 @@ static void test_server_stop_sends_burst_staged_in_link_simulator()
         seed[i] = (uint8_t) ( 0x6C ^ i );
     }
 
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[RN_TEST_SERVER_SECRET_KEY_BYTES];
-    rocketnet_unit_check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
-    rocketnet_unit_check( rocketnet_generate_server_keypair( server_public, server_secret ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    memcpy( server_key, seed, sizeof( server_key ) );
 
     const uint64_t protocol_id = UINT64_C( 0x53544F5053494D01 );
     const int latency_ms[] = { 0, 50 };
@@ -709,13 +703,12 @@ static void test_server_stop_sends_burst_staged_in_link_simulator()
         rocketnet_server_default_config( &server_config );
         server_config.protocol_id = protocol_id;
         server_config.max_clients = 2;
-        memcpy( server_config.backend_public_key, backend_public, sizeof( server_config.backend_public_key ) );
+        memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
         server_config.transport = "loopback";
         server_config.loopback_hub = rocketnet_test_loopback_hub();
 
         rocketnet_server_t * server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &server_config, NULL );
         rocketnet_unit_check( server != NULL );
-        rocketnet_server_public_key( server, server_public );
         rocketnet_unit_check( rocketnet_server_start( server ) == ROCKETNET_STATUS_OK );
 
         rocketnet_client_config_t client_config;
@@ -732,7 +725,7 @@ static void test_server_stop_sends_burst_staged_in_link_simulator()
         char address[64];
         snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( server ) );
         const char * addresses[] = { address };
-        rocketnet_unit_check( rocketnet_write_production_connect_token( backend_secret, server_public, protocol_id,
+        rocketnet_unit_check( rocketnet_write_production_connect_token( server_key, protocol_id,
                                                                         addresses, 1, UINT64_C( 0xE510 ) + (uint64_t) i,
                                                                         1000, UINT64_C( 1 ) << 40, 10, NULL,
                                                                         raw_token, ROCKETNET_CONNECT_TOKEN_BYTES ) == ROCKETNET_STATUS_OK );

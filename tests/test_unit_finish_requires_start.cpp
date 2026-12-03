@@ -114,8 +114,7 @@ static void check_no_lease_assert()
 
 struct finish_world_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
     rocketnet_loopback_hub_t * hub;     // the world's own: test_finish_requires_start_transport_packets runs two servers at once
     rocketnet_server_t * server;
     rocketnet_client_t * clients[FINISH_REQUIRES_START_MAX_CLIENTS];
@@ -135,7 +134,7 @@ static void finish_world_create( finish_world_t * world, int max_clients, int nu
     {
         seed[i] = (uint8_t) ( seed_tag ^ i );
     }
-    check( rocketnet_generate_backend_keypair_from_seed( seed, world->backend_public, world->backend_secret ) == ROCKETNET_STATUS_OK );
+    rn_test_server_key_from_seed( seed, world->server_key );
 
     world->hub = rocketnet_loopback_hub_create( NULL, max_clients, NULL );
     check( world->hub != NULL );
@@ -144,7 +143,7 @@ static void finish_world_create( finish_world_t * world, int max_clients, int nu
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = FINISH_REQUIRES_START_PROTOCOL;
     server_config.max_clients = max_clients;
-    memcpy( server_config.backend_public_key, world->backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, world->server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = world->hub;
 
@@ -201,9 +200,8 @@ static void finish_world_token( const finish_world_t * world, uint64_t client_id
     char address[64];
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( world->server ) );
     const char * addresses[] = { address };
-    check( rn_test_server_token_string( world->backend_secret, world->server,
-                                        FINISH_REQUIRES_START_PROTOCOL, addresses, 1, client_id,
-                                        1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+    check( rn_test_production_token_string( world->server_key, FINISH_REQUIRES_START_PROTOCOL, addresses, 1, client_id,
+                                            1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
 }
 
 static void finish_world_connect( finish_world_t * world, int client_slot, uint64_t client_id )

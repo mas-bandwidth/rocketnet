@@ -4,21 +4,21 @@
 
     backend_check_token: the C library's own token checks, run on one token
     a backend minted. Reads the base64 token from stdin and processes it as a
-    server does, in the standard's order: decode, verify the signature over
-    the signed connect data against the supplied backend public key (or the
-    development public key when omitted), open
-    the sealed private block with the development server keypair, and check
-    the inner protocol id and expire agree with the signed ones. Then checks
-    the fields against the expected values on the command line:
+    server does, in the standard's order (TRANSPORT.md t6.4): decode, check
+    the version and the zero pad, check the server key id is the id of the
+    supplied server key (or of the development server key when omitted), and
+    open the sealed private block under that key, which proves the token was
+    minted under it and that no public field changed. Then checks the fields
+    against the expected values on the command line:
 
-        backend_check_token <client id> <protocol id> < token.txt
+        backend_check_token <client id> <protocol id> [server key base64] < token.txt
 
-    The backend must be run with ROCKETNET_BACKEND_SERVER_PUBLIC_KEY set to
-    the development server public key for its tokens to open here. Supply the
-    matching backend public key as the optional third argument when minting
-    with a generated signing key. tools/run_backend_examples.py runs it on a
-    token from each backend. This is a functional test of the backends:
-    it uses the library's internal headers, which a game never includes.
+    The backend must mint for the server whose key is supplied: derived from
+    its master key and the server id, the key `keygen derive <server-id>`
+    prints for the same master key, or the development server key when the
+    backend runs with no master key. tools/run_backend_examples.py runs it on
+    a token from each backend. This is a functional test of the backends: it
+    uses the library's internal headers, which a game never includes.
 */
 
 #include "rocketnet.h"
@@ -35,7 +35,7 @@ int main( int argc, char ** argv )
 {
     if ( argc != 3 && argc != 4 )
     {
-        printf( "usage: backend_check_token <client id> <protocol id> [backend public key base64] < token.txt\n" );
+        printf( "usage: backend_check_token <client id> <protocol id> [server key base64] < token.txt\n" );
         return 1;
     }
 
@@ -50,29 +50,41 @@ int main( int argc, char ** argv )
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
     CHECK( rocketnet_base64_decode_data( text, token, sizeof( token ) ) == ROCKETNET_CONNECT_TOKEN_BYTES );
 
-    uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    memcpy( backend_public_key, rocketnet_dev_backend_public_key, sizeof( backend_public_key ) );
+    // one byte of room, so a longer key decodes past ROCKETNET_SERVER_KEY_BYTES and is refused
 
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES + 1];
     if ( argc == 4 )
     {
-        CHECK( rocketnet_base64_decode_data( argv[3], backend_public_key, sizeof( backend_public_key ) ) == ROCKETNET_BACKEND_PUBLIC_KEY_BYTES );
+        CHECK( rocketnet_base64_decode_data( argv[3], server_key, sizeof( server_key ) ) == ROCKETNET_SERVER_KEY_BYTES );
     }
+    else
+    {
+#if ROCKETNET_DEV
+        memcpy( server_key, rocketnet_dev_server_key, ROCKETNET_SERVER_KEY_BYTES );
+#else // #if ROCKETNET_DEV
+        printf( "FAIL: a production build has no development server key: supply the server key\n" );
+        return 1;
+#endif // #if ROCKETNET_DEV
+    }
+
+    uint8_t server_key_id[ROCKETNET_SERVER_KEY_ID_BYTES];
+    rocketnet_server_key_id( server_key_id, server_key );
 
     struct rocketnet_connect_token_t parts;
     rocketnet_read_connect_token( &parts, token );
-    CHECK( rocketnet_verify_signed_connect_data( parts.signed_connect_data, parts.signature, backend_public_key ) );
 
-    struct rocketnet_signed_connect_data_t signed_fields;
-    rocketnet_read_signed_connect_data( &signed_fields, parts.signed_connect_data );
-    CHECK( signed_fields.version == ROCKETNET_WIRE_VERSION );
-    CHECK( signed_fields.protocol_id == expected_protocol_id );
-    CHECK( signed_fields.expire_timestamp > signed_fields.create_timestamp );
-    CHECK( signed_fields.timeout_seconds > 0 );
-    CHECK( memcmp( signed_fields.server_public_key, rocketnet_dev_server_public_key, ROCKETNET_KEY_BYTES ) == 0 );
+    struct rocketnet_connect_data_t token_fields;
+    rocketnet_read_connect_data( &token_fields, parts.connect_data );
+    CHECK( token_fields.version == ROCKETNET_WIRE_VERSION );
+    CHECK( token_fields.address_flags != 0 && ( token_fields.address_flags & ~( ROCKETNET_ADDRESS_FLAG_IPV4 | ROCKETNET_ADDRESS_FLAG_IPV6 ) ) == 0 );
+    CHECK( rocketnet_connect_data_pad_is_zero( parts.connect_data ) );
+    CHECK( token_fields.protocol_id == expected_protocol_id );
+    CHECK( token_fields.expire_timestamp > token_fields.create_timestamp );
+    CHECK( token_fields.timeout_seconds > 0 );
+    CHECK( memcmp( token_fields.server_key_id, server_key_id, ROCKETNET_SERVER_KEY_ID_BYTES ) == 0 );
 
     struct rocketnet_connect_token_private_t private_fields;
-    CHECK( rocketnet_open_connect_token_private( &private_fields, parts.signed_connect_data, rocketnet_dev_server_public_key, rocketnet_dev_server_secret_key ) );
-    CHECK( rocketnet_connect_token_private_consistent( &private_fields, parts.signed_connect_data ) );
+    CHECK( rocketnet_open_connect_token( &private_fields, parts.connect_data, server_key ) );
     CHECK( private_fields.client_id == expected_client_id );
     CHECK( memcmp( private_fields.client_to_server_key, parts.client_to_server_key, ROCKETNET_KEY_BYTES ) == 0 );
     CHECK( memcmp( private_fields.server_to_client_key, parts.server_to_client_key, ROCKETNET_KEY_BYTES ) == 0 );
@@ -117,8 +129,8 @@ int main( int argc, char ** argv )
     CHECK( term_status == ROCKETNET_STATUS_OK );
 
     printf( "token for client %llx, protocol id 0x%llx, address flags %d, expires %llu s after create, timeout %d s\n",
-            (unsigned long long) private_fields.client_id, (unsigned long long) signed_fields.protocol_id, signed_fields.address_flags,
-            (unsigned long long) ( signed_fields.expire_timestamp - signed_fields.create_timestamp ), signed_fields.timeout_seconds );
+            (unsigned long long) private_fields.client_id, (unsigned long long) token_fields.protocol_id, token_fields.address_flags,
+            (unsigned long long) ( token_fields.expire_timestamp - token_fields.create_timestamp ), token_fields.timeout_seconds );
     printf( "PASS\n" );
 
     return 0;

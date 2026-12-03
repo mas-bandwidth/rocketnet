@@ -77,7 +77,7 @@ func matchTicketHandler(config *config, registry *serverRegistry, users *users, 
 		}
 		selected := *config
 		selected.serverAddresses = server.addresses
-		selected.serverPublicKey = server.publicKey
+		selected.serverKey = server.key
 		token, err := generateConnectToken(&selected, userHash, timestamp, random, seal)
 		if err != nil {
 			stderrLogger.Printf("failed to generate a connect token: %v", err)

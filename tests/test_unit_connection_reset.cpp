@@ -30,6 +30,7 @@
 #include <stdlib.h>
 #include "rocketnet_config.h"
 #include "loopback_hub.h"
+#include "token_string.h"
 
 // The loopback pair names the in-memory loopback transport in its transport configs;
 // a caller's ROCKETNET_SERVER_TRANSPORT / ROCKETNET_CLIENT_TRANSPORT pin wins over
@@ -596,10 +597,7 @@ REGISTER_UNIT_TEST( test_connection_reset_client_slots_stale_handle_cannot_relea
 struct reset_loopback_keys_t
 {
     int initialized;
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[RN_TEST_SERVER_SECRET_KEY_BYTES];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 };
 
 static const reset_loopback_keys_t * reset_loopback_keys()
@@ -612,8 +610,7 @@ static const reset_loopback_keys_t * reset_loopback_keys()
         {
             seed[i] = (uint8_t) ( 0x5A ^ i );
         }
-        check( rocketnet_generate_backend_keypair_from_seed( seed, keys.backend_public, keys.backend_secret ) == ROCKETNET_STATUS_OK );
-        check( rocketnet_generate_server_keypair( keys.server_public, keys.server_secret ) == ROCKETNET_STATUS_OK );
+        rn_test_server_key_from_seed( seed, keys.server_key );
         keys.initialized = 1;
     }
 
@@ -644,9 +641,7 @@ static rocketnet_message_server_t * reset_loopback_server_create( double now, co
     rocketnet_server_transport_default_config_current( &config );
     config.protocol_id = RESET_LOOPBACK_PROTOCOL_ID;
     config.max_clients = RESET_LOOPBACK_MAX_CLIENTS;
-    memcpy( config.backend_public_key, keys->backend_public, sizeof( config.backend_public_key ) );
-    memcpy( config.server_public_key, keys->server_public, sizeof( config.server_public_key ) );
-    memcpy( config.server_secret_key, keys->server_secret, sizeof( config.server_secret_key ) );
+    memcpy( config.server_key, keys->server_key, sizeof( config.server_key ) );
     snprintf( config.transport, sizeof( config.transport ), "%s", "loopback" );
     config.loopback_hub = rocketnet_test_loopback_hub();
 
@@ -680,8 +675,7 @@ static rocketnet_message_client_t * reset_loopback_client_create( rocketnet_mess
 
     const char * addresses[] = { address };
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_production_connect_token( keys->backend_secret, keys->server_public,
-                                                     RESET_LOOPBACK_PROTOCOL_ID, addresses, 1,
+    check( rocketnet_write_production_connect_token( keys->server_key, RESET_LOOPBACK_PROTOCOL_ID, addresses, 1,
                                                      client_id, 1000, 1030, 10, NULL,
                                                      token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
 
@@ -976,9 +970,7 @@ static void test_connection_reset_deferred_disconnect_does_not_charge_reused_slo
     rocketnet_server_transport_default_config_current( &server_config );
     server_config.protocol_id = RESET_LOOPBACK_PROTOCOL_ID;
     server_config.max_clients = DEFERRED_MAX_CLIENTS;
-    memcpy( server_config.backend_public_key, keys->backend_public, sizeof( server_config.backend_public_key ) );
-    memcpy( server_config.server_public_key, keys->server_public, sizeof( server_config.server_public_key ) );
-    memcpy( server_config.server_secret_key, keys->server_secret, sizeof( server_config.server_secret_key ) );
+    memcpy( server_config.server_key, keys->server_key, sizeof( server_config.server_key ) );
     snprintf( server_config.transport, sizeof( server_config.transport ), "%s", "loopback" );
     server_config.loopback_hub = rocketnet_test_loopback_hub();
 
@@ -1922,8 +1914,7 @@ static void test_connection_reset_connect_from_each_failure_state()
     const reset_loopback_keys_t * keys = reset_loopback_keys();
     const char * addresses[] = { "127.0.0.1:40000" };
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    check( rocketnet_write_production_connect_token( keys->backend_secret, keys->server_public,
-                                                     RESET_LOOPBACK_PROTOCOL_ID, addresses, 1,
+    check( rocketnet_write_production_connect_token( keys->server_key, RESET_LOOPBACK_PROTOCOL_ID, addresses, 1,
                                                      0xF00D, 1000, 1030, 10, NULL,
                                                      token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
 

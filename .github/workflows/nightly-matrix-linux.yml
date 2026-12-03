@@ -596,15 +596,15 @@ jobs:
           ./bin/test_platform_primitives | tee platform-primitives.log
           grep -q "^platform primitives OK: DEV=1," platform-primitives.log
 
-      # the one writer of standard/vectors/connect_token_v2.json: a fresh
+      # the one writer of standard/vectors/connect_token_v3.json: a fresh
       # generation must equal the committed file byte for byte
       - name: Connect-token vectors regenerated equal the committed standard (connect_token_vectors)
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
-          ./bin/connect_token_vectors "$RUNNER_TEMP/connect_token_v2.json"
-          cmp standard/vectors/connect_token_v2.json "$RUNNER_TEMP/connect_token_v2.json"
-          echo "connect_token_vectors: regenerated vectors equal standard/vectors/connect_token_v2.json"
+          ./bin/connect_token_vectors "$RUNNER_TEMP/connect_token_v3.json"
+          cmp standard/vectors/connect_token_v3.json "$RUNNER_TEMP/connect_token_v3.json"
+          echo "connect_token_vectors: regenerated vectors equal standard/vectors/connect_token_v3.json"
 
       # measurements, not gates: each must run to its end and exit 0
       - name: Cost benchmarks (ack_block_build_cost, handshake_cost, request_lookup_cost, server_receive_cost, server_update_ack_cost)

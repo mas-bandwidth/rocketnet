@@ -40,8 +40,7 @@ uint16_t rocketnet_client_transport_test_bound_port( struct rocketnet_client_tra
 
 struct lifecycle_identity_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
 };
 
 static double lifecycle_now = 1000.0;
@@ -54,7 +53,7 @@ static void lifecycle_identity( lifecycle_identity_t * identity )
     {
         seed[i] = (uint8_t) ( 0x3C ^ i );
     }
-    check( rocketnet_generate_backend_keypair_from_seed( seed, identity->backend_public, identity->backend_secret ) == ROCKETNET_STATUS_OK );
+    rn_test_server_key_from_seed( seed, identity->server_key );
 }
 
 // set nonzero by a test that queues more messages per connection than the
@@ -84,7 +83,7 @@ static void lifecycle_server_config( rocketnet_server_config_t * config, const l
     rocketnet_server_default_config( config );
     config->protocol_id = LIFECYCLE_PROTOCOL;
     config->max_clients = max_clients;
-    memcpy( config->backend_public_key, identity->backend_public, sizeof( config->backend_public_key ) );
+    memcpy( config->server_key, identity->server_key, sizeof( config->server_key ) );
     config->transport = "loopback";
     config->loopback_hub = rocketnet_test_loopback_hub();
     if ( lifecycle_disconnect_packets_per_update > 0 )
@@ -110,15 +109,14 @@ static void lifecycle_client_config( rocketnet_client_config_t * config )
 
 // the token string sealed to the server's own key, naming 127.0.0.1:port
 
-static void lifecycle_token( const rocketnet_server_t * server, uint16_t port, const lifecycle_identity_t * identity, uint64_t client_id, int32_t timeout_seconds, char * token, const uint8_t * user_data = NULL )
+static void lifecycle_token( const rocketnet_server_t *, uint16_t port, const lifecycle_identity_t * identity, uint64_t client_id, int32_t timeout_seconds, char * token, const uint8_t * user_data = NULL )
 {
     char address[64];
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) port );
 
     const char * addresses[] = { address };
-    check( rn_test_server_token_string( identity->backend_secret, server,
-                                        LIFECYCLE_PROTOCOL, addresses, 1, client_id, 1000, 1ULL << 40, timeout_seconds, user_data,
-                                        token ) == ROCKETNET_STATUS_OK );
+    check( rn_test_production_token_string( identity->server_key, LIFECYCLE_PROTOCOL, addresses, 1, client_id, 1000, 1ULL << 40, timeout_seconds, user_data,
+                                            token ) == ROCKETNET_STATUS_OK );
 }
 
 struct lifecycle_world_t
@@ -1997,8 +1995,8 @@ static void test_server_client_address_ipv6_is_the_client_source()
     char server_address[64];
     snprintf( server_address, sizeof( server_address ), "[::1]:%u", (unsigned) rocketnet_server_port( world.server ) );
     const char * addresses[] = { server_address };
-    check( rn_test_server_token_string( world.identity.backend_secret, world.server, LIFECYCLE_PROTOCOL, addresses, 1, 0xADD6, 1000, 1ULL << 40, 300, NULL,
-                                        token ) == ROCKETNET_STATUS_OK );
+    check( rn_test_production_token_string( world.identity.server_key, LIFECYCLE_PROTOCOL, addresses, 1, 0xADD6, 1000, 1ULL << 40, 300, NULL,
+                                            token ) == ROCKETNET_STATUS_OK );
     check( rn_test_client_connect_after_completion( world.clients[0], token ) == ROCKETNET_STATUS_OK );
     for ( int i = 0; i < 400 && rocketnet_client_state( world.clients[0] ) != ROCKETNET_CLIENT_STATE_CONNECTED; i++ )
     {
@@ -2349,8 +2347,7 @@ static void test_client_connect_token_expired()
 
     const char * addresses[] = { address };
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    check( rn_test_server_token_string( world.identity.backend_secret, world.server,
-                                        LIFECYCLE_PROTOCOL, addresses, 1, 0x1E01, 0, 1, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+    check( rn_test_production_token_string( world.identity.server_key, LIFECYCLE_PROTOCOL, addresses, 1, 0x1E01, 0, 1, 300, NULL, token ) == ROCKETNET_STATUS_OK );
     check( rocketnet_client_connect( client, token ) == ROCKETNET_STATUS_CONNECT_TOKEN_EXPIRED );
     check( rocketnet_client_state( client ) == ROCKETNET_CLIENT_STATE_CONNECT_TOKEN_EXPIRED );
     check( rocketnet_client_disconnected( client ) );
@@ -3937,7 +3934,7 @@ static void test_client_reconnect_same_and_other_server_isolates_generations()
     {
         seed_b[i] = (uint8_t) ( 0x7A ^ i );
     }
-    check( rocketnet_generate_backend_keypair_from_seed( seed_b, identity_b.backend_public, identity_b.backend_secret ) == ROCKETNET_STATUS_OK );
+    rn_test_server_key_from_seed( seed_b, identity_b.server_key );
 
     rocketnet_server_config_t server_config_a;
     rocketnet_server_config_t server_config_b;
@@ -5182,7 +5179,7 @@ static void test_config_packets_per_update_range()
     check( rocketnet_server_default_config( &server_config ) == ROCKETNET_STATUS_OK );
     server_config.protocol_id = LIFECYCLE_PROTOCOL;
     server_config.max_clients = 1;
-    memset( server_config.backend_public_key, 0x52, sizeof( server_config.backend_public_key ) );
+    memset( server_config.server_key, 0x52, sizeof( server_config.server_key ) );
     memcpy( server_config.packet_filter, packet_filter, sizeof( server_config.packet_filter ) );
     check( server_config.packets_per_update == 256 );
 

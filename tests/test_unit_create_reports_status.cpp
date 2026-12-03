@@ -40,7 +40,7 @@
 
 static void create_status_quiet_assert( const char *, const char *, const char *, int ) {}
 
-// the defaults, then the test's own backend key (never the published
+// the defaults, then the test's own server key (never the published
 // development key, which a production library refuses), so every case runs
 // against the development library and the production library alike
 
@@ -56,10 +56,7 @@ static void create_status_dev_server_config( struct rocketnet_server_config_t * 
     {
         seed[i] = (uint8_t) ( 0x2D ^ i );
     }
-    uint8_t backend_public_key[32];
-    uint8_t backend_secret_key[64];
-    check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public_key, backend_secret_key ) == ROCKETNET_STATUS_OK );
-    memcpy( config->backend_public_key, backend_public_key, 32 );
+    memcpy( config->server_key, seed, sizeof( config->server_key ) );
     memcpy( config->packet_filter, create_status_packet_filter, sizeof( config->packet_filter ) );
 }
 

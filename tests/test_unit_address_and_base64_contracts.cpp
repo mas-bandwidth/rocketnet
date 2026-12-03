@@ -390,49 +390,6 @@ static void test_wycheproof_files_load_and_count()
     }
 
     rocketnet_unit_check( x25519_valid == 264 && x25519_acceptable == 254 && x25519_invalid == 0 );
-
-    // ed25519_test.json pins msg and sig, and the group publicKey.pk
-
-    rocketnet_unit_check( wycheproof_load( "ed25519_test.json", tests, &num_tests, &num_groups ) );
-    rocketnet_unit_check( (int) tests.size() == num_tests );
-    rocketnet_unit_check( num_tests == 151 );
-    rocketnet_unit_check( num_groups == 78 );
-
-    int ed25519_valid = 0, ed25519_invalid = 0, ed25519_acceptable = 0;
-
-    for ( size_t i = 0; i < tests.size(); i++ )
-    {
-        rocketnet_unit_check( tests[i].tc_id == (int) i + 1 );
-        if ( tests[i].result == "valid" )
-        {
-            ed25519_valid++;
-        }
-        else if ( tests[i].result == "invalid" )
-        {
-            ed25519_invalid++;
-        }
-        else if ( tests[i].result == "acceptable" )
-        {
-            ed25519_acceptable++;
-        }
-        else
-        {
-            rocketnet_unit_check( 0 );
-        }
-
-        std::vector<uint8_t> bytes;
-        std::map<std::string, std::string>::const_iterator msg = tests[i].fields.find( "msg" );
-        std::map<std::string, std::string>::const_iterator sig = tests[i].fields.find( "sig" );
-        std::map<std::string, std::string>::const_iterator pk = tests[i].group.find( "publicKey.pk" );
-        rocketnet_unit_check( msg != tests[i].fields.end() );
-        rocketnet_unit_check( sig != tests[i].fields.end() );
-        rocketnet_unit_check( pk != tests[i].group.end() );
-        rocketnet_unit_check( wycheproof_hex( msg->second, bytes ) );
-        rocketnet_unit_check( wycheproof_hex( sig->second, bytes ) );
-        rocketnet_unit_check( wycheproof_hex( pk->second, bytes ) );
-    }
-
-    rocketnet_unit_check( ed25519_valid == 88 && ed25519_invalid == 63 && ed25519_acceptable == 0 );
 }
 
 // ---------------------------------------------------------------------------

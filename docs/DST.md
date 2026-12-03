@@ -79,10 +79,10 @@ The same seeds and options must print the same trace on Linux, macOS and
 Windows, so a seed that fails on one OS replays on the others. The reference is
 
     ./bin/dst --seeds 1-50
-    PASS seeds=1-50 runs=50 trace=9b13bbc71bc249e1
+    PASS seeds=1-50 runs=50 trace=13168af82f69b988
 
-measured on Linux (x64, gcc, Release) at the link MTU change, the change
-that set it.
+measured on Linux (x64, gcc, Release) at connect token v3, the change that
+set it.
 Whether macOS and Windows print the same value is first compared by the
 nightly (`.github/workflows/nightly-dst.yml`), whose legs on those OSes hold
 their PASS line to the same pin. The last reference measured equal on all
@@ -118,19 +118,22 @@ it to 9b13bbc71bc249e1, measured on Linux (x64, gcc, Release): the connect
 token's user data went from 256 to 64 bytes, so the connection request every
 run's handshake sends is 518 bytes, and the trace hashes each packet's size.
 The fixed range and the nine schedules moved with it (measured on Linux at
-the link MTU change).
+the link MTU change). Connect token v3 moved it to 13168af82f69b988, measured
+on Linux (x64, gcc, Release): the token is 312 bytes, symmetric, so the
+connection request every run's handshake sends is 318 bytes. The fixed range
+and the nine schedules moved with it (measured on Linux at connect token v3).
 A change that moves this
 trace changes what a run does; it updates the reference here and
 `DST_REFERENCE_TRACE` in `.github/workflows/nightly-dst.yml` together (the
 per-commit Release unit job reads its pin from there). The nightly pins the
-fixed range 1-2050 (`DST_FIXED_TRACE`, 632b08b51686df44) and each fault schedule
+fixed range 1-2050 (`DST_FIXED_TRACE`, d24d1cd070c7f322) and each fault schedule
 over seeds 1-50 (`DST_TRACE_<SCHEDULE>`) beside it, and compares each step's
 whole PASS line; a change that moves one moves its pin with it.
 
 The nightly holds the fixed range and every fault schedule the same way:
 `DST_FIXED_TRACE` (`--seeds 1-2050`) and one `DST_TRACE_<SCHEDULE>` per
 schedule (`--seeds 1-50 --schedule <name>`) in the same workflow. The current
-values, like the reference, are measured on Linux at W2-115; the nightly's
+values, like the reference, are measured on Linux at connect token v3; the nightly's
 macOS and Windows legs are the first comparison of them on those OSes. A step
 whose PASS line differs is red with `TRACE-MISMATCH`. The nightly sweep's
 trace is printed and not compared: its range rolls each night and differs per

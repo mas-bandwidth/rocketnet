@@ -113,6 +113,11 @@ VERIFICATION FAILED
 | `connect_token` / `harness_private_consistent` | `VERIFICATION SUCCESSFUL` | 36 / 36 | 2 s | `private_data[ROCKETNET_PRIVATE_BLOCK_BYTES - 1]` | `VERIFICATION FAILED` |
 | `connect_token` / `harness_connect_token_identifier` | `VERIFICATION SUCCESSFUL` | 10 / 10 | 2 s | `PROOF_W_OK(out, outlen + 1)` | `VERIFICATION FAILED` |
 
+The two `connect_token` rows `harness_verify_signed_connect_data` and
+`harness_private_consistent` are records of token version 2: both harnesses
+were removed with their subject in connect token version 3
+(`connect_token/results.md`).
+
 ## Nightly target
 
 `make -C proofs/cbmc proofs-esbmc_r_ok` (esbmc_r_ok/proof.mk, on the nightly

@@ -1,2 +1,1 @@
-
-msgx,portable,loopback
+xdp,io_uring,gso,portable,loopback

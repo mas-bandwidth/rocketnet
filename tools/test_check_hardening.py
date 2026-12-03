@@ -18,7 +18,7 @@ READELF_DYNAMIC = """
 Dynamic section at offset 0x1fd8 contains 30 entries:
   Tag        Type                         Name/Value
  0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
- 0x000000000000000e (SONAME)             Library soname: [librocketnet.so.1]
+ 0x000000000000000e (SONAME)             Library soname: [librocketnet.so.2]
  0x0000000000000018 (BIND_NOW)
  0x000000006ffffffb (FLAGS_1)            Flags: NOW
  0x0000000000000000 (NULL)               0x0

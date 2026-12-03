@@ -188,15 +188,15 @@ static void session_assert_client_metrics_reset( const rocketnet_client_stats_t 
 static const uint64_t SESSION_ISO_PROTOCOL_ID = 0x5E551041501A7101ULL;
 static const uint8_t SESSION_ISO_PACKET_FILTER[ROCKETNET_PACKET_FILTER_BYTES] = { 0x51, 0x52, 0x53, 0x54 };
 
-static void session_mint_token( const uint8_t * backend_secret, rocketnet_server_t * server, const char * host_ip, uint64_t client_id, char * token )
+static void session_mint_token( const uint8_t * server_key, rocketnet_server_t * server, const char * host_ip, uint64_t client_id, char * token )
 {
     char ipv4_address[ROCKETNET_MAX_ADDRESS_STRING_BYTES];
     snprintf( ipv4_address, sizeof( ipv4_address ), "%s:%u", host_ip, (unsigned) rocketnet_server_port( server ) );
     const char * addresses[] = { ipv4_address };
     const uint64_t timestamp = rocketnet_functional_token_timestamp( 0, rocketnet_platform_time() );
-    session_check( rn_test_server_token_string( backend_secret, server, SESSION_ISO_PROTOCOL_ID,
-                                                addresses, 1, client_id, timestamp, timestamp + 30ULL,
-                                                SESSION_TOKEN_TIMEOUT_SECONDS, NULL, token ) == ROCKETNET_STATUS_OK );
+    session_check( rn_test_production_token_string( server_key, SESSION_ISO_PROTOCOL_ID,
+                                                    addresses, 1, client_id, timestamp, timestamp + 30ULL,
+                                                    SESSION_TOKEN_TIMEOUT_SECONDS, NULL, token ) == ROCKETNET_STATUS_OK );
 }
 
 static void session_wait_client_disconnected( rocketnet_client_t * client, rocketnet_server_t * server_a, rocketnet_server_t * server_b, double wall_start )
@@ -240,14 +240,13 @@ static void session_run_isolation_pair( const char * server_transport, const cha
     {
         seed[i] = (uint8_t) ( 0x4E ^ i );
     }
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    session_check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    rn_test_server_key_from_seed( seed, server_key );
 
     rocketnet_server_config_t server_config_a;
     rocketnet_server_default_config( &server_config_a );
     server_config_a.protocol_id = SESSION_ISO_PROTOCOL_ID;
-    memcpy( server_config_a.backend_public_key, backend_public, sizeof( server_config_a.backend_public_key ) );
+    memcpy( server_config_a.server_key, server_key, sizeof( server_config_a.server_key ) );
     memcpy( server_config_a.packet_filter, SESSION_ISO_PACKET_FILTER, sizeof( server_config_a.packet_filter ) );
     server_config_a.max_clients = 1;
     server_config_a.transport = server_transport;
@@ -287,7 +286,7 @@ static void session_run_isolation_pair( const char * server_transport, const cha
 
     // --- Generation 1 on server_a (tag 0xA1) ---
     char token_a1[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    session_mint_token( backend_secret, server_a, dial_host, 0x7101ULL, token_a1 );
+    session_mint_token( server_key, server_a, dial_host, 0x7101ULL, token_a1 );
 
 #if ROCKETNET_PLATFORM == ROCKETNET_PLATFORM_LINUX && ROCKETNET_XDP
     if ( far_netns_path != NULL )
@@ -439,7 +438,7 @@ static void session_run_isolation_pair( const char * server_transport, const cha
 
     // --- Generation 2: reconnect the same client object to server_a (tag 0xB1) ---
     char token_a2[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    session_mint_token( backend_secret, server_a, dial_host, 0x7102ULL, token_a2 );
+    session_mint_token( server_key, server_a, dial_host, 0x7102ULL, token_a2 );
 #if ROCKETNET_PLATFORM == ROCKETNET_PLATFORM_LINUX && ROCKETNET_XDP
     if ( far_netns_path != NULL )
     {
@@ -598,7 +597,7 @@ static void session_run_isolation_pair( const char * server_transport, const cha
 
     // --- Generation 3: reconnect the same client object to server_b (tag 0xC1) ---
     char token_b1[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    session_mint_token( backend_secret, server_b, dial_host, 0x8101ULL, token_b1 );
+    session_mint_token( server_key, server_b, dial_host, 0x8101ULL, token_b1 );
 #if ROCKETNET_PLATFORM == ROCKETNET_PLATFORM_LINUX && ROCKETNET_XDP
     if ( far_netns_path != NULL )
     {
@@ -927,13 +926,13 @@ static void small_server_connect( rocketnet_client_t * client, const char * toke
     session_check( status == ROCKETNET_STATUS_OK );
 }
 
-static void small_server_generation( rocketnet_server_t * server, rocketnet_client_t ** clients, int count, const uint8_t * backend_secret,
+static void small_server_generation( rocketnet_server_t * server, rocketnet_client_t ** clients, int count, const uint8_t * server_key,
                                      const char * dial_host, const char * far_netns_path, double wall_start, uint8_t tag )
 {
     for ( int c = 0; c < count; ++c )
     {
         char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-        session_mint_token( backend_secret, server, dial_host, ( (uint64_t) tag << 8 ) | (uint64_t) ( c + 1 ), token );
+        session_mint_token( server_key, server, dial_host, ( (uint64_t) tag << 8 ) | (uint64_t) ( c + 1 ), token );
         small_server_connect( clients[c], token, far_netns_path );
     }
 
@@ -1049,14 +1048,13 @@ static void small_server_run( const char * server_transport, const char * client
     {
         seed[i] = (uint8_t) ( 0x5C ^ i );
     }
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    session_check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    rn_test_server_key_from_seed( seed, server_key );
 
     rocketnet_server_config_t server_config;
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = SESSION_ISO_PROTOCOL_ID;
-    memcpy( server_config.backend_public_key, backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     memcpy( server_config.packet_filter, SESSION_ISO_PACKET_FILTER, sizeof( server_config.packet_filter ) );
     server_config.max_clients = count;
     server_config.transport = server_transport;
@@ -1082,8 +1080,8 @@ static void small_server_run( const char * server_transport, const char * client
     }
 
     const double wall_start = rocketnet_time();
-    small_server_generation( server, clients, count, backend_secret, dial_host, far_netns_path, wall_start, 0xD1 );
-    small_server_generation( server, clients, count, backend_secret, dial_host, far_netns_path, wall_start, 0xD2 );
+    small_server_generation( server, clients, count, server_key, dial_host, far_netns_path, wall_start, 0xD1 );
+    small_server_generation( server, clients, count, server_key, dial_host, far_netns_path, wall_start, 0xD2 );
     printf( "small server %s: %d clients, two sessions of all eight modes, %.3f s\n", server_transport, count, rocketnet_time() - wall_start );
 
     for ( int c = 0; c < count; ++c )

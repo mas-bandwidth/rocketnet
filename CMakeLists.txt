@@ -5,10 +5,10 @@ cmake_minimum_required(VERSION 3.20)
 if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum supported macOS version" FORCE)
 endif()
-# CMake's VERSION holds numbers only, so it is the 1.3.2 of v1.3.2;
+# CMake's VERSION holds numbers only, so it is the 1.4.0 of v1.4.0;
 # the release label, prerelease included, is ROCKETNET_VERSION_STRING below,
 # read from sdk/rocketnet.h, and the installed package carries both.
-project(rocketnet VERSION 1.3.2 LANGUAGES C CXX)
+project(rocketnet VERSION 1.4.0 LANGUAGES C CXX)
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/sdk/rocketnet.h" ROCKETNET_VERSION_FULL_LINE
     REGEX "^ *#define ROCKETNET_VERSION_FULL +\"v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?\"$")
 list(LENGTH ROCKETNET_VERSION_FULL_LINE ROCKETNET_VERSION_FULL_COUNT)
@@ -439,8 +439,9 @@ if(TARGET rocketnet_shared)
 endif()
 
 # The soname follows SDK layout/calling compatibility, independently of wire version.
-# the shared library's soname follows the major version
-set(ROCKETNET_ABI_SOVERSION ${PROJECT_VERSION_MAJOR})
+# ABI revision 2 (librocketnet.so.2): 1.4.0 removed 1.3 functions and changed the
+# rocketnet_create_dev_connect_token signature, so a 1.3 binary refuses to load.
+set(ROCKETNET_ABI_SOVERSION 2)
 if(TARGET rocketnet_shared)
     set_target_properties(rocketnet_shared PROPERTIES
         OUTPUT_NAME rocketnet ARCHIVE_OUTPUT_NAME rocketnet_import
@@ -974,9 +975,8 @@ void rocketnet_channels_prepare_log( const char * name ) { (void)name; }
     # (cmake/EmbedTestFixtures.cmake), so no unit case reads a file at run time.
     # A change to a fixture or to the script regenerates the source.
     set(ROCKETNET_TEST_FIXTURES
-        standard/vectors/connect_token_v2.json
+        standard/vectors/connect_token_v3.json
         tests/wycheproof/chacha20_poly1305_test.json
-        tests/wycheproof/ed25519_test.json
         tests/wycheproof/x25519_test.json)
     set(ROCKETNET_TEST_FIXTURES_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/generated/rocketnet_test_fixtures.cpp")
     string(REPLACE ";" "," ROCKETNET_TEST_FIXTURES_ARGUMENT "${ROCKETNET_TEST_FIXTURES}")
@@ -989,7 +989,7 @@ void rocketnet_channels_prepare_log( const char * name ) { (void)name; }
         COMMENT "Embedding the unit test fixtures"
         VERBATIM)
     target_sources(test PRIVATE "${ROCKETNET_TEST_FIXTURES_SOURCE}")
-    # The one writer of standard/vectors/connect_token_v2.json: ./bin/connect_token_vectors
+    # The one writer of standard/vectors/connect_token_v3.json: ./bin/connect_token_vectors
     # <path> mints the vectors from the generator the unit case checks
     # (tools/connect_token_vectors/main.cpp) and writes only the path given.
     add_executable(connect_token_vectors tools/connect_token_vectors/main.cpp)
@@ -1335,7 +1335,7 @@ void rocketnet_channels_prepare_log( const char * name ) { (void)name; }
     if(NOT ROCKETNET_DEV)
         set(ROCKETNET_FUNCTIONAL_PRODUCTION_SHIM_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/rocketnet_functional_production_shim.h")
         file(GENERATE OUTPUT "${ROCKETNET_FUNCTIONAL_PRODUCTION_SHIM_HEADER}" CONTENT
-"#pragma once\n#include \"rocketnet.h\"\n#include \"rocketnet_layers.h\"\n#include \"rocketnet_connect_token.h\"\n#include <stddef.h>\n#include <stdint.h>\nvoid rocketnet_functional_production_server_config( struct rocketnet_server_transport_config_t * config );\nenum rocketnet_status_t rocketnet_functional_production_write_token( const char * server_address_string, uint64_t client_id, uint64_t current_timestamp, uint8_t * connect_token, size_t connect_token_bytes );\nenum rocketnet_status_t rocketnet_functional_production_create_token( const char * server_address_ipv4, const char * server_address_ipv6, const uint8_t * server_public_key, int expire_seconds, int timeout_seconds, uint64_t client_id, uint64_t protocol_id, uint64_t unix_timestamp, const uint8_t * user_data, char * connect_token );\nextern const uint8_t rocketnet_functional_production_backend_secret_key[64];\n#define rocketnet_server_transport_dev_config rocketnet_functional_production_server_config\n#define rocketnet_write_test_connect_token rocketnet_functional_production_write_token\n#define rocketnet_create_dev_connect_token rocketnet_functional_production_create_token\n#define rocketnet_dev_backend_secret_key rocketnet_functional_production_backend_secret_key\n#define rocketnet_platform_set_ipv6_socket_available_for_testing( x ) ((void)0)\n")
+"#pragma once\n#include \"rocketnet.h\"\n#include \"rocketnet_layers.h\"\n#include \"rocketnet_connect_token.h\"\n#include <stddef.h>\n#include <stdint.h>\nvoid rocketnet_functional_production_server_config( struct rocketnet_server_transport_config_t * config );\nenum rocketnet_status_t rocketnet_functional_production_write_token( const char * server_address_string, uint64_t client_id, uint64_t current_timestamp, uint8_t * connect_token, size_t connect_token_bytes );\nenum rocketnet_status_t rocketnet_functional_production_create_token( const char * server_address_ipv4, const char * server_address_ipv6, int expire_seconds, int timeout_seconds, uint64_t client_id, uint64_t protocol_id, uint64_t unix_timestamp, const uint8_t * user_data, char * connect_token );\nextern const uint8_t rocketnet_functional_production_server_key[32];\n#define rocketnet_server_transport_dev_config rocketnet_functional_production_server_config\n#define rocketnet_write_test_connect_token rocketnet_functional_production_write_token\n#define rocketnet_create_dev_connect_token rocketnet_functional_production_create_token\n#define rocketnet_dev_server_key rocketnet_functional_production_server_key\n#define rocketnet_platform_set_ipv6_socket_available_for_testing( x ) ((void)0)\n")
         add_executable(functional_production
             tests/functional/main.cpp
             tests/functional/rocketnet_functional_tests.cpp
@@ -1610,8 +1610,8 @@ endif()
 configure_package_config_file(cmake/RocketNetConfig.cmake.in
     "${CMAKE_CURRENT_BINARY_DIR}/RocketNetConfig.cmake"
     INSTALL_DESTINATION ${ROCKETNET_PACKAGE_DIR})
-# find_package compares numbers, so the package version is 1.3.2; the label
-# v1.3.2 rides beside it as RocketNet_VERSION_STRING; the prerelease string
+# find_package compares numbers, so the package version is 1.4.0; the label
+# v1.4.0 rides beside it as RocketNet_VERSION_STRING; the prerelease string
 # is empty for this release (cmake/RocketNetConfig.cmake.in).
 write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/RocketNetConfigVersion.cmake"
     VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)

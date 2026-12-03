@@ -253,14 +253,14 @@ static int split_parse_limit( const char * text, double * value )
     return 1;
 }
 
-static int split_decode_key( const char * hex, uint8_t key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES] )
+static int split_decode_key( const char * hex, uint8_t key[ROCKETNET_SERVER_KEY_BYTES] )
 {
-    if ( !hex || strlen( hex ) != 2 * ROCKETNET_SERVER_PUBLIC_KEY_BYTES )
+    if ( !hex || strlen( hex ) != 2 * ROCKETNET_SERVER_KEY_BYTES )
     {
         return 0;
     }
 
-    for ( int i = 0; i < ROCKETNET_SERVER_PUBLIC_KEY_BYTES; ++i )
+    for ( int i = 0; i < ROCKETNET_SERVER_KEY_BYTES; ++i )
     {
         const char hi = hex[2 * i], lo = hex[2 * i + 1];
         const int h = hi >= '0' && hi <= '9' ? hi - '0' : hi >= 'a' && hi <= 'f' ? hi - 'a' + 10
@@ -341,29 +341,32 @@ static int split_stock_profile_environment( void )
     return 1;
 }
 
-static void split_encode_key( const uint8_t key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES],
-                              char hex[2 * ROCKETNET_SERVER_PUBLIC_KEY_BYTES + 1] )
+static void split_encode_key( const uint8_t key[ROCKETNET_SERVER_KEY_BYTES],
+                              char hex[2 * ROCKETNET_SERVER_KEY_BYTES + 1] )
 {
     static const char digits[] = "0123456789abcdef";
 
-    for ( int i = 0; i < ROCKETNET_SERVER_PUBLIC_KEY_BYTES; ++i )
+    for ( int i = 0; i < ROCKETNET_SERVER_KEY_BYTES; ++i )
     {
         hex[2 * i] = digits[key[i] >> 4];
         hex[2 * i + 1] = digits[key[i] & 15];
     }
 
-    hex[2 * ROCKETNET_SERVER_PUBLIC_KEY_BYTES] = 0;
+    hex[2 * ROCKETNET_SERVER_KEY_BYTES] = 0;
 }
+
+/* The server runs under the published development server key and prints it
+   on its ready line (the key is public); each client shard takes it on the
+   command line and seals its tokens under it. */
+static const uint8_t split_dev_server_key[ROCKETNET_SERVER_KEY_BYTES] = ROCKETNET_DEV_SERVER_KEY;
 
 static void split_server_config( struct rocketnet_server_config_t * config, int total )
 {
-    static const uint8_t dev_backend_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES] = ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
-
     rocketnet_server_default_config( config );
     config->protocol_id = LOAD_PROTOCOL_ID;
     config->max_clients = total;
     config->handshake_deadline_seconds = 10;
-    memcpy( config->backend_public_key, dev_backend_key, sizeof( config->backend_public_key ) );
+    memcpy( config->server_key, split_dev_server_key, sizeof( config->server_key ) );
 }
 
 static void split_client_config( struct rocketnet_client_config_t * config )
@@ -1724,10 +1727,8 @@ static int split_server_run( int total, int duration, uint64_t run_id, const cha
         split_capture_init( &capture, "server", run_id, 0, total, capture_entries, &source, &emit );
     }
 
-    uint8_t key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    char key_hex[2 * ROCKETNET_SERVER_PUBLIC_KEY_BYTES + 1];
-    rocketnet_server_public_key( server, key );
-    split_encode_key( key, key_hex );
+    char key_hex[2 * ROCKETNET_SERVER_KEY_BYTES + 1];
+    split_encode_key( split_dev_server_key, key_hex );
     result.startup_utc_s = (uint64_t) time( NULL );
     printf( "split_ready: schema=split_v1 role=server run_id=%016" PRIx64 " total=%d "
             "duration_s=%d profile=default payload_bytes=%s rate_target_hz=%d load=%s "
@@ -2291,7 +2292,7 @@ static void split_print_shard_waiting( const struct split_client_t * clients, in
 }
 
 static int split_client_run( int total, int duration, uint64_t run_id, int first, int count,
-                             const char * address, const uint8_t key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES],
+                             const char * address, const uint8_t key[ROCKETNET_SERVER_KEY_BYTES],
                              double aggregate_limit_kbps )
 {
     struct split_result_t result = { 0 };
@@ -2377,8 +2378,16 @@ static int split_client_run( int total, int duration, uint64_t run_id, int first
         char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
         const uint32_t global = (uint32_t) ( first + i );
 
-        if ( rocketnet_create_dev_connect_token( address, NULL, key, 30, SPLIT_TOKEN_TIMEOUT_SECONDS,
-                                                 (uint64_t) global + 1, LOAD_PROTOCOL_ID, token_now, NULL, token ) != ROCKETNET_STATUS_OK )
+        struct rocketnet_connect_token_config_t token_config;
+        rocketnet_connect_token_default_config( &token_config );
+        memcpy( token_config.server_key, key, sizeof( token_config.server_key ) );
+        token_config.server_address_ipv4 = address;
+        token_config.client_id = (uint64_t) global + 1;
+        token_config.protocol_id = LOAD_PROTOCOL_ID;
+        token_config.expire_seconds = 30;
+        token_config.timeout_seconds = SPLIT_TOKEN_TIMEOUT_SECONDS;
+        token_config.unix_timestamp = token_now;
+        if ( rocketnet_create_connect_token( &token_config, token ) != ROCKETNET_STATUS_OK )
         {
             goto cleanup;
         }
@@ -2955,7 +2964,7 @@ int main( int argc, char ** argv )
          strlen( argv[7] ) < ROCKETNET_MAX_ADDRESS_STRING_BYTES && strchr( argv[7], ':' ) &&
          split_parse_limit( argv[9], &aggregate_limit_kbps ) )
     {
-        uint8_t key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
+        uint8_t key[ROCKETNET_SERVER_KEY_BYTES];
         if ( split_decode_key( argv[8], key ) )
         {
             return split_client_run( total, duration, run_id, first, count, argv[7], key,

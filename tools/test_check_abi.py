@@ -43,13 +43,13 @@ class CheckAbiTest(unittest.TestCase):
         self.assertIn(RECEIPT, text)
         self.header.write_text(text.replace(RECEIPT, RECEIPT + "\n    uint32_t moved_in;", 1))
         problems = self.problems()
-        self.assertIn("ABI BREAK: field rocketnet_receipt_t status 4 4 (recorded in abi_v1.txt)", problems)
+        self.assertIn("ABI BREAK: field rocketnet_receipt_t status 4 4 (recorded in abi_v2.txt)", problems)
         self.assertTrue(any(p.startswith("NOT RECORDED: field rocketnet_receipt_t moved_in") for p in problems), problems)
 
     def test_a_removed_export_is_a_break(self):
         names = check_abi.read_exports(self.exports)
         self.exports.write_text("\n".join(name for name in names if name != "rocketnet_init") + "\n")
-        self.assertEqual(self.problems(), ["ABI BREAK: export rocketnet_init (recorded in abi_v1.txt)"])
+        self.assertEqual(self.problems(), ["ABI BREAK: export rocketnet_init (recorded in abi_v2.txt)"])
 
     def replace(self, old, new):
         text = self.header.read_text()
@@ -108,14 +108,14 @@ class CheckAbiTest(unittest.TestCase):
         self.replace("ROCKETNET_EXPORT uint32_t rocketnet_version( void );", "")
         problems = self.problems()
         self.assertIn("NOT RECORDED: prototype rocketnet_version <not found in rocketnet.h> "
-                      "(a 1.x addition is added to abi_v1.txt)", problems)
+                      "(an ABI 2 addition is added to abi_v2.txt)", problems)
 
     def test_an_unrecorded_export_must_be_recorded(self):
         self.exports.write_text(self.exports.read_text() + "rocketnet_new_function\n")
         self.assertEqual(self.problems(),
-                         ["NOT RECORDED: export rocketnet_new_function (a 1.x addition is added to abi_v1.txt)",
+                         ["NOT RECORDED: export rocketnet_new_function (an ABI 2 addition is added to abi_v2.txt)",
                           "NOT RECORDED: prototype rocketnet_new_function <not found in rocketnet.h> "
-                          "(a 1.x addition is added to abi_v1.txt)"])
+                          "(an ABI 2 addition is added to abi_v2.txt)"])
 
     def test_zero_inputs_is_an_error(self):
         empty = Path(self.tmp.name) / "empty.txt"

@@ -8,8 +8,10 @@ none: a subprocess runs check_sodium.main() with check_sodium.load replaced by
 FakeLibrary, a small stand-in written with hashlib that keeps the properties
 the tool checks (the published X25519 base-point vector, refusal of the zero
 point, of a flipped signature bit and of a corrupt ciphertext, and opening of
-the other side's sealed box). The planted break makes the vendor's SHA-512
-differ in one bit. The empty-file case runs the real tool as a process."""
+the other side's sealed box). One planted break makes the vendor's SHA-512
+differ in one bit; another makes its XChaCha20-Poly1305, the connect token's
+seal, differ in one bit. The empty-file case runs the real tool as a
+process."""
 
 import ctypes as c
 import hashlib
@@ -61,8 +63,9 @@ def put(buffer, data):
 class FakeLibrary:
     """Exposes each function under its plain and its rocketnet_sodium_ name."""
 
-    def __init__(self, differs):
+    def __init__(self, differs, xchacha_differs=False):
         self.differs = differs
+        self.xchacha_differs = xchacha_differs
 
     def __getattr__(self, name):
         method = getattr(self, "_" + (name[len(PREFIX):] if name.startswith(PREFIX) else name))
@@ -149,11 +152,34 @@ class FakeLibrary:
         mlen._obj.value = len(body)
         return 0
 
+    def _crypto_aead_xchacha20poly1305_ietf_encrypt(self, out, clen, m, mlen, ad, adlen, nsec, npub, k):
+        body = xor(m[:mlen], k, b"x" + bytes(npub))
+        tag = h(b"xaead", k, npub, ad[:adlen], body)[:16]
+        if self.xchacha_differs:
+            tag = bytes([tag[0] ^ 1]) + tag[1:]
+        put(out, body + tag)
+        return 0
+
+    def _crypto_aead_xchacha20poly1305_ietf_decrypt(self, out, mlen, nsec, sealed, clen, ad, adlen, npub, k):
+        sealed = bytes(sealed)[:clen]
+        body, tag = sealed[:-16], sealed[-16:]
+        expected = h(b"xaead", k, npub, ad[:adlen], body)[:16]
+        if self.xchacha_differs:
+            expected = bytes([expected[0] ^ 1]) + expected[1:]
+        if tag != expected:
+            return -1
+        put(out, xor(body, k, b"x" + bytes(npub)))
+        mlen._obj.value = len(body)
+        return 0
+
 
 def loader(mode):
-    """mode "agree": both libraries agree; "vendor-differs": the vendor's SHA-512 is wrong."""
+    """mode "agree": both libraries agree; "vendor-differs": the vendor's
+    SHA-512 is wrong; "vendor-xchacha-differs": the vendor's XChaCha20-Poly1305
+    tag is wrong."""
     def load(path):
-        return FakeLibrary(mode == "vendor-differs" and Path(path).name == "vendor.so")
+        vendor = Path(path).name == "vendor.so"
+        return FakeLibrary(mode == "vendor-differs" and vendor, mode == "vendor-xchacha-differs" and vendor)
     return load
 
 
@@ -183,6 +209,11 @@ class CheckSodiumTest(unittest.TestCase):
         result = self.run_main("vendor-differs")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("crypto_hash_sha512", result.stderr)
+
+    def test_a_vendor_whose_token_seal_differs_is_refused(self):
+        result = self.run_main("vendor-xchacha-differs")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("crypto_aead_xchacha20poly1305_ietf_encrypt", result.stderr)
 
     def test_an_empty_library_file_is_refused(self):
         result = subprocess.run([sys.executable, str(TOOL), str(self.vendor),
