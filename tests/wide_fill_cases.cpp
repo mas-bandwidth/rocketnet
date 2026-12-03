@@ -197,7 +197,7 @@ static void wide_fill_connect_all( wide_fill_world_t * world )
         const char * addresses[] = { address };
         char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
         check( rn_test_production_token_string( world->server_key, WIDE_FILL_PROTOCOL, addresses, 1,
-                                            (uint64_t) ( 0x5100 + c ), 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+                                                (uint64_t) ( 0x5100 + c ), 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
         check( rn_test_client_connect_after_completion( world->clients[c], token ) == ROCKETNET_STATUS_OK );
     }
 

@@ -299,7 +299,7 @@ void harness_read_connect_data( void )
     __CPROVER_assert( output.ipv6_address[0] == connect_data[ROCKETNET_CONNECT_DATA_OFFSET_IPV6] && output.ipv6_address[17] == connect_data[ROCKETNET_CONNECT_DATA_OFFSET_IPV6 + 17],
                       "the ipv6 address is read at its offset" );
     __CPROVER_assert( ROCKETNET_CONNECT_DATA_OFFSET_IPV6 + 18 == ROCKETNET_CONNECT_DATA_OFFSET_PAD &&
-                      ROCKETNET_CONNECT_DATA_OFFSET_PAD + ROCKETNET_CONNECT_DATA_PAD_BYTES == ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID,
+                          ROCKETNET_CONNECT_DATA_OFFSET_PAD + ROCKETNET_CONNECT_DATA_PAD_BYTES == ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID,
                       "the pad lies between the ipv6 address and the server key id" );
     __CPROVER_assert( output.server_key_id[0] == connect_data[ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID] && output.server_key_id[ROCKETNET_SERVER_KEY_ID_BYTES - 1] == connect_data[ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID + ROCKETNET_SERVER_KEY_ID_BYTES - 1],
                       "the server key id is read at its offset" );

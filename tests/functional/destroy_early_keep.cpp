@@ -218,7 +218,7 @@ static void destroy_pair_create( destroy_pair_t * pair, void * context )
     const char * addresses[] = { address };
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
     check( rn_test_production_token_string( pair->server_key, DESTROY_EARLY_PROTOCOL,
-                                        addresses, 1, 0xD7001ULL, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+                                            addresses, 1, 0xD7001ULL, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
     check( rocketnet_client_connect( pair->client, token ) == ROCKETNET_STATUS_OK );
     check( rocketnet_client_transport_name( pair->client ) != NULL );
     check( strcmp( rocketnet_client_transport_name( pair->client ), "loopback" ) != 0 );

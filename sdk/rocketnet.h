@@ -32,12 +32,11 @@
 
 /// ROCKETNET_DEV is 1 by default: a development build. Development builds
 /// provide rocketnet_create_dev_connect_token and ROCKETNET_DEV_SERVER_KEY,
-/// and accept the published development server key and the test packet
-/// filter. Production builds define ROCKETNET_DEV 0 (CMake:
-/// -DROCKETNET_DEV=OFF), which compiles all of that out. A production build
-/// refuses the development server key at server start and at connect token
-/// creation, a token sealed under it at client connect, and the test packet
-/// filter at create. Portable
+/// and accept the published development server key and the test packet filter.
+/// Production builds define ROCKETNET_DEV 0 (CMake: -DROCKETNET_DEV=OFF), which
+/// compiles all of that out. A production build refuses the development server
+/// key at server start and at connect token creation, a token sealed under it
+/// at client connect, and the test packet filter at create. Portable
 /// clients and servers are available in both modes.
 
 #if !defined( ROCKETNET_DEV )

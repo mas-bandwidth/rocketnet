@@ -102,7 +102,7 @@ static void rocketnet_server_connection_id_assigned( struct rocketnet_server_pro
 // FloodWindowBounded).
 
 static void rocketnet_token_verify_budget_decay( struct rocketnet_token_verify_budget_t * budget,
-                                                     uint64_t current_timestamp )
+                                                 uint64_t current_timestamp )
 {
     if ( current_timestamp < budget->window_start ||
          current_timestamp >= budget->window_start + (uint64_t) ROCKETNET_TOKEN_VERIFY_FAILURE_WINDOW_SECONDS )
@@ -114,8 +114,8 @@ static void rocketnet_token_verify_budget_decay( struct rocketnet_token_verify_b
 }
 
 int rocketnet_token_verify_budget_allow( struct rocketnet_token_verify_budget_t * budget,
-                                             const struct rocketnet_address_t * source,
-                                             uint64_t current_timestamp )
+                                         const struct rocketnet_address_t * source,
+                                         uint64_t current_timestamp )
 {
     rocketnet_token_verify_budget_decay( budget, current_timestamp );
 
@@ -150,8 +150,8 @@ int rocketnet_token_verify_budget_allow( struct rocketnet_token_verify_budget_t 
 }
 
 void rocketnet_token_verify_budget_record_failure( struct rocketnet_token_verify_budget_t * budget,
-                                                       const struct rocketnet_address_t * source,
-                                                       uint64_t current_timestamp )
+                                                   const struct rocketnet_address_t * source,
+                                                   uint64_t current_timestamp )
 {
     rocketnet_token_verify_budget_decay( budget, current_timestamp );
 

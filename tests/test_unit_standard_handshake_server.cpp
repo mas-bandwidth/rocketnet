@@ -917,7 +917,7 @@ static void test_request_rungs_budget_before_claim()
     for ( int i = 0; i < ROCKETNET_TOKEN_VERIFY_FAILURE_BUDGET; ++i )
     {
         rocketnet_token_verify_budget_record_failure( &test.server.token_verify_budget,
-                                                          &test.client_address, ROCKETNET_TEST_CREATE_TS );
+                                                      &test.client_address, ROCKETNET_TEST_CREATE_TS );
     }
 
     uint8_t response[ROCKETNET_RECEIVE_CEILING];

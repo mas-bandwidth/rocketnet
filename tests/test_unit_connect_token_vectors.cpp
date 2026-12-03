@@ -430,18 +430,18 @@ static void test_deterministic_seal_matches_libsodium()
         uint8_t opened[ROCKETNET_PRIVATE_BLOCK_BYTES];
         unsigned long long opened_bytes = 0;
         rocketnet_unit_check( crypto_aead_xchacha20poly1305_ietf_decrypt( opened, &opened_bytes, NULL,
-                                                                         sealed, ROCKETNET_SEALED_BLOCK_BYTES,
-                                                                         token_a, ROCKETNET_TOKEN_AD_BYTES,
-                                                                         nonce, server_key ) == 0 );
+                                                                          sealed, ROCKETNET_SEALED_BLOCK_BYTES,
+                                                                          token_a, ROCKETNET_TOKEN_AD_BYTES,
+                                                                          nonce, server_key ) == 0 );
         rocketnet_unit_check( opened_bytes == ROCKETNET_PRIVATE_BLOCK_BYTES );
         rocketnet_unit_check( memcmp( opened, expected_private_block, ROCKETNET_PRIVATE_BLOCK_BYTES ) == 0 );
 
         uint8_t resealed[ROCKETNET_SEALED_BLOCK_BYTES];
         unsigned long long resealed_bytes = 0;
         rocketnet_unit_check( crypto_aead_xchacha20poly1305_ietf_encrypt( resealed, &resealed_bytes,
-                                                                         expected_private_block, ROCKETNET_PRIVATE_BLOCK_BYTES,
-                                                                         token_a, ROCKETNET_TOKEN_AD_BYTES,
-                                                                         NULL, input->token_nonce, server_key ) == 0 );
+                                                                          expected_private_block, ROCKETNET_PRIVATE_BLOCK_BYTES,
+                                                                          token_a, ROCKETNET_TOKEN_AD_BYTES,
+                                                                          NULL, input->token_nonce, server_key ) == 0 );
         rocketnet_unit_check( resealed_bytes == ROCKETNET_SEALED_BLOCK_BYTES );
         rocketnet_unit_check( memcmp( resealed, sealed, ROCKETNET_SEALED_BLOCK_BYTES ) == 0 );
 
