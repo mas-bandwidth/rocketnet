@@ -32,6 +32,7 @@ includes `rocketnet.h` must be rebuilt against v1.4.0.
 
 ## API and ABI
 
+- The soname is now `librocketnet.so.2` because 1.3 functions were removed and one signature changed; rebuild against 1.4.
 - The server config's `server_key[ROCKETNET_SERVER_KEY_BYTES]` (environment
   `ROCKETNET_SERVER_SERVER_KEY`, base64, logged redacted) replaces `backend_public_key`
   (`ROCKETNET_SERVER_BACKEND_PUBLIC_KEY`) and `server_secret_key`. All zeros is refused at start
@@ -50,7 +51,7 @@ includes `rocketnet.h` must be rebuilt against v1.4.0.
   `ROCKETNET_SERVER_SECRET_KEY_BYTES` and the four old development key macros.
 - Both config structs keep their v1.3 sizes and every field offset: `server_key` takes the
   removed key's place, and reserved slots (`reserved_0`, and `reserved_1` in the token config)
-  fill the rest. Leave them zero. The ABI baseline (`tools/abi_v1.txt`) records the removals
+  fill the rest. Leave them zero. The ABI baseline (`tools/abi_v2.txt`) records the removals
   above; [ABI-EVOLUTION.md](ABI-EVOLUTION.md) has the field-by-field table.
 - Counters: the contract still holds 315 counters with the same ids and names.
   `CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY` and `CONNECTION_REQUEST_SEALED_MISMATCH` are

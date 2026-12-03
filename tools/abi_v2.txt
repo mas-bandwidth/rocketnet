@@ -1,6 +1,6 @@
-# The 1.x C ABI of sdk/rocketnet.h on 64-bit targets, default build: exports,
+# The C ABI (revision 2) of sdk/rocketnet.h on 64-bit targets, default build: exports,
 # prototypes, typedefs, struct sizes, field offsets, sizes and types, enumerator
-# values and macro values. Checked by tools/check_abi.py; within 1.x lines are
+# values and macro values. Checked by tools/check_abi.py; within ABI 2 lines are
 # only added.
 export rocketnet_assert_function
 export rocketnet_client_abort_message

@@ -439,8 +439,9 @@ if(TARGET rocketnet_shared)
 endif()
 
 # The soname follows SDK layout/calling compatibility, independently of wire version.
-# the shared library's soname follows the major version
-set(ROCKETNET_ABI_SOVERSION ${PROJECT_VERSION_MAJOR})
+# ABI revision 2 (librocketnet.so.2): 1.4.0 removed 1.3 functions and changed the
+# rocketnet_create_dev_connect_token signature, so a 1.3 binary refuses to load.
+set(ROCKETNET_ABI_SOVERSION 2)
 if(TARGET rocketnet_shared)
     set_target_properties(rocketnet_shared PROPERTIES
         OUTPUT_NAME rocketnet ARCHIVE_OUTPUT_NAME rocketnet_import
