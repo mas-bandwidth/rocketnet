@@ -6,10 +6,14 @@
 # day the framework next re-vendors. No other workflow on main builds a
 # consumer of this size against main.
 #
+# The source job clones the framework once, on a runner that holds its
+# read-only deploy key (below), and hands it to both legs as a git bundle
+# (artifact framework-bundle, kept one day).
+#
 # Each leg:
 #
-#   1. tools/framework_vendor_main.sh clones the framework read-only (its push
-#      URL is "no-push"; nothing here pushes) and runs the framework's own
+#   1. tools/framework_vendor_main.sh clones the framework from that bundle,
+#      read-only (its push URL is "no-push"; nothing here pushes), and runs the framework's own
 #      scripts/revendor_rocketnet.sh at rocketnet main, which also checks the
 #      copy. Its last line is the verdict: framework vendor: pass|fail ...
 #   2. The framework builds the way its own CI builds it on that OS: cmake and
@@ -24,15 +28,18 @@
 # It always vendors main, whatever ref the workflow runs from: the framework's
 # re-vendor script refuses a commit that is not on main.
 #
-# THE TOKEN (an owner decision). The framework is private and in another
-# organisation, so GITHUB_TOKEN cannot read it. FRAMEWORK_READ_TOKEN is a
-# repository secret only the owner can add: read-only contents on
-# robotgamedevelopers/framework. Until it exists every leg is red with
-# "FRAMEWORK_READ_TOKEN is not set" -- a failure that says so, never a skip.
-# The branch this came from fell back to SPACE_READ_TOKEN, the release gate's
-# token; that fallback is dropped here so a token is never used beyond the
-# purpose it was minted for. github.token reads rocketnet main for the
-# re-vendor script's own fetch.
+# THE DEPLOY KEY. The framework is private and in another organisation, so
+# GITHUB_TOKEN cannot read it, and no token secret is used. The runners the
+# source job can take ([self-hosted, Linux, X64, fleet, long]: hetzner1-1 and
+# intel-1, login ghrunner) each hold a READ-ONLY deploy key for
+# robotgamedevelopers/framework, one repository per key, installed by the
+# fleet's deploy-keys play (nova-fleet github-runners --tags deploy-keys),
+# which sends exactly the framework's https URL through the key. A runner
+# without it is refused by name before any network ("no deploy key ...",
+# naming the play). The Windows leg runs as NETWORK SERVICE on captain, where
+# the play places no deploy key, and Linux org runners hold none either: the
+# bundle reaches them instead, so the key stays on the two hosts that clone.
+# github.token reads rocketnet main for the re-vendor script's own fetch.
 #
 # The toolchain: the framework's code generators build with go, which the
 # fleet's runners must already carry (checked by name; nothing is installed).
@@ -62,8 +69,39 @@ defaults:
 
 jobs:
 
+  source:
+    name: framework source through the fleet's deploy key
+    # the runners that hold the framework's deploy key (header)
+    runs-on: [self-hosted, Linux, X64, fleet, long]
+    timeout-minutes: 60
+    concurrency:
+      group: nightly-framework-source-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Clone the framework through this runner's deploy key
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/framework.bundle"
+          tools/framework_vendor_main.sh --bundle main "$RUNNER_TEMP/framework.bundle"
+
+      - name: Hand the framework to the legs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: framework-bundle
+          path: ${{ runner.temp }}/framework.bundle
+          if-no-files-found: error
+          retention-days: 1
+          # a bundle is already compressed
+          compression-level: 0
+
   linux:
     name: framework on rocketnet main (Linux)
+    needs: source
     runs-on: [self-hosted, Linux, X64, fleet]
     timeout-minutes: 7200
     # keyed by the event as well as the ref: a dispatch never cancels or
@@ -72,7 +110,6 @@ jobs:
       group: nightly-framework-linux-${{ github.event_name }}-${{ github.ref }}
       cancel-in-progress: false
     env:
-      FRAMEWORK_READ_TOKEN: ${{ secrets.FRAMEWORK_READ_TOKEN }}
       ROCKETNET_READ_TOKEN: ${{ github.token }}
     steps:
 
@@ -95,6 +132,17 @@ jobs:
             missing=1
           fi
           exit "$missing"
+
+      - name: Take the framework from the source job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: framework-bundle
+          path: ${{ runner.temp }}/framework-source
+
+      - name: Clone the framework from its bundle
+        run: |
+          set -euo pipefail
+          echo "FRAMEWORK_URL=$RUNNER_TEMP/framework-source/framework.bundle" >> "$GITHUB_ENV"
 
       - name: Vendor rocketnet main into the framework
         run: |
@@ -126,13 +174,13 @@ jobs:
 
   windows:
     name: framework on rocketnet main (Windows)
+    needs: source
     runs-on: [self-hosted, Windows, X64, rocketnet-windows]
     timeout-minutes: 7200
     concurrency:
       group: nightly-framework-windows-${{ github.event_name }}-${{ github.ref }}
       cancel-in-progress: false
     env:
-      FRAMEWORK_READ_TOKEN: ${{ secrets.FRAMEWORK_READ_TOKEN }}
       ROCKETNET_READ_TOKEN: ${{ github.token }}
     defaults:
       run:
@@ -154,6 +202,17 @@ jobs:
             fi
           done
           exit "$missing"
+
+      - name: Take the framework from the source job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: framework-bundle
+          path: ${{ runner.temp }}/framework-source
+
+      - name: Clone the framework from its bundle
+        run: |
+          set -euo pipefail
+          echo "FRAMEWORK_URL=$RUNNER_TEMP/framework-source/framework.bundle" >> "$GITHUB_ENV"
 
       - name: Vendor rocketnet main into the framework
         run: |
