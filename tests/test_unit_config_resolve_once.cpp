@@ -379,3 +379,35 @@ static void test_config_transport_order_auto_refuses_more_than_max_candidates()
     rocketnet_quiet( 0 );
 }
 REGISTER_UNIT_TEST( test_config_transport_order_auto_refuses_more_than_max_candidates );
+
+// "auto" is the whole value with spaces and tabs trimmed from both ends, so
+// "\tauto \t" is auto; a value that only starts like it ("autx", "aut") is a
+// transport list naming an unknown transport, and refused (planted: the
+// trailing trim tests the wrong character and "auto\t" is refused; and,
+// apart, the comparison covers three letters and "autx" is taken as auto).
+
+static void test_config_transport_order_auto_is_the_whole_trimmed_value()
+{
+    rocketnet_quiet( 1 );
+
+    const int available[1] = { ROCKETNET_TRANSPORT_PORTABLE };
+    struct rocketnet_transport_order_t transport_order;
+    for ( int server = 0; server < 2; server++ )
+    {
+        const char * const autos[3] = { "auto\t", "\tauto \t", "auto " };
+        for ( int i = 0; i < 3; i++ )
+        {
+            check( rocketnet_transport_order_parse( autos[i], available, 1, &transport_order, server != 0 ) );
+            check( transport_order.num_candidates == 1 && transport_order.candidates[0] == ROCKETNET_TRANSPORT_PORTABLE );
+        }
+
+        const char * const others[3] = { "autx", "aut", "autoo" };
+        for ( int i = 0; i < 3; i++ )
+        {
+            check( !rocketnet_transport_order_parse( others[i], available, 1, &transport_order, server != 0 ) );
+        }
+    }
+
+    rocketnet_quiet( 0 );
+}
+REGISTER_UNIT_TEST( test_config_transport_order_auto_is_the_whole_trimmed_value );

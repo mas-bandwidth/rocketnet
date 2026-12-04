@@ -1002,6 +1002,23 @@ static void test_channel_config_front_ready_rotation_and_work()
     rocketnet_unit_check( ( region->send_descriptors[wrapped_next[2]].ordering & 0xFFFFFFu ) == 0 );
     rocketnet_unit_check( region->channel_send[0].ordered_write == 0x1000001u );
     rn_unit_arena_destroy( arena );
+
+    // the config put in front of a channel already ready: both links of the
+    // pair are written, so the old head can later leave from the middle
+    // (planted: the old head's ready_prev left at NONE)
+
+    arena = schedule_arena( &config );
+    region = rn_arena_region( arena, 0 );
+    rocketnet_unit_check( rn_ordered_init( &ordered, region, &config, NULL, 1, ROCKETNET_MESSAGE_SINGLE_BYTES ) );
+    channels = &ordered.channels;
+    channels->payload_capacity = 40;
+    rocketnet_unit_check( schedule_enqueue( channels, 1, 16 ) );
+    rocketnet_unit_check( channels->ready_head == 1 && channels->ready_tail == 1 );
+    rocketnet_unit_check( rn_ordered_announce_config( &ordered, &config ) );
+    rocketnet_unit_check( channels->ready_head == 0 && channels->ready_tail == 1 );
+    rocketnet_unit_check( region->channel_send[0].ready_prev == RN_DESCRIPTOR_NONE && region->channel_send[0].ready_next == 1 );
+    rocketnet_unit_check( region->channel_send[1].ready_prev == 0 && region->channel_send[1].ready_next == RN_DESCRIPTOR_NONE );
+    rn_unit_arena_destroy( arena );
 }
 
 REGISTER_UNIT_TEST( test_channel_queue_fill_refuses_and_keeps_the_queue );

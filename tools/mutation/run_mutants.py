@@ -1,14 +1,23 @@
 #!/usr/bin/env python3
-"""Source-level mutation testing of the core protocol files against ./bin/test.
+"""Source-level mutation testing of the SDK sources against the tests that can kill them.
 
 Each mutant is one textual change on a code line (never a comment, a string or a
 preprocessor line). Every worker owns a copy of the tree under --work-dir, built
-once and then rebuilt incrementally after the one-file change. The unit suite is
-the oracle:
+once and then rebuilt incrementally after the one-file change. The oracle is
+every suite of the development build, in JUDGES order: the unit suite
+./bin/test first, then, for a mutant it does not kill, the functional tier
+(the small functional binaries, then ./bin/functional, which runs the
+transport cases on real sockets and the test_transport_control and test_xdp
+rows). A transport, platform or driver source is reached mostly by the
+functional tier (unit tests open no sockets), so judging it by ./bin/test
+alone makes most of its mutants survive by construction. The functional
+targets are built only for a mutant the unit suite let through:
 
-  detected        ./bin/test exits non-zero
-  timed_out       ./bin/test runs past the timeout (counted as detected, listed apart)
-  survived        ./bin/test exits zero
+  detected        a judge exits non-zero (killed_by names the first one)
+  timed_out       a judge runs past its timeout (counted as detected, listed apart)
+  survived        every judge exits zero
+  compiled_out    every judge binary is byte for byte the unmutated one (not
+                  judged: the change is not in this build; listed, never failing)
   did_not_compile the build fails (a text mutator has no type awareness)
   not_run         the time budget ran out first
 
@@ -78,7 +87,43 @@ DEFAULT_FILES = [
     "sdk/rocketnet_window_send.cpp",
 ]
 
-RELATIONAL = {"<": ["<=", ">"], "<=": ["<", ">="], ">": [">=", "<"], ">=": [">", "<="], "==": ["!="], "!=": ["=="]}
+# The judges, in order: (name, the cmake targets it needs, the binary under
+# bin/). The first is the unit suite every mutant runs; the rest run only for
+# a mutant the ones before it did not kill. Each judge runs unmutated in every
+# worker before the campaign, and must pass there: a judge that fails on the
+# library as it is judges nothing. test_lifecycle, test_transport and
+# test_wide_fill are the CI functional steps outside ./bin/functional
+# (CMakeLists.txt); building functional builds test_transport_control and,
+# where XDP is on, test_xdp, which ./bin/functional runs as rows.
+JUDGES = (
+    ("unit", ("test",), "test"),
+    ("lifecycle", ("test_lifecycle",), "test_lifecycle"),
+    ("transport", ("test_transport",), "test_transport"),
+    ("wide_fill", ("test_wide_fill",), "test_wide_fill"),
+    ("functional", ("functional",), "functional"),
+)
+
+
+# The least time a judge is given before a mutant counts as timed_out. A
+# timeout is there to end a mutant that hangs; test_transport and
+# test_lifecycle run unmutated in under a second (space, 2026-12-04: 0.0 s and
+# 0.5 s), where three times their run is a scheduling hiccup, not a hang.
+JUDGE_TIMEOUT_FLOOR_SECONDS = 60.0
+
+
+def first_kill(outcomes):
+    """The verdict of a mutant from its judges' outcomes in JUDGES order, each
+    (name, exit code or None on timeout): (status, killed_by). The first judge
+    that does not exit zero decides; every judge exiting zero is a survivor."""
+    for name, code in outcomes:
+        if code is None:
+            return "timed_out", name
+        if code != 0:
+            return "detected", name
+    return "survived", None
+
+
+RELATIONAL = {"<":["<=", ">"], "<=": ["<", ">="], ">": [">=", "<"], ">=": [">", "<="], "==": ["!="], "!=": ["=="]}
 ARITHMETIC = {"+": ["-"], "-": ["+"], "*": ["/"], "/": ["*"], "+=": ["-="], "-=": ["+="]}
 BOOLEAN = {"&&": ["||"], "||": ["&&"]}
 OPERATOR_RE = re.compile(r"<<=|>>=|<<|>>|->|<=|>=|==|!=|&&|\|\||\+\+|--|\+=|-=|\*=|/=|%=|[<>+\-*/=!]")
@@ -479,6 +524,9 @@ def summary_markdown(info, chosen):
              f"Rule: {info['rule']}", "",
              f"Mutants: {info['generated']} generated, {info['in_slice']} in the slice, {len(chosen)} run; "
              + ", ".join(f"{k} {v}" for k, v in info["counts"].items()), ""]
+    if info.get("killed_by"):
+        lines += ["Killed by (first judge to fail, in order): "
+                  + ", ".join(f"{k} {v}" for k, v in info["killed_by"].items()), ""]
     if info.get("baseline_failures") is not None:
         lines += [f"Gap entries in tools/mutation/survivors.tsv: {info['gaps']} (gap-ratchet {info['ratchet']}; "
                   "this number must only go down)", ""]
@@ -499,6 +547,11 @@ def summary_markdown(info, chosen):
         for m in rows:
             lines.append(f"- `{m['file']}:{m['line']}` {m['operator']} `{m['original'].strip()}` -> `{m['mutated'].strip()}`")
         lines.append("")
+    rows = [m for m in chosen if m.get("status") == "compiled_out"]
+    lines.append(f"### Compiled out, not judged here (every judge binary byte for byte the unmutated one): {len(rows)}")
+    for m in rows:
+        lines.append(f"- `{m['file']}:{m['line']}` {m['operator']} `{m['original'].strip()}` -> `{m['mutated'].strip()}`")
+    lines.append("")
     for key, title in (("excluded", "Excluded: test code, and on Linux what the Linux build does not compile"),
                        ("not_judged", "Not judged here: AF_XDP files (mutated, survivors listed above)")):
         lines.append(f"### {title}: {len(info.get(key) or {})}")
@@ -765,19 +818,38 @@ class Worker:
         for rel in args.files:
             (self.dir / rel).write_text((ROOT / rel).read_text())
 
-    def build(self):
+    def build(self, targets=None):
+        """Configure, then build targets (default: every judge's)."""
+        if targets is None:
+            targets = [t for _, needs, _ in JUDGES for t in needs]
         cfg = ["cmake", "-S", ".", "-B", "build", "-DCMAKE_BUILD_TYPE=Release"] + self.args.cmake_arg
         code, seconds, tail = run(cfg, self.dir, self.args.build_timeout)
         if code != 0:
             return code, seconds, tail
-        code, more, tail = run(["cmake", "--build", "build", "--target", "test", "--", f"-j{self.args.build_jobs}"],
+        code, more, tail = run(["cmake", "--build", "build", "--target"] + list(targets) + ["--", f"-j{self.args.build_jobs}"],
                                self.dir, self.args.build_timeout)
         return code, seconds + more, tail
 
-    def test(self, timeout):
-        return run([str(self.dir / "bin" / "test")], self.dir, timeout, self.env)
+    def test(self, timeout, binary="test"):
+        return run([str(self.dir / "bin" / binary)], self.dir, timeout, self.env)
 
-    def mutant(self, m, timeout):
+    def fingerprint(self, binaries):
+        """{binary: sha256} of the built judge binaries and every shared object under bin/."""
+        names = set(binaries) | {p.name for p in (self.dir / "bin").glob("*.so*")}
+        return {n: hashlib.sha256((self.dir / "bin" / n).read_bytes()).hexdigest()
+                for n in sorted(names) if (self.dir / "bin" / n).is_file()}
+
+    def remember_unmutated(self):
+        """After the unmutated build: the fingerprint a compiled-out mutant reproduces."""
+        self.unmutated = self.fingerprint([binary for _, _, binary in JUDGES])
+
+    def mutant(self, m, timeouts):
+        """Build and judge one mutant: the unit suite, then, only while every
+        judge so far exited zero, the next judge's targets and binary. A
+        mutant whose every judge binary and shared object is byte for byte the
+        unmutated build's is compiled_out: the change is not in what this
+        build runs (a rocketnet_assert argument under NDEBUG, a region another
+        platform compiles), so no test here can judge it and none is run."""
         path = self.dir / m["file"]
         original = (ROOT / m["file"]).read_text()
         lines = original.split("\n")
@@ -785,13 +857,35 @@ class Worker:
         lines[m["line"] - 1] = m["mutated"]
         path.write_text("\n".join(lines))
         try:
-            code, m["build_seconds"], tail = self.build()
-            if code != 0:
-                m["status"], m["detail"] = "did_not_compile", tail
-                return
-            code, m["test_seconds"], tail = self.test(timeout)
-            m["status"] = "timed_out" if code is None else "survived" if code == 0 else "detected"
-            m["detail"] = tail if code else ""
+            outcomes, m["build_seconds"], m["test_seconds"] = [], 0.0, 0.0
+            for name, needs, binary in JUDGES:
+                code, seconds, tail = self.build(needs)
+                m["build_seconds"] += seconds
+                if code != 0:
+                    # the unit build failing is a mutant that does not compile; a
+                    # later judge's target failing leaves the mutant unjudged too
+                    m["status"], m["detail"] = "did_not_compile", (tail if not outcomes else
+                                                                   f"{name} targets did not build:\n{tail}")
+                    return
+                if not outcomes and self.fingerprint([binary])[binary] == self.unmutated[binary]:
+                    # the unit binary did not change: build every judge and compare them all
+                    code, seconds, tail = self.build()
+                    m["build_seconds"] += seconds
+                    if code != 0:
+                        m["status"], m["detail"] = "did_not_compile", f"judge targets did not build:\n{tail}"
+                        return
+                    if self.fingerprint([b for _, _, b in JUDGES]) == self.unmutated:
+                        m["status"], m["detail"] = "compiled_out", ""
+                        return
+                code, seconds, tail = self.test(timeouts[name], binary)
+                m["test_seconds"] += seconds
+                outcomes.append((name, code))
+                if code != 0:
+                    m["detail"] = tail
+                    break
+            m["status"], m["killed_by"] = first_kill(outcomes)
+            if m["status"] == "survived":
+                m["detail"] = ""
         finally:
             path.write_text(original)
 
@@ -912,6 +1006,21 @@ def self_test():
     if verdict(guard, {}) != "report":
         print("self-test FAILED: a rocketnet_assert survivor was not reported")
         return 1
+    # the judges: the unit suite first, and the first judge that fails decides;
+    # a mutant only the functional tier kills is detected, not a survivor
+    if JUDGES[0][0] != "unit" or JUDGES[-1][0] != "functional":
+        print(f"self-test FAILED: the judges are {[j[0] for j in JUDGES]}, not the unit suite first and functional last")
+        return 1
+    for outcomes, want in ((
+            [("unit", 0), ("lifecycle", 0), ("transport", 0), ("wide_fill", 0), ("functional", 0)], ("survived", None)),
+            ([("unit", 1)], ("detected", "unit")),
+            ([("unit", None)], ("timed_out", "unit")),
+            ([("unit", 0), ("lifecycle", 0), ("transport", 0), ("wide_fill", 0), ("functional", 1)], ("detected", "functional")),
+            ([("unit", 0), ("lifecycle", 0), ("transport", 0), ("wide_fill", 0), ("functional", None)], ("timed_out", "functional")),
+            ([("unit", 0), ("lifecycle", 2)], ("detected", "lifecycle"))):
+        if first_kill(outcomes) != want:
+            print(f"self-test FAILED: judges {outcomes} gave {first_kill(outcomes)}, want {want}")
+            return 1
     failed = baseline_self_test(first)
     if failed:
         print(f"self-test FAILED: {failed}")
@@ -945,7 +1054,8 @@ def self_test():
             return 1
     print(f"ok run_mutants self-test: {len(first)} planted mutants, risk-class survival fails the gate, "
           f"{len(exits)} exit verdicts (a campaign that judged nothing exits 1), "
-          "rocketnet_assert survivors do not, slices partition the list and do not move with line numbers, "
+          "rocketnet_assert survivors do not, a mutant the unit suite misses is judged by the functional tier, "
+          "slices partition the list and do not move with line numbers, "
           "test code is left out, "
           "--platform linux leaves out Windows sources and their headers and sets AF_XDP apart, "
           "--baseline fails a new survivor, a stale equivalent, a killed gap, a gone entry and a broken ratchet, "
@@ -1174,8 +1284,14 @@ def main():
         if code != 0:
             setup[i] = f"unmutated build failed in {workers[i].dir}:\n{tail}"
             return
-        code, seconds, tail = workers[i].test(args.build_timeout)
-        setup[i] = seconds if code == 0 else f"unmutated ./bin/test failed in {workers[i].dir}:\n{tail}"
+        seconds = {}
+        for name, _, binary in JUDGES:
+            code, seconds[name], tail = workers[i].test(args.build_timeout, binary)
+            if code != 0:
+                setup[i] = f"unmutated ./bin/{binary} failed in {workers[i].dir} (judge {name}):\n{tail}"
+                return
+        workers[i].remember_unmutated()
+        setup[i] = seconds
 
     threads = [threading.Thread(target=prepare, args=(i,)) for i in range(len(workers))]
     for t in threads:
@@ -1183,11 +1299,19 @@ def main():
     for t in threads:
         t.join()
     for s in setup:
-        if not isinstance(s, float):
+        if not isinstance(s, dict):
             sys.exit(s)
-    baseline = max(setup)
-    timeout = args.timeout_factor * baseline
-    print(f"unmutated ./bin/test {baseline:.1f} s (slowest worker); timeout {timeout:.1f} s", flush=True)
+    # each judge's timeout is the factor times its slowest unmutated run, and
+    # never under JUDGE_TIMEOUT_FLOOR_SECONDS: a judge that runs in a tenth of a
+    # second would otherwise time out on a busy host, a kill the mutant did not make
+    judge_seconds = {name: max(s[name] for s in setup) for name, _, _ in JUDGES}
+    timeouts = {name: max(args.timeout_factor * seconds, JUDGE_TIMEOUT_FLOOR_SECONDS)
+                for name, seconds in judge_seconds.items()}
+    baseline = sum(judge_seconds.values())
+    timeout = sum(timeouts.values())
+    for name, _, binary in JUDGES:
+        print(f"unmutated ./bin/{binary} {judge_seconds[name]:.1f} s (slowest worker); timeout {timeouts[name]:.1f} s",
+              flush=True)
 
     deadline = started + args.time_budget_minutes * 60 if args.time_budget_minutes > 0 else None
     todo, lock, done = queue.Queue(), threading.Lock(), [0]
@@ -1203,11 +1327,12 @@ def main():
                 return
             if deadline and time.monotonic() > deadline:
                 continue
-            w.mutant(m, timeout)
+            w.mutant(m, timeouts)
             with lock:
                 done[0] += 1
+                by = f" ({m['killed_by']})" if m.get("killed_by") else ""
                 print(f"[{done[0]}/{len(chosen)}] {m['status']:<15} {m['file']}:{m['line']} {m['operator']} "
-                      f"{m['original_token']!r} -> {m['mutated_token']!r}", flush=True)
+                      f"{m['original_token']!r} -> {m['mutated_token']!r}{by}", flush=True)
 
     threads = [threading.Thread(target=loop, args=(w,)) for w in workers]
     for t in threads:
@@ -1215,7 +1340,8 @@ def main():
     for t in threads:
         t.join()
 
-    counts = {s: sum(m["status"] == s for m in chosen) for s in ("detected", "timed_out", "survived", "did_not_compile", "not_run")}
+    counts = {s: sum(m["status"] == s for m in chosen)
+              for s in ("detected", "timed_out", "survived", "did_not_compile", "compiled_out", "not_run")}
     judged = counts["detected"] + counts["timed_out"] + counts["survived"]
     score = (counts["detected"] + counts["timed_out"]) / judged if judged else 0.0
     wall = time.monotonic() - started
@@ -1235,8 +1361,10 @@ def main():
                 m["verdict"] = v
         verdict_names = ("fail", "report", "not_judged_here")
     verdicts = {v: sum(m.get("verdict") == v for m in chosen) for v in verdict_names}
+    killed_by = {name: sum(m.get("killed_by") == name for m in chosen) for name, _, _ in JUDGES}
     summary = dict(counts, total=len(chosen), generated=generated, in_slice=len(mutants), score=round(score, 4),
                    wall_seconds=round(wall, 1), baseline_test_seconds=round(baseline, 2), timeout_seconds=round(timeout, 2),
+                   judge_seconds={k: round(v, 2) for k, v in judge_seconds.items()}, killed_by=killed_by,
                    verdicts=verdicts, judgement_failures=run_lines)
     if survivors:
         summary.update(baseline_failures=len(baseline_lines), gap_entries=gaps, gap_ratchet=survivors[1])
@@ -1252,16 +1380,17 @@ def main():
                                "summary": summary, "mutants": chosen}, indent=2) + "\n")
     if args.summary_md:
         info = {"slice": f"slice {slice_of[0]}/{slice_of[1]}" if slice_of else "the whole list", "rule": rule,
-                "generated": generated, "in_slice": len(mutants), "counts": counts,
+                "generated": generated, "in_slice": len(mutants), "counts": counts, "killed_by": killed_by,
                 "baseline_failures": baseline_lines, "gaps": gaps, "ratchet": survivors[1] if survivors else None,
                 "excluded": excluded, "not_judged": not_judged}
         Path(args.summary_md).parent.mkdir(parents=True, exist_ok=True)
         Path(args.summary_md).write_text(summary_markdown(info, chosen) + "\n")
 
-    print(f"\n{'status':<15} {'file:line':<45} {'operator':<22} original -> mutated")
+    print(f"\n{'status':<15} {'file:line':<45} {'operator':<22} original -> mutated (killed by)")
     for m in chosen:
+        by = f"  ({m['killed_by']})" if m.get("killed_by") else ""
         print(f"{m['status']:<15} {m['file'] + ':' + str(m['line']):<45} {m['operator']:<22} "
-              f"{m['original'].strip()}  ->  {m['mutated'].strip()}")
+              f"{m['original'].strip()}  ->  {m['mutated'].strip()}{by}")
     print(f"\nsummary: {json.dumps(summary)}\nresults: {out}")
     if survivors:
         for line in baseline_lines:

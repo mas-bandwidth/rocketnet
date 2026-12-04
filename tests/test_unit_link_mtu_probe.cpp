@@ -1490,6 +1490,68 @@ static void test_link_mtu_576_path_ends_the_walk_at_548_within_a_second()
 
 REGISTER_UNIT_TEST( test_link_mtu_576_path_ends_the_walk_at_548_within_a_second );
 
+// The large reply at the connection's own size sends the walk to wait with
+// its pair still out; the wait resolves that pair, so a small reply to it
+// that comes in during the wait is in the wrong state and changes nothing
+// (planted: the wait leaves the pair out, and the late small reply is taken
+// as the pair's).
+
+static void test_link_mtu_wait_closes_the_pair_that_was_out()
+{
+    uint8_t reply[ROCKETNET_RECEIVE_CEILING];
+    uint8_t payload[ROCKETNET_RECEIVE_CEILING];
+    int payload_bytes = 0;
+
+    path_t * path = new path_t();
+    path_setup( path, probe_three_step, 3, probe_three_step, 3, 1 );
+    path->cap_up = 548;
+    path->cap_down = 548;
+    for ( int i = 0; i < 1000 && !path->client.probe_waiting; i++ )
+    {
+        path_step( path, 548 );
+    }
+    check( path->client.probe_waiting );
+    check( !path->client.probe_pair_out );
+
+    const uint64_t wrong_state = path->client_counters.values[ROCKETNET_COUNTER_CLIENT_PROBE_WRONG_STATE];
+    const int small_back = path->client.probe_pair_small;
+    check( probe_write( reply, ROCKETNET_CONNECTION_PROBE_SMALL_WIRE_BYTES, ROCKETNET_PROBE_KIND_PROBE, ROCKETNET_CONNECTION_PROBE_SMALL_WIRE_BYTES,
+                        path->client.probe_pair, 5000, path->client.connection_salt, path->client.keys.session_server_to_client, false ) == ROCKETNET_CONNECTION_PROBE_SMALL_WIRE_BYTES );
+    check( rocketnet_client_protocol_process_packet( &path->client, reply, ROCKETNET_CONNECTION_PROBE_SMALL_WIRE_BYTES, path->now, payload, (int) sizeof( payload ), &payload_bytes ) == 0 );
+    check( path->client_counters.values[ROCKETNET_COUNTER_CLIENT_PROBE_WRONG_STATE] == wrong_state + 1 );
+    check( path->client.probe_pair_small == small_back );
+
+    path_teardown( path );
+    delete path;
+}
+
+REGISTER_UNIT_TEST( test_link_mtu_wait_closes_the_pair_that_was_out );
+
+// A pair resolves once: the resolve that closes it returns 1, and the next
+// one, with no pair out, returns 0 and counts no second strike (planted: the
+// resolve leaves the pair out, and every update strikes the same pair again).
+
+static void test_link_mtu_pair_resolves_once()
+{
+    path_t * path = new path_t();
+    path_setup( path, probe_three_step, 3, probe_three_step, 3, 1 );
+    rocketnet_client_protocol_t * client = &path->client;
+    check( client->probing && !client->probe_pair_out );
+    check( rocketnet_client_protocol_probe_resolve( client ) == 0 );
+
+    probe_resolve_pair( client, path->now, 1 );
+    check( !client->probe_pair_out );
+    check( client->probe_strikes == 1 );
+    check( rocketnet_client_protocol_probe_resolve( client ) == 0 );
+    check( client->probe_strikes == 1 );
+    check( path->client_counters.values[ROCKETNET_COUNTER_CLIENT_PROBE_STRIKE] == 1 );
+
+    path_teardown( path );
+    delete path;
+}
+
+REGISTER_UNIT_TEST( test_link_mtu_pair_resolves_once );
+
 // The walk goes up one step at a time: on a lossless path and the list
 // { 1500, 1400, 1280, 576 } (1452, 1372, 1252, 548) the client's packet size
 // is 548, 1252, 1372, then 1452, one raise and one confirm a step, and the
