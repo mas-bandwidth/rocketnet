@@ -140,17 +140,11 @@ struct receive_latency_row_t
 // two functional suites share one runner machine, and a test over a real UDP
 // socket never asserts that every datagram arrives. The late bound stays: the
 // ready-slot rule this row guards against left every message of the row a
-// whole update late (400 of 400 on the studio), far past the bound
-
-// on macOS the client rows run in CI's two functional suites at once on one
-// runner machine, so the msgx client's delay is reported there, not
-// enforced; it is measured on an idle machine (0 late in 120 runs, in the
-// release notes)
-#if defined( __APPLE__ )
-#define RECEIVE_LATENCY_MSGX_DELAY_ENFORCED false
-#else // #if defined( __APPLE__ )
-#define RECEIVE_LATENCY_MSGX_DELAY_ENFORCED true
-#endif // #if defined( __APPLE__ )
+// whole update late (400 of 400 on the studio), far past the bound. The msgx
+// client is held to the same bound, with loss counted the same way: the host
+// stalls of a shared runner VOID an attempt instead of passing it unmeasured
+// (0 late and 0 lost in 20 runs quiet and 20 under 72 busy loops on mini-m5,
+// 2026-12-04)
 
 // the rows: one case each (rocketnet_functional_tests.cpp registers them)
 static const struct receive_latency_row_t receive_latency_rows[] = {
@@ -162,7 +156,7 @@ static const struct receive_latency_row_t receive_latency_rows[] = {
     { "server_msgx", "msgx", "portable", RECEIVE_LATENCY_SERVER, false, true, true },
     { "client_portable", "portable", "portable", RECEIVE_LATENCY_CLIENT, false, false, false },
     { "client_gso", "portable", "gso", RECEIVE_LATENCY_CLIENT, false, true, false },
-    { "client_msgx", "portable", "msgx", RECEIVE_LATENCY_CLIENT, false, RECEIVE_LATENCY_MSGX_DELAY_ENFORCED, false },
+    { "client_msgx", "portable", "msgx", RECEIVE_LATENCY_CLIENT, false, true, true },
     { "client_iocp", "iocp", "iocp", RECEIVE_LATENCY_CLIENT, false, true, false },
 };
 
@@ -828,15 +822,11 @@ static bool receive_latency_run( const struct receive_latency_row_t * row, int a
             void_attempt = true;
         }
     }
-    else if ( strcmp( row->name, "client_portable" ) == 0 )
-    {
-        printf( "receive latency %s: the delay bound and never-arrived are reported and not enforced for the portable client (owner's ruling 2026-11-13)\n", name );
-        fflush( stdout );
-    }
     else
     {
-        printf( "receive latency %s: the delay bound and never-arrived are reported and not enforced for client rows on macOS in the shared CI suites: two functional suites share one runner machine; the msgx client's delay is measured on an idle machine (0 late in 120 runs, in the release notes)\n",
-                name );
+        // the portable client is the one row whose delay is not enforced
+        receive_latency_check( strcmp( row->name, "client_portable" ) == 0, name, "a row other than the portable client has its delay unenforced" );
+        printf( "receive latency %s: the delay bound and never-arrived are reported and not enforced for the portable client (owner's ruling 2026-11-13)\n", name );
         fflush( stdout );
     }
     receive_latency_check( client_steady_opens == 0, name, "a client's update opened a session packet after the I/O thread opened one: a steady-state payload passed raw" );
