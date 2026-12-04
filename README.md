@@ -63,7 +63,7 @@ alone does not provide a production backend.
 **rocketnet** is dual-licensed: `AGPL-3.0-or-later OR LicenseRef-MBSL-1.0`.
 
 - **[GNU Affero General Public License v3.0](LICENSE)** or any later version. Free.
-- **[Más Bandwidth Source License](MBSL.md)** (MBSL-1.0). The commercial license for use that does not comply with the AGPL.
+- **[Más Bandwidth Source License](MBSL.md)** (MBSL-1.0). For commercial use that does not comply with the AGPL.
 
 Subscribe at **https://patreon.com/masbandwidth**. The [license](MBSL.md) governs.
 

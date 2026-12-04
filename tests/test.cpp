@@ -13,6 +13,7 @@
 #include "test_unit_registry.h"
 #include "loopback_hub.h"
 #include "fp_contract_canary.h"
+#include "huge_pages_off.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -379,6 +380,14 @@ static int rocketnet_unit_worker( const char * name )
 int main( int argc, char ** argv )
 {
     if ( test_fp_contract_off() )
+    {
+        return 1;
+    }
+
+    // before any case process starts: every case runs on base pages on Linux
+    // (tests/huge_pages_off.h)
+
+    if ( rocketnet_test_huge_pages_off( "test" ) != 0 )
     {
         return 1;
     }

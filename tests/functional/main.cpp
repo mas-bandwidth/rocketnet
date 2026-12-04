@@ -20,6 +20,7 @@
 #endif // #if ROCKETNET_DEV
 #include "../plan_rss.h"
 #include "../suite_runner.h"
+#include "../huge_pages_off.h"
 #include "../portable_crt.h"
 #include "../loopback_hub.h"
 
@@ -293,6 +294,14 @@ SUITE_CASE_RSS_BOUND( test_transport_control, rocketnet_transport_control_rss_bo
 
 int main( int argc, char ** argv )
 {
+    // before any case process starts: the 1000-slot cases run on base pages on
+    // Linux, under one job per core (tests/huge_pages_off.h)
+
+    if ( rocketnet_test_huge_pages_off( "functional" ) != 0 )
+    {
+        return 1;
+    }
+
     // the child client of the hard-killed client cases
     // (tests/functional/posix_hard_killed_client.cpp), started by posix_spawn and
     // ended by the case with SIGKILL
