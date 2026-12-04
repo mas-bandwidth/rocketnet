@@ -12512,7 +12512,16 @@ static std::vector<std::string> rocketnet_xdp_veth_lines( const char * command )
         }
     }
 
-    pclose( file );
+    // a command that fails is loud: tcpdump -r refused its file (AppArmor's
+    // tcpdump profile on Ubuntu reads and writes only *.pcap, *.pcapng and
+    // *.cap) prints nothing on stdout, which read as an empty capture
+
+    const int status = pclose( file );
+    if ( status != 0 )
+    {
+        rocketnet_printf( ROCKETNET_LOG_LEVEL_NONE, "FAILED: \"%s\" exited with status %d", command, WIFEXITED( status ) ? WEXITSTATUS( status ) : status );
+    }
+    rocketnet_check( status == 0 );
 
     return lines;
 }
@@ -12709,6 +12718,28 @@ struct rocketnet_server_transport_t * rocketnet_xdp_veth_start( bool ipv6, const
         }
     }
 
+    // the far end's receive in a NAPI thread, off the worker's cpu. Without
+    // NAPI, veth hands each frame the server transmits to the far end's
+    // backlog on the transmitting cpu, the worker's isolated one, and only a
+    // NET_RX softirq on that cpu delivers it (RPS too queues its IPIs from
+    // there). The worker spins at SCHED_RR with the real-time throttle off
+    // (R8), so once that softirq runs past its budget and is handed to
+    // ksoftirqd it never runs again, and every later frame to the client
+    // waits in that backlog for good: on 5.15, where a pending ksoftirqd
+    // takes every softirq of its cpu, 5 in 100 runs of
+    // test_xdp_transport_over_mtu_frame_refused_ipv4 stopped there. On a NIC
+    // the receive is another machine's. GRO on the far end gives it a NAPI
+    // instance, threaded runs that in a kernel thread, which nohz_full keeps
+    // off the isolated cpus, and the near end's TSO off lets veth hand the
+    // server's frames to it (veth_skb_is_eligible_for_gro).
+
+    snprintf( command, sizeof( command ), "ethtool -K %s tso off >/dev/null", net.near_name );
+    rocketnet_xdp_veth_run( command );
+    snprintf( command, sizeof( command ), "ip netns exec %s ethtool -K %s gro on >/dev/null", net.netns, net.far_name );
+    rocketnet_xdp_veth_run( command );
+    snprintf( command, sizeof( command ), "ip netns exec %s sh -c 'echo 1 > /sys/class/net/%s/threaded'", net.netns, net.far_name );
+    rocketnet_xdp_veth_run( command );
+
     const char * server_host = ipv6 ? net.near6 : net.near4;
 
     if ( ipv6 )
@@ -12727,9 +12758,13 @@ struct rocketnet_server_transport_t * rocketnet_xdp_veth_start( bool ipv6, const
     rocketnet_xdp_veth_capture_present = capture_tool_present;
     if ( capture_tool_present )
     {
-        snprintf( rocketnet_xdp_veth_pcap, sizeof( rocketnet_xdp_veth_pcap ), "/tmp/rocketnet_xdp_veth_XXXXXX" );
+        // the .pcap suffix is load-bearing: Ubuntu's AppArmor profile for
+        // tcpdump (/etc/apparmor.d/usr.bin.tcpdump) lets it read and write
+        // only files named *.pcap, *.pcapng or *.cap (or under root's home)
 
-        const int pcap_fd = mkstemp( rocketnet_xdp_veth_pcap );
+        snprintf( rocketnet_xdp_veth_pcap, sizeof( rocketnet_xdp_veth_pcap ), "/tmp/rocketnet_xdp_veth_XXXXXX.pcap" );
+
+        const int pcap_fd = mkstemps( rocketnet_xdp_veth_pcap, 5 );
         rocketnet_check( pcap_fd >= 0 );
         close( pcap_fd );
 
@@ -13874,8 +13909,10 @@ void rocketnet_test_xdp_vlan_tag_stripped_ipv4()
 
 static pid_t rocketnet_xdp_veth_capture_near( const char * case_name, const char * filter, char * path, size_t path_bytes )
 {
-    snprintf( path, path_bytes, "/tmp/rocketnet_xdp_near_XXXXXX" );
-    const int fd = mkstemp( path );
+    // *.pcap: the name Ubuntu's AppArmor profile for tcpdump lets it read
+    // and write (as rocketnet_xdp_veth_start's capture)
+    snprintf( path, path_bytes, "/tmp/rocketnet_xdp_near_XXXXXX.pcap" );
+    const int fd = mkstemps( path, 5 );
     rocketnet_check( fd >= 0 );
     close( fd );
 
