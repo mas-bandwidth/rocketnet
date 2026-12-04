@@ -120,16 +120,26 @@ rung, and real hardware.
 
 ### Cross-version checks
 
-Nightly, `nightly-xver.yml` on a Linux fleet runner: the release notes
-promise that every v1.x release interoperates with every other, both ways.
-`tools/xver/xver.c` is one end of a real connection; `tools/xver/xver.go`
-builds it against three source trees, each with that tree's own library (the
-checked-out ref, the previous release tag and v1.0.0), then runs each case
-with each older version as the client of the newest server and as the server
-of the newest client, and the newest against itself, on the portable server
-transport; then every client version against every server version on the
-gso and io_uring server transports (io_uring is reported as SKIP with its
-reason when the kernel gates it off). The client is portable throughout.
+Nightly, `nightly-xver.yml` on a Linux fleet runner. A point release changes
+no compatibility; a compatibility change is a minor bump. The releases fall
+into compatibility series, kept with the source of each in
+`compatibilitySeries` in `tools/xver/xver.go`: v1.0.0 to v1.2.x, v1.3.x
+(connect token v2) and v1.4.0 onward (connect token v3). Inside a series
+every release interoperates with every other, both ways; across series the
+connection is refused by design. `tools/xver/xver.c` is one end of a real
+connection, with one small file per key API (`xver_api_curve.h`,
+`xver_api_symmetric.h`) chosen by the tree's own header; `tools/xver/xver.go`
+builds it against the checked-out ref, the previous release, the newest
+release of every other series and v1.0.0, each with that tree's own library,
+then runs each older version as the client of the newest server and as the
+server of the newest client, and the newest against itself, on the portable
+server transport; then every client version against every server version on
+the gso and io_uring server transports (io_uring is reported as SKIP with its
+reason when the kernel gates it off). The client is portable throughout. A
+compatible pair runs every case below; a pair across series runs the refused
+case once: the attempt must end unanswered at the token timeout, the server
+must connect nobody and count every request refused by the size check, and
+neither end may crash, hang or grow its log or memory.
 
 The cases: basic (every reliability mode both ways, lengths up to the
 largest message, content, reported reliability and channel, order and

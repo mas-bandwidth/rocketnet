@@ -1,17 +1,33 @@
 # Nightly cross-version check: a client of one release against a server of
 # another, over real loopback UDP.
 #
-# The release notes promise that every v1.x release interoperates with every
-# other, both ways. This workflow builds tools/xver/xver.c three times, each
-# against one source tree and that tree's own library: the checked-out ref
-# (the newest), the previous release (the newest v* tag without a preview
-# suffix that is an ancestor of the ref and is not the ref itself), and
-# v1.0.0, the first release. tools/xver/xver.go then runs every case of the
-# harness for each older version as the client of the newest server and as
-# the server of the newest client, and the newest against itself, all on the
-# portable server transport; then every client version against every server
-# version on the gso and io_uring server transports. The client is portable
-# throughout.
+# A point release changes no compatibility; a compatibility change is a
+# minor bump. The releases fall into compatibility series, each stated in
+# its release notes and kept as data in tools/xver/xver.go
+# (compatibilitySeries, with the source of each row): v1.0.0 to v1.2.x, the
+# original connect token; v1.3.x, connect token v2; v1.4.0 onward, connect
+# token v3. Inside a series every release interoperates with every other,
+# both ways; across series a connection is refused by design (v1.4.0 refuses
+# the older tokens on purpose: no downgrade).
+#
+# This workflow builds tools/xver/xver.c against the checked-out ref (the
+# newest) and the releases `xver.go releases` picks: the previous release
+# (the newest release that is not the ref itself), the newest release of
+# every other compatibility series, and v1.0.0, the first release (today
+# v1.4.0, v1.3.2, v1.2.2 and v1.0.0). One build per release covers each
+# series at its newest, the previous release covers the last point release,
+# and v1.0.0 keeps the oldest end in the matrix; a release in between adds
+# about 40 runs and finds nothing these do not. Each build uses that tree's
+# own library and the key API shim its header calls for (xver_api_*.h).
+# tools/xver/xver.go then runs, for each older version, the newest's server
+# with that client and the newest's client with that server, and the
+# newest against itself, on the portable server transport; then every
+# client version against every server version on the gso and io_uring
+# server transports. The client is portable throughout. A compatible pair
+# runs every case; a pair across series runs the refused case once, which
+# passes only when the attempt ends unanswered at the token timeout, the
+# server connects nobody and counts every request refused for the size
+# check, and neither end crashes, hangs or grows its log or memory.
 #
 # The cases (tools/xver/xver.c): basic (connect; every reliability mode both
 # ways, lengths up to the largest message so the big ones fragment, with
@@ -26,15 +42,17 @@
 #
 # Every run that does not pass prints one line, XVER FAIL case=.. client=..
 # server=.. transport=..: <reason>, and the job fails. The one stated
-# difference between versions is in tools/xver/xver.go (silentClientEnd): a
-# v1.0.x server may end a silent client with RELIABLE_TIMED_OUT or TIMED_OUT
-# (its reliable timeout and T are both 10 s and race), as the v1.1.0 notes
-# document; every other server must say TIMED_OUT.
+# difference between versions inside a series is in tools/xver/xver.go
+# (silentClientEnd): a v1.0.x server may end a silent client with
+# RELIABLE_TIMED_OUT or TIMED_OUT (its reliable timeout and T are both 10 s
+# and race), as the v1.1.0 notes document; every other server must say
+# TIMED_OUT. A release that changes compatibility without a new row in the
+# table is run as compatible with its predecessors and fails here.
 #
 # What it does not cover: the xdp server transport (it needs root and a veth
 # pair; ci.yml's transport matrix covers it on the current tree only), a
-# client transport other than portable, releases between v1.0.0 and the
-# previous one (v1.0.0 to v1.1.3 were each run against each other by hand on
+# client transport other than portable, releases other than those picked
+# above (v1.0.0 to v1.1.3 were each run against each other by hand on
 # 2026-11-11, all passing), and a network beyond loopback. It is not a
 # per-commit gate; the main build compiles xver.c against the current tree so
 # a public API change that breaks it fails per commit. A red night is a
@@ -134,7 +152,7 @@ jobs:
           cd tools/xver
           "$RUNNER_TEMP/xver.test" -test.timeout=0
 
-      - name: Build the harness against the newest, the previous release and v1.0.0
+      - name: Build the harness against the newest, the previous release, the newest of each other series and v1.0.0
         timeout-minutes: 2
         run: |
           set -euo pipefail
@@ -142,28 +160,11 @@ jobs:
           rm -rf "$work"
           git worktree prune
           mkdir -p "$work"
-          head="$(git rev-parse HEAD)"
-          previous=""
-          for tag in $(git tag --merged HEAD --list 'v*' --sort=-v:refname); do
-            case "$tag" in
-              *-*) continue ;;
-            esac
-            if [ "$(git rev-parse "$tag^{commit}")" != "$head" ]; then
-              previous="$tag"
-              break
-            fi
-          done
-          if [ -z "$previous" ]; then
-            echo "XVER FAIL no release tag is an ancestor of $head"
-            exit 1
-          fi
-          echo "previous release: $previous"
-          versions="$previous"
-          if [ "$previous" != v1.0.0 ]; then
-            versions="$versions v1.0.0"
-          fi
-          bins="-bin newest=$work/build-newest/xver"
           cd tools/xver
+          newest_release="$(go run xver.go releases -repo ../.. -newest)"
+          versions="$(go run xver.go releases -repo ../..)"
+          echo "newest is in the series of $newest_release; releases to build: $versions"
+          bins="-bin newest=$work/build-newest/xver"
           go run xver.go build -tree ../.. -build "$work/build-newest"
           for tag in $versions; do
             git worktree add --detach "$work/tree-$tag" "$tag"
@@ -171,6 +172,7 @@ jobs:
             bins="$bins -bin $tag=$work/build-$tag/xver"
           done
           echo "XVER_BINS=$bins" >> "$GITHUB_ENV"
+          echo "XVER_NEW_VERSION=$newest_release" >> "$GITHUB_ENV"
 
       - name: Run every case both ways, then on the gso and io_uring servers
         run: |
@@ -186,7 +188,7 @@ jobs:
           cd tools/xver
           # XVER_BINS holds only -bin flags and paths under RUNNER_TEMP, split on spaces
           # shellcheck disable=SC2086
-          go run xver.go run $XVER_BINS -new newest -transports "$transports" -parallel 4 -out "$work/runs"
+          go run xver.go run $XVER_BINS -new newest -new-version "$XVER_NEW_VERSION" -transports "$transports" -parallel 4 -out "$work/runs"
 
       - name: Remove the release worktrees
         if: always()
