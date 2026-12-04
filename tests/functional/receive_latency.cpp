@@ -37,7 +37,8 @@
     A rule that holds datagrams back an update makes at least the second
     message of each frame late (half of all, and nearly all in practice); a
     loaded runner that stalls a thread for a fifth of a frame makes a few late.
-    A probe thread beside the measurement records the host's stalls; the bound
+    A probe thread beside the measurement records the host's stalls (its own
+    late wakes, and its own datagrams slow or lost on the loopback path); the bound
     holds on the messages no stall touched, and an attempt over it only through
     stalled ones is VOID and runs again (RECEIVE_LATENCY_ATTEMPTS; every attempt
     VOID fails the case as VOID).
@@ -519,8 +520,28 @@ static bool receive_latency_run( const struct receive_latency_row_t * row, int a
     std::vector<struct receive_latency_stall_t> stalls;
     std::atomic<bool> probe_stop( false );
     const double stall_seconds = RECEIVE_LATENCY_STALL_FRACTION / rate;
+    // the loopback path itself: each probe wake sends a numbered datagram
+    // between two sockets of the probe's own on 127.0.0.1, and every one that
+    // takes the stall fraction or more to come back up, or never comes back,
+    // is a stall [its send, the read that saw it]. A host busy on its loopback
+    // path (two functional suites at once on one host, 2026-12-04) delays
+    // every datagram there by more than a sleeping thread's wake shows
+    struct rocketnet_address_t probe_address;
+    receive_latency_check( rocketnet_address_parse( &probe_address, "127.0.0.1:0" ), name, "probe address" );
+    struct rocketnet_platform_socket_t * probe_receiver =
+        rocketnet_platform_socket_create( NULL, &probe_address, ROCKETNET_PLATFORM_SOCKET_NON_BLOCKING, 0.0f, 65536, 65536 );
+    struct rocketnet_address_t probe_sender_address;
+    receive_latency_check( rocketnet_address_parse( &probe_sender_address, "127.0.0.1:0" ), name, "probe address" );
+    struct rocketnet_platform_socket_t * probe_sender =
+        rocketnet_platform_socket_create( NULL, &probe_sender_address, ROCKETNET_PLATFORM_SOCKET_NON_BLOCKING, 0.0f, 65536, 65536 );
+    receive_latency_check( probe_receiver && probe_sender, name, "probe sockets" );
+    double probe_transit_max = 0.0;
+    uint64_t probe_sent = 0;
+    uint64_t probe_lost = 0;
     std::thread probe_thread( [&]()
                               {
+        std::vector<double> probe_send_time;
+        uint64_t expected = 0;
         double before = rocketnet_time();
         while ( !probe_stop.load() )
         {
@@ -531,7 +552,38 @@ static bool receive_latency_run( const struct receive_latency_row_t * row, int a
                 stalls.push_back( { before, after } );
             }
             before = after;
-        } } );
+
+            uint64_t sequence = (uint64_t) probe_send_time.size();
+            probe_send_time.push_back( after );
+            rocketnet_platform_socket_send_packet( probe_sender, &probe_address, &sequence, (int) sizeof( sequence ) );
+            for ( ;; )
+            {
+                struct rocketnet_address_t from;
+                uint64_t got = 0;
+                if ( rocketnet_platform_socket_receive_packet( probe_receiver, &from, &got, (int) sizeof( got ) ) != (int) sizeof( got ) )
+                {
+                    break;
+                }
+                const double now = rocketnet_time();
+                if ( got < expected || got >= (uint64_t) probe_send_time.size() )
+                {
+                    continue;
+                }
+                for ( uint64_t missing = expected; missing < got; missing++ )
+                {
+                    stalls.push_back( { probe_send_time[(size_t) missing], now } );
+                    probe_lost++;
+                }
+                const double transit = now - probe_send_time[(size_t) got];
+                probe_transit_max = transit > probe_transit_max ? transit : probe_transit_max;
+                if ( transit >= stall_seconds )
+                {
+                    stalls.push_back( { probe_send_time[(size_t) got], now } );
+                }
+                expected = got + 1;
+            }
+        }
+        probe_sent = (uint64_t) probe_send_time.size(); } );
 
     std::thread client_thread( [&]()
                                {
@@ -695,6 +747,8 @@ static bool receive_latency_run( const struct receive_latency_row_t * row, int a
     client_thread.join();
     probe_stop.store( true );
     probe_thread.join();
+    rocketnet_platform_socket_destroy( probe_sender );
+    rocketnet_platform_socket_destroy( probe_receiver );
 
     // count: a message is late when the update that returned it is not the
     // first to begin after its send
@@ -751,15 +805,38 @@ static bool receive_latency_run( const struct receive_latency_row_t * row, int a
     {
         longest_stall = stall.end - stall.begin > longest_stall ? stall.end - stall.begin : longest_stall;
     }
-    char host_line[256];
-    snprintf( host_line, sizeof( host_line ), "receive latency %s: attempt %d: host stalls of %.1f ms or more: %d, longest %.1f ms; %d late and %d lost inside one\n",
-              name, attempt, stall_seconds * 1000.0, (int) stalls.size(), longest_stall * 1000.0, late_stalled, lost_stalled );
+    char host_line[384];
+    snprintf( host_line, sizeof( host_line ),
+              "receive latency %s: attempt %d: host stalls of %.1f ms or more: %d, longest %.1f ms; %d late and %d lost inside one; loopback probe %llu sent, %llu "
+              "lost, longest transit %.1f ms\n",
+              name, attempt, stall_seconds * 1000.0, (int) stalls.size(), longest_stall * 1000.0, late_stalled, lost_stalled, (unsigned long long) probe_sent,
+              (unsigned long long) probe_lost, probe_transit_max * 1000.0 );
     printf( "%s", host_line );
     if ( row->direction == RECEIVE_LATENCY_CLIENT )
     {
         printf( "receive latency %s: update opened %llu raw-fallback payloads, %llu after the I/O thread opened one\n", name,
                 (unsigned long long) client_window_opens, (unsigned long long) client_steady_opens );
     }
+    // the wire under the measurement: the datagrams each end handed to its
+    // socket and the ones the other end's socket handed up
+    char wire_line[256];
+    {
+        uint64_t down_sent = 0, down_received = 0, up_sent = 0, up_received = 0;
+        for ( int c = 0; c < RECEIVE_LATENCY_CLIENTS; c++ )
+        {
+            struct rocketnet_server_client_stats_t server_stats;
+            rocketnet_server_client_stats( server, slot[c], &server_stats );
+            struct rocketnet_client_stats_t client_stats;
+            rocketnet_client_stats( clients[c], &client_stats );
+            down_sent += server_stats.packets_sent;
+            down_received += client_stats.packets_received;
+            up_sent += client_stats.packets_sent;
+            up_received += server_stats.packets_received;
+        }
+        snprintf( wire_line, sizeof( wire_line ), "receive latency %s: wire: down %llu sent %llu received, up %llu sent %llu received\n", name,
+                  (unsigned long long) down_sent, (unsigned long long) down_received, (unsigned long long) up_sent, (unsigned long long) up_received );
+    }
+    printf( "%s", wire_line );
     fflush( stdout );
 
     // a passing case's output is not shown (tests/suite_runner.h): a repeated
@@ -772,6 +849,7 @@ static bool receive_latency_run( const struct receive_latency_row_t * row, int a
         {
             fputs( line, file );
             fputs( host_line, file );
+            fputs( wire_line, file );
             fclose( file );
         }
     }
