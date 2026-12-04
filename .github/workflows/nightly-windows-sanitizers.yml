@@ -22,10 +22,13 @@
 #                 Locks, Memory, TLS, Threadpool, Leak) and is red on any stop:
 #                 test.exe, test_lifecycle.exe and test_iocp.exe, then every
 #                 functional case once per server transport (portable, iocp,
-#                 rio), through tools/run_functional.sh. appverif writes Image
-#                 File Execution Options in HKLM, so the runner's account must be
-#                 allowed to: the first step proves it can, and the leg is red
-#                 with APPVERIF-REFUSED when it cannot.
+#                 rio), through tools/run_functional.sh. Each runs as a copy
+#                 named rocketnet_<stem>_appverif.exe, whose verifier settings
+#                 the fleet made once, as administrator (nova-fleet
+#                 windows-runners), so the leg runs as the ordinary runner
+#                 (NETWORK SERVICE) and writes no HKLM key: the first step
+#                 proves the settings are there, and the leg is red with
+#                 APPVERIF-UNPROVISIONED, naming the play, when they are not.
 #
 # Each ASan leg runs test.exe and test_sodium.exe, test_lifecycle.exe (portable
 # pins) and test_iocp.exe once, then functional.exe once per server transport:
@@ -38,8 +41,9 @@
 #
 # Brought to main 2026-11-12 from branch nightly/windows-sanitizers. msvc-asan
 # is green; clangcl-asan uses tests/msan_scale_allocator.h's VirtualAlloc mapping
-# for full-capacity 36 GiB worlds (since /MD omits _DEBUG); appverif stays red
-# with APPVERIF-REFUSED while running as NETWORK SERVICE (no HKLM IFEO write).
+# for full-capacity 36 GiB worlds (since /MD omits _DEBUG); appverif runs as
+# NETWORK SERVICE on the fleet's image settings since 2026-12-04 (it was red
+# with APPVERIF-REFUSED while each run tried to write HKLM IFEO itself).
 
 name: nightly-windows-sanitizers
 
@@ -93,25 +97,14 @@ jobs:
         with:
           ref: ${{ matrix.ref }}
 
-      - name: Application Verifier can be enabled by this runner's account
+      - name: Application Verifier settings are there for this leg's image names
         if: matrix.leg == 'appverif'
         run: |
           set -euo pipefail
-          # APPVERIF names the program for a fixture run; the runner's is the SDK's
-          av=${APPVERIF:-/c/Windows/System32/appverif.exe}
-          if [ ! -x "$av" ]; then echo "APPVERIF-MISSING $av on $RUNNER_NAME: install Application Verifier for x64"; exit 1; fi
-          probe="rocketnet_appverif_probe_$$.exe"
-          if out=$("$av" -enable Heaps -for "$probe" 2>&1); then rc=0; else rc=$?; fi
-          # take the probe's settings back whatever the enable did; a failure
-          # here is printed, and a refused enable is the verdict below
-          if ! "$av" -disable '*' -for "$probe" > /dev/null 2>&1; then echo "appverif -disable for $probe did not succeed"; fi
-          if ! "$av" -delete settings -for "$probe" > /dev/null 2>&1; then echo "appverif -delete settings for $probe did not succeed"; fi
-          if [ "$rc" != 0 ]; then
-            echo "APPVERIF-REFUSED on $RUNNER_NAME as $(whoami): appverif -enable exit $rc: $(printf '%s' "$out" | tr -d '\r' | tr '\n' ' ')"
-            echo "Application Verifier writes Image File Execution Options in HKLM; this runner's account may not."
-            exit 1
-          fi
-          echo "APPVERIF-OK on $RUNNER_NAME as $(whoami)"
+          # read only: the fleet made these image names' settings as
+          # administrator (nova-fleet windows-runners); this runner's account
+          # (NETWORK SERVICE) runs them verified and writes no HKLM key
+          python tools/windows/appverif_run.py --check test test_lifecycle test_iocp functional
 
       - name: Configure
         run: |
