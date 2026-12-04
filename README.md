@@ -63,7 +63,7 @@ alone does not provide a production backend.
 **rocketnet** is dual-licensed: `AGPL-3.0-or-later OR LicenseRef-MBSL-1.0`.
 
 - **[GNU Affero General Public License v3.0](LICENSE)** or any later version. Free.
-- **[Más Bandwidth Source License](MBSL.md)** (MBSL-1.0). The commercial license, for use that does not comply with the AGPL.
+- **[Más Bandwidth Source License](MBSL.md)** (MBSL-1.0). The commercial license for use that does not comply with the AGPL.
 
 Subscribe at **https://patreon.com/masbandwidth**. The [license](MBSL.md) governs.
 
@@ -80,7 +80,6 @@ Subscribe at **https://patreon.com/masbandwidth**. The [license](MBSL.md) govern
 
 A one-time payment of USD $2,500 covers one named product permanently from the month of payment. Earlier months of that product's use must still be paid. Contact glenn@mas-bandwidth.com.
 
-The XDP program in `sdk/xdp/` keeps its own license, the GPL. It runs inside the kernel and is not part of the MBSL.
+The XDP program in `sdk/xdp/` is licensed under the GPL so it loads on Linux. It runs inside the kernel and is not part of the MBSL.
 
-See [Credits](docs/CREDITS.md) for rocketnet's creator and sponsor, and
-[Security](docs/SECURITY.md) for reporting a vulnerability.
+See [Credits](docs/CREDITS.md) for rocketnet's creator and sponsor, and [Security](docs/SECURITY.md) for reporting a vulnerability.
