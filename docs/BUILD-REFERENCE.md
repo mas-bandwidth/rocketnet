@@ -385,8 +385,8 @@ Image File Execution Options), so it runs a copy of the executable beside it und
 (`rocketnet_test_iocp_appverif.exe`) whose settings are made once, as administrator, and writes
 no setting itself: it needs no elevated prompt, and `test_iocp.exe` under its own name stays
 unverified. On the fleet's Windows runners the settings for `rocketnet_<stem>_appverif.exe` (functional,
-test, test_iocp, test_lifecycle) come from `nova-fleet windows-runners` (nova-tools, role default
-`github_runner_win_appverif`); elsewhere an elevated prompt makes them once with
+test, test_iocp, test_lifecycle) come from `nova-fleet windows-runners` given those names in
+`nova_windows_appverif_images` (the command is in every refusal); elsewhere an elevated prompt makes them once with
 `appverif -enable Handles Heaps Leak Locks Memory Threadpool TLS -for rocketnet_test_iocp_appverif.exe`
 and `appverif -logtofile enable`. A name without them is refused (`APPVERIF-UNPROVISIONED`), and
 `--check <stem>...` proves them without a run. The verifier writes each process's log under

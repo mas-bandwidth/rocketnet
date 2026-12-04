@@ -4,9 +4,10 @@
 Application Verifier keeps its settings per image name in HKLM Image File
 Execution Options, which only an administrator may write; the fleet's Windows
 runners run as NETWORK SERVICE. So the settings are made once, as
-administrator, by the fleet (nova-tools: `nova-fleet windows-runners`, role
-default github_runner_win_appverif) for fixed image names that only this
-script runs: rocketnet_<stem>_appverif.exe (verified_image_path), with the
+administrator, by the fleet (nova-tools: `nova-fleet windows-runners` with
+nova_windows_appverif_images, PROVISIONING_PLAY) for fixed image names that
+only this script runs: rocketnet_<stem>_appverif.exe for each of
+VERIFIED_STEMS (verified_image_path), with the
 Handles, Heaps, Leak, Locks, Memory, Threadpool and TLS layers and the
 machine-wide LogToFile on. The executable under its own name stays unverified.
 
@@ -70,10 +71,15 @@ GLOBAL_SETTINGS_KEY = (
     r"\{ApplicationVerifierGlobalSettings}"
 )
 
+# The executables the nightly legs verify; the fleet sets their image names.
+VERIFIED_STEMS = ("functional", "test", "test_iocp", "test_lifecycle")
+
 # What sets the image names' settings, named in every refusal.
 PROVISIONING_PLAY = (
-    "as fleet admin: nova-fleet windows-runners -- -l <this machine> "
-    "(nova-tools role github-runner, github_runner_win_appverif)"
+    "as fleet admin: nova-fleet windows-runners -- -l <this machine> -e "
+    + "'{\"nova_windows_appverif_images\":["
+    + ",".join(f'"rocketnet_{stem}_appverif.exe"' for stem in VERIFIED_STEMS)
+    + "]}'"
 )
 
 # appverif -query's line for an enabled layer.

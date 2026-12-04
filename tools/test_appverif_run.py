@@ -41,8 +41,10 @@ class VerifiedImagePathTest(unittest.TestCase):
         self.assertNotEqual(copy.name.lower(), self.exe.name.lower())
 
     def test_copy_name_is_the_fixed_name_the_fleet_verifies(self):
-        # nova-tools roles/github-runner/defaults/main.yml github_runner_win_appverif names these four
-        for stem in ("functional", "test", "test_iocp", "test_lifecycle"):
+        # the fleet play is given these four names (PROVISIONING_PLAY)
+        self.assertEqual(self.appverif_run.VERIFIED_STEMS, ("functional", "test", "test_iocp", "test_lifecycle"))
+        for stem in self.appverif_run.VERIFIED_STEMS:
+            self.assertIn(f'"rocketnet_{stem}_appverif.exe"', self.appverif_run.PROVISIONING_PLAY)
             copy = self.appverif_run.verified_image_path(Path(f"C:/b/bin/Debug/{stem}.exe"))
             self.assertEqual(copy.name, f"rocketnet_{stem}_appverif.exe")
 
