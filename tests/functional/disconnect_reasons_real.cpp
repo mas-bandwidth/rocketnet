@@ -419,8 +419,10 @@ void rocketnet_test_conditions_portable()
     // transport the connect's reliable traffic can still be in flight after a
     // fixed number of steps on a loaded host (macOS Release, studio-4, CI run
     // 43306427273: seconds_since_progress was not -1 after 50 steps), so the
-    // pair steps on until both ends report nothing in flight, up to the case's
-    // deadline, and the checks below then judge what the ends report
+    // pair steps on until both ends report nothing in flight and each heard
+    // the other within 0.25 s, up to the case's deadline, and the checks below
+    // then judge what the ends report. A step the host delayed past 0.25 s is
+    // recovered from by the next one (Debug, mini-m5 under SIGSTOP, 2026-12-04)
 
     struct rocketnet_conditions_t server_conditions;
     struct rocketnet_conditions_t client_conditions;
@@ -429,7 +431,8 @@ void rocketnet_test_conditions_portable()
     {
         reasons_check( rocketnet_server_client_conditions( pair.server, pair.slot, &server_conditions, (int) sizeof( server_conditions ) ) );
         reasons_check( rocketnet_client_conditions( pair.client, &client_conditions, (int) sizeof( client_conditions ) ) );
-        if ( ( server_conditions.seconds_since_progress == -1.0 && client_conditions.seconds_since_progress == -1.0 ) ||
+        const bool heard = server_conditions.seconds_since_heard < 0.25 && client_conditions.seconds_since_heard < 0.25;
+        if ( ( heard && server_conditions.seconds_since_progress == -1.0 && client_conditions.seconds_since_progress == -1.0 ) ||
              rocketnet_time() - settle >= reasons_wait_seconds )
         {
             break;
@@ -512,7 +515,8 @@ void rocketnet_test_conditions_portable()
     // the client runs again: it is heard and acknowledges the message
 
     begin = rocketnet_time();
-    while ( rocketnet_time() - begin < reasons_wait_seconds && server_conditions.reliable_in_flight != 0 )
+    while ( rocketnet_time() - begin < reasons_wait_seconds &&
+            ( server_conditions.reliable_in_flight != 0 || server_conditions.seconds_since_heard >= 0.25 ) )
     {
         reasons_step( &pair, true, true );
         reasons_check( rocketnet_server_client_conditions( pair.server, pair.slot, &server_conditions, (int) sizeof( server_conditions ) ) );
