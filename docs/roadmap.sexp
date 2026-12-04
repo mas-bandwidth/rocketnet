@@ -950,7 +950,7 @@
 
   (item "nightly-runner-setup-gaps" :group "review-v1-2" :area "fleet"
    :title "Nightly jobs red on runner setup, not code"
-   :text "Five scheduled jobs fail before testing anything: nightly-framework (FRAMEWORK_READ_TOKEN not set); nightly-toolchains v141, v143 and v145 (runs-on [self-hosted, Windows, X64, rocketnet-windows] matches runners without the toolset: MSB8020, or MSVC 14.52 not installed); nightly-windows-sanitizers appverif (NETWORK SERVICE cannot write the HKLM IFEO key); nightly-ubuntu-lts-vms 24.04 (gpg-agent fails in the cloud image verify step); nightly-real-load (no inventory file on the runner). Smallest fix: a toolset label per matrix row on the runners that hold it, the secret, the account right, the gpg setup and the inventory file, each through the fleet's own tooling."
+   :text "Four scheduled jobs fail before testing anything: nightly-framework (FRAMEWORK_READ_TOKEN not set); nightly-windows-sanitizers appverif (NETWORK SERVICE cannot write the HKLM IFEO key); nightly-ubuntu-lts-vms 24.04 (gpg-agent fails in the cloud image verify step); nightly-real-load (no inventory file on the runner). Smallest fix: the secret, the account right, the gpg setup and the inventory file, each through the fleet's own tooling."
    :date "2026-11-14" :origin "Nightly triage 2026-11-14")
 
   (item "fuzz-execs-floor-loaded-hosts" :group "review-v1-2" :area "tests"
