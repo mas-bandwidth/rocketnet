@@ -96,6 +96,10 @@ uint64_t rocketnet_functional_token_timestamp( uint64_t token_epoch_unix_seconds
 // defined in tests/functional/rocketnet_functional_tests.cpp: prints the SDK log lines the suite captured
 void rocketnet_functional_log_ring_dump();
 
+// defined there too: whether a captured line holds the text, and the capture emptied
+bool rocketnet_functional_log_ring_has( const char * text );
+void rocketnet_functional_log_ring_clear();
+
 static void windows_lifecycle_check_line( bool condition, const char * expression, int line )
 {
     if ( condition )
@@ -130,6 +134,10 @@ struct windows_resource_counts_t
     HANDLE heap_handles[256];
     int64_t heap_used_bytes[256];
 };
+
+// creates the OS refused for want of buffers in this case, each retried
+// (windows_os_refused); printed in the case's result line
+static int windows_os_refusals = 0;
 
 static HANDLE windows_library_heap = NULL;
 // Windows ASan intercepts custom-heap blocks, which HeapSummary does not
@@ -187,6 +195,7 @@ static void windows_library_heap_begin()
     windows_lifecycle_check( rocketnet_term() == ROCKETNET_STATUS_OK );
     windows_library_allocated_bytes.store( 0, std::memory_order_relaxed );
     windows_library_accounting_failed.store( 0, std::memory_order_relaxed );
+    windows_os_refusals = 0;
     windows_library_heap = HeapCreate( 0, 0, 0 );
     windows_lifecycle_check( windows_library_heap != NULL );
     windows_lifecycle_check( rocketnet_init( windows_library_heap, windows_library_malloc, windows_library_free ) == ROCKETNET_STATUS_OK );
@@ -575,6 +584,34 @@ static void windows_clear_transport_env()
     _putenv_s( "ROCKETNET_CLIENT_TRANSPORT", "" );
 }
 
+// A bind the OS refuses for want of buffers (WSAENOBUFS) is the host short of
+// them, not the case's transport: captain's three runners run nightly matrix
+// cells at once, and on 2026-12-04 one rio server create and one portable
+// client create were refused so in two cells, while each case alone and three
+// copies at once held handles, UDP endpoints and the SDK ledger flat across
+// their 1000 cycles. Such a create is waited out and retried, at most
+// WINDOWS_OS_REFUSAL_RETRIES times, and counted; every cycle still completes,
+// and the handle, thread, memory and SDK ledger counts still judge the case,
+// so a refused create that left anything behind fails it.
+#define WINDOWS_OS_REFUSAL_RETRIES 50
+#define WINDOWS_OS_REFUSAL_WAIT_SECONDS 0.1
+
+static bool windows_os_refused( const char * what, const windows_cell_t * cell, int attempt )
+{
+    if ( attempt >= WINDOWS_OS_REFUSAL_RETRIES || !rocketnet_functional_log_ring_has( "WSAENOBUFS" ) )
+    {
+        return false;
+    }
+
+    windows_os_refusals++;
+    printf( "%s [%s] refused by the OS for want of buffers (WSAENOBUFS): waiting %.1f s, retry %d of %d\n", what, cell->name,
+            WINDOWS_OS_REFUSAL_WAIT_SECONDS, attempt + 1, WINDOWS_OS_REFUSAL_RETRIES );
+    fflush( stdout );
+    rocketnet_functional_log_ring_clear();
+    rocketnet_platform_sleep( WINDOWS_OS_REFUSAL_WAIT_SECONDS );
+    return true;
+}
+
 static rocketnet_server_transport_t * windows_server_create( const windows_cell_t * cell, const char * address, int max_clients )
 {
     struct rocketnet_server_transport_config_t config;
@@ -583,7 +620,16 @@ static rocketnet_server_transport_t * windows_server_create( const windows_cell_
     snprintf( config.transport, sizeof( config.transport ), "%s", cell->server_transport );
 
     int status = ROCKETNET_STATUS_OK;
-    rocketnet_server_transport_t * server = rocketnet_server_transport_create_internal( NULL, address, &config, rocketnet_platform_time(), &status );
+    rocketnet_server_transport_t * server = NULL;
+    for ( int attempt = 0;; attempt++ )
+    {
+        status = ROCKETNET_STATUS_OK;
+        server = rocketnet_server_transport_create_internal( NULL, address, &config, rocketnet_platform_time(), &status );
+        if ( server || !windows_os_refused( "server create", cell, attempt ) )
+        {
+            break;
+        }
+    }
     if ( !server )
     {
         printf( "server create [%s] at %s failed: %s\n", cell->name, address, rocketnet_status_name( (enum rocketnet_status_t) status ) );
@@ -641,7 +687,16 @@ static rocketnet_client_transport_t * windows_client_create( const windows_cell_
     config.time_callback = windows_client_clock_callback;
 
     int status = ROCKETNET_STATUS_OK;
-    rocketnet_client_transport_t * client = rocketnet_client_transport_create_internal( clock, token, &config, windows_client_clock_now( clock ), &status );
+    rocketnet_client_transport_t * client = NULL;
+    for ( int attempt = 0;; attempt++ )
+    {
+        status = ROCKETNET_STATUS_OK;
+        client = rocketnet_client_transport_create_internal( clock, token, &config, windows_client_clock_now( clock ), &status );
+        if ( client || !windows_os_refused( "client create", cell, attempt ) )
+        {
+            break;
+        }
+    }
     if ( !client )
     {
         printf( "client create [%s] to %s failed: %s\n", cell->name, server_address, rocketnet_status_name( (enum rocketnet_status_t) status ) );
@@ -770,7 +825,7 @@ static bool windows_case_result( const char * case_name, const windows_cell_t * 
         printf( ", private_bytes %lld -> %lld (allowed under +%lld)", (long long) before->private_bytes,
                 (long long) after->private_bytes, (long long) windows_private_allowance_bytes() );
     }
-    printf( ", %.3fs%s", seconds, flat ? "" : " FAIL resource count moved" );
+    printf( ", os refusals retried %d, %.3fs%s", windows_os_refusals, seconds, flat ? "" : " FAIL resource count moved" );
     const HANDLE library_heap = windows_library_heap;
     const HANDLE process_heap = GetProcessHeap();
 
@@ -1122,7 +1177,16 @@ static void windows_connect_disconnect_cycle( const windows_cell_t * cell, rocke
 static void windows_server_restart_cycle( const windows_cell_t * cell, rocketnet_server_t * server,
                                           const char * fixed_address, unsigned fixed_port, int cycle )
 {
-    windows_lifecycle_check( rocketnet_server_start( server ) == ROCKETNET_STATUS_OK );
+    enum rocketnet_status_t started = ROCKETNET_STATUS_OK;
+    for ( int attempt = 0;; attempt++ )
+    {
+        started = rocketnet_server_start( server );
+        if ( started == ROCKETNET_STATUS_OK || !windows_os_refused( "server start", cell, attempt ) )
+        {
+            break;
+        }
+    }
+    windows_lifecycle_check( started == ROCKETNET_STATUS_OK );
     windows_lifecycle_check( rocketnet_server_port( server ) == fixed_port );
 
     windows_client_clock_t clock;

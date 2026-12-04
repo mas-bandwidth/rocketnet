@@ -379,17 +379,23 @@ executable under the Application Verifier Basics layers (Handles, Heaps, Locks,
 Memory, TLS, Threadpool and Leak) with every stop logged and no debugger
 attached (a stop ends the run once it is logged), exports the verifier log of
 every process it starts with that image name (the suite runners start one child
-per case), and exits non-zero naming each stop's layer, stop code and top frames; it disables
-verification for the executable again on every exit path. Verifier settings and logs are keyed by
-image name across the whole machine, so it runs a copy of the executable beside it under a name of
-its own (`test_iocp_appverif_<pid>.exe`), which keeps another `test_iocp.exe` on the host (a CI
-leg, another build) out of the run's logs, and removes the copy afterwards. It needs Application Verifier for x64 from
-the Windows SDK and an elevated prompt, and runs a Debug build so the frames
+per case), and exits non-zero naming each stop's layer, stop code and top frames. Verifier settings
+are keyed by image name across the whole machine and only an administrator may write them (HKLM
+Image File Execution Options), so it runs a copy of the executable beside it under a fixed name
+(`rocketnet_test_iocp_appverif.exe`) whose settings are made once, as administrator, and writes
+no setting itself: it needs no elevated prompt, and `test_iocp.exe` under its own name stays
+unverified. On the fleet's Windows runners the settings for `rocketnet_<stem>_appverif.exe` (functional,
+test, test_iocp, test_lifecycle) come from `nova-fleet windows-runners` given those names in
+`nova_windows_appverif_images` (the command is in every refusal); elsewhere an elevated prompt makes them once with
+`appverif -enable Handles Heaps Leak Locks Memory Threadpool TLS -for rocketnet_test_iocp_appverif.exe`
+and `appverif -logtofile enable`. A name without them is refused (`APPVERIF-UNPROVISIONED`), and
+`--check <stem>...` proves them without a run. The verifier writes each process's log under
+`%USERPROFILE%\AppVerifierLogs`; the run gives its processes a `USERPROFILE` of its own, so another
+run of the same image on the host (a CI leg, another build) stays out of its logs, and removes that
+folder and the copy afterwards. It needs Application Verifier for x64 from
+the Windows SDK, and runs a Debug build so the frames
 carry symbols; arguments after the executable and the environment
 (`ROCKETNET_SERVER_TRANSPORT` and the rest) pass through to it, `--xml <file>` keeps the exported logs, and `--report <file>` writes the run's own lines (PASS or FAIL, each stop) to that file, so the executable's output is its own (the nightly runs the whole functional suite this way through `tools/run_functional.sh`, which holds that output to the leg's skips).
-After the run it deletes the copy's own key under
-`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options`, which
-appverif's own `-disable` and `-delete settings` leave behind empty, and a key it cannot delete fails the run.
 
 The functional binary is verified in shards, one run per shard:
 

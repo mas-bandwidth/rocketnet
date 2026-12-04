@@ -7,7 +7,8 @@
       - Allocates uint8_t *buf = malloc(n) for symbolic n in 1..64.
       - Asserts __CPROVER_r_ok(buf, n) and __CPROVER_r_ok(buf + k, n - k)
         for symbolic k <= n, as well as __CPROVER_w_ok on both spans.
-      - Also checks a stack buffer tail slice of symbolic length in 0..64.
+      - Also checks a stack buffer tail slice of symbolic length in 0..64,
+        and a scalar and a struct local, each with its one-past refusal.
 
     Build modes:
       - Default (uses proofs/cbmc/esbmc_shim.h): VERIFICATION SUCCESSFUL
@@ -77,6 +78,29 @@ int main( void )
     const uint8_t * tail = stack_buf + ( 64 - sb );
     __CPROVER_assert( __CPROVER_r_ok( tail, (size_t) sb ),
                       "symbolic tail slice of stack buffer is readable" );
+    __CPROVER_assert( !__CPROVER_r_ok( tail, (size_t) sb + 1 ),
+                      "one byte past the stack buffer's tail is refused" );
+
+    /* a scalar and a struct local, as an out-parameter points at them (the
+       connect token open's &opened_bytes): __ESBMC_get_object_size gives 0
+       for a non-array object, so a shim reading it refused these */
+    unsigned long long scalar = 0;
+    __CPROVER_assert( __CPROVER_w_ok( &scalar, sizeof( scalar ) ),
+                      "a scalar local is writable whole" );
+    __CPROVER_assert( !__CPROVER_w_ok( &scalar, sizeof( scalar ) + 1 ),
+                      "one byte past a scalar local is refused" );
+    __CPROVER_assert( !__CPROVER_w_ok( (uint8_t *) &scalar + 1, sizeof( scalar ) ),
+                      "a scalar local's extent from offset 1 is refused" );
+
+    struct
+    {
+        uint32_t a;
+        uint64_t b;
+    } record;
+    __CPROVER_assert( __CPROVER_r_ok( &record, sizeof( record ) ),
+                      "a struct local is readable whole" );
+    __CPROVER_assert( !__CPROVER_r_ok( &record, sizeof( record ) + 1 ),
+                      "one byte past a struct local is refused" );
 
     free( buf );
 

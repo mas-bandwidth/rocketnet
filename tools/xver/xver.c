@@ -5,17 +5,21 @@
     The cross-version check: one end of a real connection, built against one
     release's library, run against the other end built against another
     (tools/xver/xver.go drives the pairs; .github/workflows/nightly-xver.yml
-    runs it every night). It uses only functions the v1.4.0 header already
-    had, so the same file builds against every tree from v1.4.0, the first
-    release with connect token version 3 (a release before it mints and
-    reads version 2 tokens and cannot connect to it); each build links that
-    tree's own rocketnet_dev (tools/xver/CMakeLists.txt).
+    runs it every night). The same file builds against every 1.x tree; each
+    build links that tree's own rocketnet_dev (tools/xver/CMakeLists.txt).
+    Keys and connect tokens are the one part of the API that changed: one
+    small file per API generation holds them, chosen below by the tree's own
+    key macros (xver_api_curve.h for v1.0.0 to v1.3.x, xver_api_symmetric.h
+    for connect token v3, v1.4.0 and later). The version macros cannot
+    choose: this file is a ROCKETNET_DEV build, where they read 255.255.255.
 
         xver server <a.b.c.d:port> <max_clients>
-        xver client <a.b.c.d:port> <case> <count>
+        xver client <a.b.c.d:port> <server key hex, or -> <case> <count>
 
-    The server holds the published development server key; the client mints
-    its development connect tokens, sealed under that key, for the address.
+    The server prints "SRV key <hex>": its public key on the curve API, "-"
+    on the symmetric one. The client mints its development connect tokens
+    for the address with that key (the curve API) or the published
+    development server key (the symmetric API).
 
     Each session sends, in both directions, one stream per reliability mode
     (mode m on channel m), `count` messages each, with lengths from a
@@ -52,6 +56,12 @@
                      streams are half sent; the connection must survive
         outage-s2c   the same, server to client
         outage-both  the same, both directions at once
+        refused      for a pair of versions that do not interoperate (the
+                     table in xver.go): one connection attempt, which must
+                     end unanswered with CONNECTION_REQUEST_TIMED_OUT within
+                     T + 10 s and never connect; the server must connect
+                     nobody, and the driver checks the server counted the
+                     refusal and that neither end's log or memory grew
 
     T is the connect token's timeout, 10 s. Every result is one line; a line
     holding " FAIL " is a failure. The server prints "SRV end slot=... reason=
@@ -71,8 +81,28 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
+
+// the one API generation switch: keys and connect tokens
+#if defined( ROCKETNET_SERVER_KEY_BYTES )
+#include "xver_api_symmetric.h"
+#elif defined( ROCKETNET_SERVER_PUBLIC_KEY_BYTES )
+#include "xver_api_curve.h"
+#else
+#error "tools/xver: this tree's rocketnet.h has neither key API xver knows"
+#endif
+
+// the library's counter readers (sdk/rocketnet_layers.h, the same names and
+// signatures in every 1.x release), declared here rather than including that
+// internal header: the refused case reads the server's refusal counters
+struct rocketnet_counters_t;
+int rocketnet_num_counters( void );
+uint64_t rocketnet_counter_value( const struct rocketnet_counters_t * counters, int counter );
+const char * rocketnet_counter_name( int counter );
+const struct rocketnet_counters_t * rocketnet_server_transport_counter_block( struct rocketnet_server_t * server );
+const struct rocketnet_counters_t * rocketnet_server_message_counter_block( struct rocketnet_server_t * server );
 
 #define XV_PROTOCOL_ID 0x5856455253494f4eULL
 #define XV_MODES 8
@@ -391,6 +421,47 @@ static const char * state_name( int state )
     return rocketnet_client_state_name( (enum rocketnet_client_state_t) state );
 }
 
+// the process's peak resident size in KiB (ru_maxrss is bytes on macOS)
+static long max_rss_kb( void )
+{
+    struct rusage usage;
+    memset( &usage, 0, sizeof( usage ) );
+    if ( getrusage( RUSAGE_SELF, &usage ) != 0 )
+    {
+        return -1;
+    }
+#if defined( __APPLE__ )
+    return usage.ru_maxrss / 1024;
+#else
+    return usage.ru_maxrss;
+#endif // #if defined( __APPLE__ )
+}
+
+// one line naming every counter of the block that is not zero
+static void print_counters( const char * block_name, const struct rocketnet_counters_t * counters )
+{
+    char line[8192];
+    size_t used = (size_t) snprintf( line, sizeof( line ), "SRV counters block=%s", block_name );
+    const int n = rocketnet_num_counters();
+    for ( int i = 0; i < n && counters && used < sizeof( line ); i++ )
+    {
+        const uint64_t value = rocketnet_counter_value( counters, i );
+        const char * name = rocketnet_counter_name( i );
+        if ( value == 0 || !name )
+        {
+            continue;
+        }
+        const int written = snprintf( line + used, sizeof( line ) - used, " %s=%llu", name, (unsigned long long) value );
+        if ( written < 0 )
+        {
+            break;
+        }
+        used += (size_t) written;
+    }
+    printf( "%s\n", line );
+    fflush( stdout );
+}
+
 // ============================================================ server
 
 struct xv_slot_t
@@ -565,10 +636,9 @@ static int run_server( const char * address, int max_clients )
         return 2;
     }
     struct rocketnet_server_config_t config;
-    static const uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES] = ROCKETNET_DEV_SERVER_KEY;
     rocketnet_server_default_config( &config );
     config.protocol_id = XV_PROTOCOL_ID;
-    memcpy( config.server_key, server_key, sizeof( server_key ) );
+    xver_api_server_config( &config );
     config.max_clients = max_clients;
     config.per_client_send_kbps = XV_KBPS;
     g_max_message_bytes = config.max_message_bytes;
@@ -585,10 +655,13 @@ static int run_server( const char * address, int max_clients )
         printf( "SRV FAIL create %s\n", rocketnet_status_name( status ) );
         return 1;
     }
-    // the harness waits for this line, and the library's log sink prints to
+    // the harness parses these lines, and the library's log sink prints to
     // the same stdout from its own threads: one call per line, so a log line
     // can only land before or after it, never inside it
-    printf( "SRV started %s transport=%s max_message_bytes=%d\n", address, rocketnet_server_transport_name( server ), g_max_message_bytes );
+    char key_hex[2 * 32 + 1];
+    xver_api_server_key_hex( server, key_hex, sizeof( key_hex ) );
+    printf( "SRV key %s\n", key_hex );
+    printf( "SRV started %s transport=%s max_message_bytes=%d api=%s maxrss_kb=%ld\n", address, rocketnet_server_transport_name( server ), g_max_message_bytes, XVER_API_NAME, max_rss_kb() );
     fflush( stdout );
 
     double outage_until = 0.0;
@@ -684,6 +757,8 @@ static int run_server( const char * address, int max_clients )
                     s->tx.sent_with_receipt[6], s->tx.acked[7], s->tx.sent_with_receipt[7] );
         }
     }
+    print_counters( "transport", rocketnet_server_transport_counter_block( server ) );
+    print_counters( "message", rocketnet_server_message_counter_block( server ) );
     rocketnet_server_stop( server );
     for ( int k = 0; k < 2000 && !rocketnet_server_stopped( server ); k++ )
     {
@@ -691,7 +766,7 @@ static int run_server( const char * address, int max_clients )
         rocketnet_sleep( 0.005 );
     }
     rocketnet_server_destroy( server );
-    printf( "SRV exit fails=%llu\n", (unsigned long long) g_fails );
+    printf( "SRV exit fails=%llu maxrss_kb=%ld\n", (unsigned long long) g_fails, max_rss_kb() );
     fflush( stdout );
     return g_fails ? 1 : 0;
 }
@@ -714,6 +789,7 @@ struct xv_client_t
 
 static struct xv_client_t g_client;
 static const char * g_address;
+static const char * g_key_hex;
 static uint32_t g_session_counter;
 
 static int client_send( struct xv_client_t * c, int channel, int reliability, const uint8_t * data, int length, uint32_t * serial )
@@ -874,7 +950,7 @@ static int client_connect( struct xv_client_t * c, uint32_t count, double deadli
         rx_reset( &c->rx );
         tx_reset( &c->tx, count );
         char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-        if ( rocketnet_create_dev_connect_token( g_address, NULL, 300, XV_TOKEN_TIMEOUT, client_id, XV_PROTOCOL_ID, (uint64_t) time( NULL ), NULL, token ) != ROCKETNET_STATUS_OK )
+        if ( xver_api_dev_token( g_address, g_key_hex, XV_TOKEN_TIMEOUT, client_id, XV_PROTOCOL_ID, token ) != ROCKETNET_STATUS_OK )
         {
             printf( "CLI FAIL token\n" );
             fail_line();
@@ -1121,9 +1197,62 @@ static void case_lifecycle( struct xv_client_t * c, uint32_t count )
     }
 }
 
-static int run_client( const char * address, const char * name, uint32_t count )
+// a server of a version that does not interoperate with this client's: one
+// attempt, which must end, unanswered, within T + 10 s without connecting
+static void case_refused( struct xv_client_t * c )
+{
+    const double t0 = rocketnet_time();
+    const double bound = XV_TOKEN_TIMEOUT + 10.0;
+    memset( c, 0, sizeof( *c ) );
+    const uint64_t client_id = ( (uint64_t) getpid() << 20 ) ^ 1u;
+    char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
+    if ( xver_api_dev_token( g_address, g_key_hex, XV_TOKEN_TIMEOUT, client_id, XV_PROTOCOL_ID, token ) != ROCKETNET_STATUS_OK )
+    {
+        printf( "CLI FAIL token\n" );
+        fail_line();
+        return;
+    }
+    struct rocketnet_client_config_t config;
+    rocketnet_client_default_config( &config );
+    enum rocketnet_status_t status = ROCKETNET_STATUS_OK;
+    c->client = rocketnet_client_create( NULL, &config, &status );
+    if ( !c->client || rocketnet_client_connect( c->client, token ) != ROCKETNET_STATUS_OK )
+    {
+        printf( "CLI FAIL create %s\n", rocketnet_status_name( status ) );
+        fail_line();
+        return;
+    }
+    int state = 0;
+    while ( !g_quit && rocketnet_time() - t0 < bound )
+    {
+        state = client_frame( c, 0 );
+        if ( state == ROCKETNET_CLIENT_STATE_CONNECTED )
+        {
+            printf( "CLI FAIL refused connected after=%.3fs: these versions are declared not to interoperate\n", rocketnet_time() - t0 );
+            fail_line();
+            return;
+        }
+        if ( state < 0 )
+        {
+            break;
+        }
+        rocketnet_sleep( 0.002 );
+    }
+    if ( state >= 0 )
+    {
+        printf( "CLI FAIL refused no-end state=%s(%d) after=%.3fs bound=%.0fs\n", state_name( state ), state, rocketnet_time() - t0, bound );
+        fail_line();
+        return;
+    }
+    printf( "CLI refused state=%s(%d) after=%.3fs\n", state_name( state ), state, rocketnet_time() - t0 );
+    fflush( stdout );
+    client_clean_disconnect( c, "refused" );
+}
+
+static int run_client( const char * address, const char * key_hex, const char * name, uint32_t count )
 {
     g_address = address;
+    g_key_hex = key_hex;
     struct xv_client_t * c = &g_client;
     const uint32_t outage_ms = ( XV_TOKEN_TIMEOUT - 1 ) * 1000;
 
@@ -1162,6 +1291,10 @@ static int run_client( const char * address, const char * name, uint32_t count )
             client_pump( c, 600.0 );
         }
     }
+    else if ( strcmp( name, "refused" ) == 0 )
+    {
+        case_refused( c );
+    }
     else if ( strcmp( name, "basic" ) == 0 )
     {
         if ( client_connect( c, count, 40.0 ) && client_traffic_verify( c, "basic", 120.0 ) )
@@ -1195,14 +1328,14 @@ int main( int argc, char ** argv )
     {
         result = run_server( argv[2], atoi( argv[3] ) );
     }
-    else if ( argc == 5 && strcmp( argv[1], "client" ) == 0 )
+    else if ( argc == 6 && strcmp( argv[1], "client" ) == 0 )
     {
-        result = run_client( argv[2], argv[3], (uint32_t) strtoul( argv[4], NULL, 10 ) );
+        result = run_client( argv[2], argv[3], argv[4], (uint32_t) strtoul( argv[5], NULL, 10 ) );
     }
     else
     {
         printf( "usage: xver server <a.b.c.d:port> <max_clients>\n" );
-        printf( "       xver client <a.b.c.d:port> <case> <count>\n" );
+        printf( "       xver client <a.b.c.d:port> <server key hex, or -> <case> <count>\n" );
     }
     rocketnet_term();
     return result;

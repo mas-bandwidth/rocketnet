@@ -56,7 +56,7 @@ jobs:
     name: static analysis (gcc -fanalyzer)
     # the same fleet runners ci.yml uses; a self-hosted runner comes
     # provisioned, so the apt step runs only for a hosted fallback
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     # per-commit: bounded to two minutes (tools/check_ci_budget.py)
     timeout-minutes: 2
     steps:
@@ -101,7 +101,7 @@ jobs:
   # version a TOOL-VERSION line, and fails rather than passing unanalyzed.
   tidy:
     name: static analysis (clang-tidy, cppcheck)
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     # per-commit: bounded to two minutes (tools/check_ci_budget.py)
     timeout-minutes: 2
     steps:

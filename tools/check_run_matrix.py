@@ -52,6 +52,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -300,17 +301,38 @@ def wiring(root, rows, today):
     return problems, owed
 
 
-def gh(path):
+GH_TRIES = 4  # one try and three retries of a transient 5xx
+GH_BACKOFF = (5, 10, 20)  # seconds waited before each retry
+
+
+def _gh_once(path, run):
     command = ["gh", "api", path]
     if path.endswith("/logs"):
         command.insert(2, "--allow-escape-sequences")  # job logs carry the runner's colour codes
-    result = subprocess.run(command, capture_output=True, text=True, timeout=120, errors="replace")
+    result = run(command, capture_output=True, text=True, timeout=120, errors="replace")
     if (result.returncode != 0 and "--allow-escape-sequences" in command
             and "unknown flag: --allow-escape-sequences" in result.stderr):
-        result = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=120, errors="replace")
-    if result.returncode != 0:
-        raise RuntimeError(f"gh api {path}: {result.stderr.strip()[:200]}")
-    return result.stdout
+        result = run(["gh", "api", path], capture_output=True, text=True, timeout=120, errors="replace")
+    return result
+
+
+def gh(path, run=None, sleep=None):
+    """One GitHub read through gh. A transient server error (HTTP 5xx) is tried GH_TRIES
+    times in all, waiting GH_BACKOFF[i] seconds between tries (2026-12-04: one HTTP 502 failed
+    the whole watch); any other failure is not retried. A call that stays down raises, naming
+    the call and the tries. run and sleep are arguments so a test needs no process and no time."""
+    run = run or subprocess.run
+    sleep = sleep or time.sleep
+    for attempt in range(GH_TRIES):
+        result = _gh_once(path, run)
+        if result.returncode == 0:
+            return result.stdout
+        stderr = result.stderr.strip()
+        if not re.search(r"HTTP 5[0-9][0-9]", stderr):
+            raise RuntimeError(f"gh api {path}: {stderr[:200]}")
+        if attempt + 1 < GH_TRIES:
+            sleep(GH_BACKOFF[attempt])
+    raise RuntimeError(f"gh api {path}: {stderr[:200]} (after {GH_TRIES} tries)")
 
 
 def remote(root, rows, repo, fetch=gh, seen=None):
@@ -536,6 +558,49 @@ def self_test():
             failures.append("gh() retries /logs without --allow-escape-sequences on older gh")
     finally:
         subprocess.run = saved_run
+
+    def scripted(replies):
+        """A fake transport answering each gh call with the next of replies; (calls, run)."""
+        made = []
+
+        def run(cmd, **kw):
+            made.append(list(cmd))
+            code, out, err = replies[min(len(made), len(replies)) - 1]
+            return subprocess.CompletedProcess(cmd, code, out, err)
+        return made, run
+
+    waits = []
+    made, run = scripted([(1, "", "gh: Server Error (HTTP 502)\n"), (0, "{}", "")])
+    cases[0] += 1
+    ok_retry = gh("repos/o/r/x", run=run, sleep=waits.append) == "{}" and len(made) == 2 and waits == [5]
+    print(f"{'ok' if ok_retry else 'FAIL'}: gh() one HTTP 502 then success passes")
+    if not ok_retry:
+        failures.append("gh() one HTTP 502 then success passes")
+
+    waits = []
+    made, run = scripted([(1, "", "gh: Server Error (HTTP 502)\n")])
+    cases[0] += 1
+    try:
+        gh("repos/o/r/runs/9/jobs", run=run, sleep=waits.append)
+        ok_down = False
+    except RuntimeError as error:
+        ok_down = ("repos/o/r/runs/9/jobs" in str(error) and "HTTP 502" in str(error)
+                   and len(made) == GH_TRIES and waits == list(GH_BACKOFF))
+    print(f"{'ok' if ok_down else 'FAIL'}: gh() a persistent HTTP 502 fails, naming the call, after {GH_TRIES} tries")
+    if not ok_down:
+        failures.append("gh() a persistent HTTP 502 fails naming the call")
+
+    waits = []
+    made, run = scripted([(1, "", "gh: Not Found (HTTP 404)\n"), (0, "{}", "")])
+    cases[0] += 1
+    try:
+        gh("repos/o/r/y", run=run, sleep=waits.append)
+        ok_404 = False
+    except RuntimeError as error:
+        ok_404 = "HTTP 404" in str(error) and len(made) == 1 and waits == []
+    print(f"{'ok' if ok_404 else 'FAIL'}: gh() an HTTP 404 is not retried")
+    if not ok_404:
+        failures.append("gh() an HTTP 404 is not retried")
 
     if failures:
         print(f"check_run_matrix self-test: {len(failures)} failed: {failures}")

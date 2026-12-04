@@ -1,6 +1,6 @@
-# The nightly real load: 1000 real clients against one real server, once per
-# server transport, over the LAN. Each cell is one run of scripts/lan-proof
-# (docs/LAN-PROOF.md): the server alone on its machine pinned to the cell's
+# The real load, on demand (the name is kept): 1000 real clients against one
+# real server, once per server transport, over the LAN. Each cell is one run
+# of scripts/lan-proof (docs/LAN-PROOF.md): the server alone on its machine pinned to the cell's
 # transport, the clients in shards of at most 250 on other machines, all
 # traffic across the switch, the proof load of docs/LOAD_SPLIT.md, and the
 # merger (tools/check_split_load.py --load proof) on the collected logs.
@@ -15,6 +15,21 @@
 #   iocp       Windows, Linux clients; the server holds the Windows bench's
 #   rio        exclusive CI lock for its whole life, as lan-proof does
 #
+# On demand only, no schedule (docs/LAN-PROOF.md, "When the cells run"):
+# workflow_dispatch with the cells named in its `cells` input. As built, the
+# runner drives every machine by ssh, and the fleet's ssh trust is control
+# node only: a machine-to-machine login is refused by design (the fleet's
+# ssh-names play checks it), and a CI job that could ssh into benches would
+# walk out of the runner sandbox. So no runner can carry a cell, and a
+# scheduled night would be OWED every night, never measured: 30 of 30 runs
+# were. The proof is run on demand from the control node with scripts/lan-proof
+# (its remote half is scripts/lan-proof-remote). A cell this dispatch does not
+# name is printed "not run" and is never a row, never a pass. Every cell it
+# names is reported by the Report step, which is blocking: a named cell with no
+# inventory fails by name. The rebuild as coordinated runner jobs (no ssh) is
+# docs/roadmap.sexp real-load-runner-jobs; it is scheduled only once shown
+# green, and red when planted.
+#
 # The machines come from files the fleet deploys on the runner, never from
 # this repository: an inventory in scripts/lan-proof.inventory.example's form
 # per group, in ~/nova-bench/real-load/ on the runner (inventory-xdp.tsv,
@@ -27,21 +42,24 @@
 # upper bounds and maximum from split_server_call; p999 when the harness
 # prints it), connects, disconnects, messages each way and the merger's
 # unreliable_lost. The rows go to the job summary and the artifact. A cell
-# fails the night when fewer than every client connected, on any disconnect or
+# fails the run when fewer than every client connected, on any disconnect or
 # timeout, when the proof cell is not PASS, or when the run left no server
 # receipt. The call times are reported, never gated.
 #
-# Its last runs, from its branch (2026-10-31, run 41221699834): every cell red
-# "lan-proof: OWED: this runner has no inventory ..." -- the fleet files were
-# never deployed. Brought to main 2026-11-12 from branch nightly/real-load,
-# where its cron never fired; it stays red by name until they are.
+# It never ran green: every run from its first (2026-10-28, on its branch)
+# to 2026-12-04 (run 47256412153, its last scheduled night on main) failed
+# every cell with "lan-proof: OWED: this runner has no inventory ...". Its
+# cron (03:00 UTC) was taken off on 2026-12-04 for the reason above.
 
 name: nightly-real-load
 
 on:
-  schedule:
-    - cron: "0 3 * * *"
   workflow_dispatch:
+    inputs:
+      cells:
+        description: "Cells to run, space separated, from: xdp gso io_uring iocp rio"
+        required: false
+        default: "xdp gso io_uring iocp rio"
 
 permissions:
   contents: read
@@ -63,9 +81,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', github.ref_name)) || fromJSON(vars.ROCKETNET_NIGHTLY_REFS || '["main"]') }}
-    # keyed by the event as well as the ref: a dispatch never cancels or
-    # displaces the scheduled night, and the night never cancels a dispatch
+        ref: ${{ fromJSON(format('["{0}"]', github.ref_name)) }}
+    # one dispatch per ref at a time; a second queues and is never cancelled
     # (lan-proof itself refuses a cell whose machines are busy)
     concurrency:
       group: nightly-real-load-${{ github.event_name }}-${{ matrix.ref }}
@@ -73,6 +90,8 @@ jobs:
     env:
       DURATION: "300"
       CLIENTS: "1000"
+      # the cells this dispatch names (header: on demand only)
+      REQUESTED_CELLS: ${{ inputs.cells }}
     steps:
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -87,16 +106,36 @@ jobs:
       - name: Run the cells
         run: |
           set -euo pipefail
-          # a refused or failed cell does not end the loop: every cell runs,
-          # and the Report step fails the night naming each one
+          # a refused or failed cell does not end the loop: every named cell
+          # runs, and the Report step fails the run naming each one
           fleet="$HOME/nova-bench/real-load"
           head=$(git rev-parse HEAD)
           base="$RUNNER_TEMP/real-load"
           rm -rf "$base"
           mkdir -p "$base"
           echo "$head" > "$base/head.txt"
-          index=0
+          # the dispatch names its cells
+          wanted="$REQUESTED_CELLS"
+          cells=""
           for cell in xdp gso io_uring iocp rio; do
+            case " $wanted " in
+              *" $cell "*) cells="$cells $cell" ;;
+              *) echo "real_load: cell=$cell not run: this dispatch did not name it (docs/LAN-PROOF.md)" ;;
+            esac
+          done
+          for cell in $wanted; do
+            case "$cell" in
+              xdp|gso|io_uring|iocp|rio) ;;
+              *) echo "real_load: unknown cell '$cell' (cells: xdp gso io_uring iocp rio)"; exit 1 ;;
+            esac
+          done
+          if [ -z "$cells" ]; then
+            echo "real_load: no cell to run named by this dispatch (cells: '$wanted')"
+            exit 1
+          fi
+          echo "$cells" > "$base/cells.txt"
+          index=0
+          for cell in $cells; do
             dir="$base/$cell"
             mkdir -p "$dir"
             case "$cell" in
@@ -151,11 +190,19 @@ jobs:
           set -euo pipefail
           base="$RUNNER_TEMP/real-load"
           if [ -f "$base/head.txt" ]; then head=$(cat "$base/head.txt"); else head=$(git rev-parse HEAD); fi
+          # every cell this run chose is reported; no list means the Run step
+          # never chose its cells, and that is red
+          if [ ! -s "$base/cells.txt" ]; then
+            echo "real_load: no cell list in $base/cells.txt: the Run step did not choose its cells"
+            exit 1
+          fi
+          reported=()
+          for cell in $(cat "$base/cells.txt"); do
+            reported+=("$cell=$base/$cell")
+          done
           status=0
           python3 tools/real_load_report.py --out "$base/report" --head "$head" \
-            --date "$(date -u +%Y-%m-%dT%H:%MZ)" \
-            xdp="$base/xdp" gso="$base/gso" io_uring="$base/io_uring" \
-            iocp="$base/iocp" rio="$base/rio" || status=$?
+            --date "$(date -u +%Y-%m-%dT%H:%MZ)" "${reported[@]}" || status=$?
           if [ -f "$base/report/real-load.md" ]; then cat "$base/report/real-load.md" >> "$GITHUB_STEP_SUMMARY"; fi
           exit "$status"
 

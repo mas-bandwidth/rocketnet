@@ -32,7 +32,7 @@ defaults:
 jobs:
   docs:
     name: docs (MrDocs HTML reference build)
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     # per-commit: bounded to two minutes (tools/check_ci_budget.py)
     timeout-minutes: 2
     steps:

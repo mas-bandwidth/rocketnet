@@ -7,12 +7,22 @@
 # carry a hosted label). ${{ fromJSON(matrix.runner) }} is accepted when every matrix include row
 # ({ os: ... }) in the file names a self-hosted runner. Reusable-workflow calls (`uses:`) have no runs-on and are not checked.
 #
+# Per-commit routing (2026-12-04): in a workflow that runs on push or pull_request, a Linux job (a runs-on value or a
+# matrix `runner:` row) whose label list names the fleet must also carry rocketnet-pr, the fleet label on the hosts
+# measured inside the two-minute job cap, unless it names a special label (long, nightly, tlc-debt, rocketnet-quiet,
+# rocketnet-proof, rocketnet-frame-budget) that needs its own host. Other repositories' load on the shared hosts
+# cancelled jobs at the cap (runs 47370861197 and 47364705105).
+#
 # usage: check-runs-on.sh [workflow files...]   (default: .github/workflows/*.yml *.yaml)
 # exit 0 when every runs-on selects the fleet, 1 with one line per refusal otherwise.
 # Self-test: check-runs-on.sh --self-test
 set -u
 
+SPECIAL='(long|nightly|tlc-debt|rocketnet-quiet|rocketnet-proof|rocketnet-frame-budget)'
+rowsbad=0
+
 check() {
+  rowsbad=0
   # fromJSON(matrix.runner) selects the fleet only when every matrix include row ({ os: ... }) in the
   # file names a self-hosted runner; the files with a row that does not are listed here
   unrunnered=""
@@ -21,7 +31,15 @@ check() {
       unrunnered="$unrunnered $f"
     fi
   done
-  awk -v unrunnered="$unrunnered" '
+  percommit=""
+  for f in "$@"; do
+    if grep -qE '^  (push|pull_request):|^on:.*(push|pull_request)' "$f"; then
+      percommit="$percommit $f"
+      rows=$(grep -nE "runner:[[:space:]]*'[[][^]]*Linux[^]]*[]]'" "$f" | grep -vE "rocketnet-pr|$SPECIAL" | sed "s|^\([0-9]*\):.*|$f:\1: runs-on matrix runner: per-commit Linux row selects the fleet without rocketnet-pr|")
+      if [ -n "$rows" ]; then echo "$rows"; rowsbad=1; fi
+    fi
+  done
+  awk -v unrunnered="$unrunnered" -v percommit="$percommit" -v special="$SPECIAL" '
     function report(v, why) { printf "%s:%d: runs-on %s: %s\n", FILENAME, at, why, v; bad = 1 }
     function judge(v,   t) {
       t = v
@@ -29,6 +47,9 @@ check() {
       if (t ~ /^[$][{][{] *fromJSON[(]matrix[.]runner[)] *[}][}][ \t]*$/) {
         if (index(" " unrunnered " ", " " FILENAME " ")) report(v, "a matrix include of this file names no self-hosted runner")
         return
+      }
+      if (index(" " percommit " ", " " FILENAME " ") && t ~ /Linux/ && t ~ /fleet/ && t !~ /rocketnet-pr/ && t !~ special) {
+        report(v, "in a per-commit workflow selects the Linux fleet without rocketnet-pr"); return
       }
       if (t !~ /self-hosted/) { report(v, "does not select self-hosted (a GitHub-hosted runner)"); return }
       u = t
@@ -49,7 +70,8 @@ check() {
       judge(val)
     }
     END { if (pending) judge(val); exit bad }
-  ' "$@"
+  ' "$@" || rowsbad=1
+  [ "$rowsbad" = 0 ]
 }
 
 if [ "${1:-}" = "--self-test" ]; then
@@ -68,6 +90,17 @@ if [ "${1:-}" = "--self-test" ]; then
   done
   printf 'jobs:\n  a:\n    runs-on:\n      - ubuntu-latest\n' > "$d/bad.yml"
   if check "$d/bad.yml" >/dev/null; then echo "self-test: hosted block list was accepted"; exit 1; fi
+  # per-commit routing: a push or pull_request workflow's Linux fleet job needs rocketnet-pr (or a special label)
+  printf 'on:\n  push:\n  pull_request:\njobs:\n  a:\n    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]\n  b:\n    runs-on: [self-hosted, Linux, X64, fleet, long]\n  c:\n    runs-on: [self-hosted, macOS, ARM64, fleet]\n  d:\n    runs-on: ${{ fromJSON(matrix.runner) }}\n    strategy:\n      matrix:\n        include:\n          - { os: linux, runner: '"'"'["self-hosted","Linux","X64","fleet","rocketnet-pr"]'"'"' }\n' > "$d/pc-good.yml"
+  check "$d/pc-good.yml" >/dev/null || { echo "self-test: a routed per-commit workflow was refused"; check "$d/pc-good.yml"; exit 1; }
+  printf 'on:\n  schedule:\n    - cron: "0 3 * * *"\njobs:\n  a:\n    runs-on: [self-hosted, Linux, X64, fleet]\n' > "$d/nightly-good.yml"
+  check "$d/nightly-good.yml" >/dev/null || { echo "self-test: a scheduled-only Linux job was refused"; exit 1; }
+  printf 'on:\n  push:\njobs:\n  a:\n    runs-on: [self-hosted, Linux, X64, fleet]\n' > "$d/pc-bad.yml"
+  if check "$d/pc-bad.yml" >/dev/null; then echo "self-test: a per-commit Linux job without rocketnet-pr was accepted"; exit 1; fi
+  printf 'on:\n  pull_request:\njobs:\n  a:\n    runs-on: ${{ fromJSON(matrix.runner) }}\n    strategy:\n      matrix:\n        include:\n          - { os: linux, runner: '"'"'["self-hosted","Linux","X64","fleet"]'"'"' }\n' > "$d/pc-bad.yml"
+  if check "$d/pc-bad.yml" >/dev/null; then echo "self-test: a per-commit Linux matrix runner without rocketnet-pr was accepted"; exit 1; fi
+  printf 'on:\n  pull_request:\njobs:\n  a:\n    runs-on: ${{ startsWith(matrix.os, '"'"'ubuntu'"'"') && fromJSON('"'"'["self-hosted","Linux","X64","fleet"]'"'"') || fromJSON('"'"'["self-hosted","macOS","ARM64","fleet"]'"'"') }}\n' > "$d/pc-bad.yml"
+  if check "$d/pc-bad.yml" >/dev/null; then echo "self-test: a per-commit Linux expression without rocketnet-pr was accepted"; exit 1; fi
   # zero inputs: a tree with no workflow files is red, never "nothing to refuse"
   self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
   mkdir "$d/empty"
@@ -83,5 +116,5 @@ if [ $# -eq 0 ]; then
   [ $# -gt 0 ] || { echo "check-runs-on: 0 workflow files under .github/workflows: nothing was checked"; exit 1; }
 fi
 if check "$@"; then echo "check-runs-on: every runs-on selects the fleet ($# workflow files)"; exit 0; fi
-echo "check-runs-on: GitHub-hosted runners are refused (owner, 2026-10-18: \"all CI should run on our fleet, not github\")"
+echo "check-runs-on: refused: a GitHub-hosted runner (owner, 2026-10-18: \"all CI should run on our fleet, not github\"), or a per-commit Linux job without rocketnet-pr"
 exit 1

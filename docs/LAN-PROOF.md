@@ -19,8 +19,44 @@ Remote build steps, and the selftest's build fixtures, require `timeout` or
 `gtimeout` with `--kill-after` support. A macOS host may need that tool installed
 separately; its absence fails the build fixture rather than establishing a
 passing LAN selftest. Live hosts also need the per-platform build tools and
-the bench-lock utilities used by the script. Inventory access and provisioned
+the bench-lock utilities used by the script: on Linux and macOS the build runs
+in one slot of `nova-reserve run` (on the PATH or in `~/.local/bin`); a Windows
+host runs every command inside `winlock`. Inventory access and provisioned
 test interfaces are prerequisites, not work performed by a dry run.
+
+## When the cells run
+
+On demand only; no cell is scheduled. `scripts/lan-proof` drives every machine
+by ssh, and the fleet's ssh trust is control node only: a login from one
+machine to another is refused by design, and a CI job that could ssh into the
+benches would leave the runner's sandbox. So the proof runs from the control
+node, with an inventory there, as the command below shows.
+`.github/workflows/nightly-real-load.yml` keeps a `workflow_dispatch` with a
+`cells` input (any of `xdp gso io_uring iocp rio`) for a runner that holds an
+inventory; a cell it names with no inventory fails by name (`lan-proof: OWED
+...`) and is never a pass, and a cell it does not name is not reported. Its
+cron was removed on 2026-12-04, after 30 of 30 runs had measured nothing.
+Rebuilding the cells as coordinated runner jobs (a server job and client jobs,
+no ssh), scheduled only once shown green and red when planted, is the roadmap
+item `real-load-runner-jobs`.
+
+What the owned LAN can carry today: gso and io_uring with a Linux server on a
+10 GbE port and three Linux client machines on the same LAN (at most 250
+clients per shard, no client machine past half its threads). xdp needs an
+AF_XDP-capable test port that is not the server's only uplink, and the owned
+10 GbE Linux servers' second ports have no link. iocp and rio need a Windows
+server under an exclusive `winlock` that keeps CI off it for the cell; `winlock`
+went with the v1 fleet on 2026-11-07, and the Windows cells have never been
+made.
+
+Where load evidence for a release comes from: the on-demand run named in the
+release notes, by its run directory or dispatch run id. These rows are the
+LAN proof load (every client connected, every stream delivered, timings
+reported). They are not the rate rows of [PERFORMANCE.md](PERFORMANCE.md)
+(1000 players at 60 Hz near 10 GbE line rate, 900.3k of 958.6k packets a
+second), which were measured on machines rented for the purpose and
+returned; a release that cites rate rows cites that measurement, by its
+machines and commit, and nothing in this repository stands in for it.
 
 A live run, for example the bounded Linux gso cell:
 
