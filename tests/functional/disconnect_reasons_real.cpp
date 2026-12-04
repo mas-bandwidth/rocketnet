@@ -465,12 +465,41 @@ void rocketnet_test_conditions_portable()
     // message to it stays in flight and seconds_since_heard grows by about
     // that interval
 
+    // The interval is measured from the last time the server heard the client,
+    // as the server reports it: the client's last datagrams, sent before it
+    // stopped, can reach the server's update later on a loaded host (Debug,
+    // studio-2, 2026-12-04: heard inside the interval), and a late one starts
+    // the interval over. The client sends nothing while it does not run, so a
+    // server that hears it again and again (a reset on the server's own send)
+    // never gets a quiet interval and fails at the deadline
+
     const double quiet_seconds = 0.5;
     const double quiet_begin = rocketnet_time();
     reasons_send_reliable( &pair, true );
-    while ( rocketnet_time() - quiet_begin < quiet_seconds )
+    double heard_at = quiet_begin;
+    int heard_late = 0;
+    for ( ;; )
     {
         reasons_step( &pair, false, true );
+        reasons_check( rocketnet_server_client_conditions( pair.server, pair.slot, &server_conditions, (int) sizeof( server_conditions ) ) );
+        const double now = rocketnet_time();
+        const double heard = now - server_conditions.seconds_since_heard;
+        if ( heard > heard_at + 0.01 )
+        {
+            heard_late++;
+        }
+        heard_at = heard > heard_at ? heard : heard_at;
+        if ( now - heard_at >= quiet_seconds )
+        {
+            break;
+        }
+        reasons_check( now - quiet_begin < reasons_wait_seconds );
+    }
+    if ( heard_late > 0 )
+    {
+        printf( "conditions: the server heard the client %d time(s) after it stopped, the last %.1f ms after; the quiet interval starts there\n", heard_late,
+                ( heard_at - quiet_begin ) * 1000.0 );
+        fflush( stdout );
     }
 
     reasons_check( rocketnet_server_client_conditions( pair.server, pair.slot, &server_conditions, (int) sizeof( server_conditions ) ) );

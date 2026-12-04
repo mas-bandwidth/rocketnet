@@ -660,9 +660,10 @@ static bool posix_hk_balanced( const std::vector<posix_hk_live_t> & live )
     return true;
 }
 
-static void posix_hk_quiesce( struct rocketnet_server_transport_t * server, std::vector<posix_hk_live_t> & live, bool balance )
+// one drain pass: an update of every end, its payloads counted, and a 5 ms sleep
+
+static void posix_hk_drain_pass( struct rocketnet_server_transport_t * server, std::vector<posix_hk_live_t> & live )
 {
-    for ( int pass = 0; balance ? pass < 400 && !posix_hk_balanced( live ) : pass < 50; pass++ )
     {
         const double now = rocketnet_platform_time();
 
@@ -708,6 +709,14 @@ static void posix_hk_quiesce( struct rocketnet_server_transport_t * server, std:
     }
 }
 
+static void posix_hk_quiesce( struct rocketnet_server_transport_t * server, std::vector<posix_hk_live_t> & live, bool balance )
+{
+    for ( int pass = 0; balance ? pass < 400 && !posix_hk_balanced( live ) : pass < 50; pass++ )
+    {
+        posix_hk_drain_pass( server, live );
+    }
+}
+
 // Each transport counts every datagram it hands to its socket and every
 // datagram its socket hands up, before any check (client and server stats,
 // packets_sent and packets_received). Between a mark and a later read, a
@@ -732,8 +741,46 @@ static void posix_hk_wire_read( struct rocketnet_server_transport_t * server, co
     *down_received = client_stats.packets_received;
 }
 
+// The mark and the final read are taken on a settled wire: three reads a drain
+// pass apart, equal in every count of every flow, so nothing was sent or
+// arrived across two passes and no datagram is in flight at the read (each
+// end's keep-alive goes out at 10 Hz, so such a gap comes within a few
+// passes). A datagram in flight at the mark is counted sent before it and
+// received after it, and so hides one datagram lost later: a payload short
+// with no loss seen (2026-12-04, studio: up 79/80, no datagram lost up)
+
+#define POSIX_HK_SETTLE_PASSES 400
+
+static void posix_hk_wire_settle( struct rocketnet_server_transport_t * server, std::vector<posix_hk_live_t> & live )
+{
+    std::vector<uint64_t> before( live.size() * 4 ), after( live.size() * 4 );
+    for ( size_t i = 0; i < live.size(); i++ )
+    {
+        posix_hk_wire_read( server, live[i], &before[i * 4], &before[i * 4 + 1], &before[i * 4 + 2], &before[i * 4 + 3] );
+    }
+    int equal = 0;
+    for ( int pass = 0; pass < POSIX_HK_SETTLE_PASSES; pass++ )
+    {
+        posix_hk_drain_pass( server, live );
+        for ( size_t i = 0; i < live.size(); i++ )
+        {
+            posix_hk_wire_read( server, live[i], &after[i * 4], &after[i * 4 + 1], &after[i * 4 + 2], &after[i * 4 + 3] );
+        }
+        equal = after == before ? equal + 1 : 0;
+        if ( equal == 2 )
+        {
+            return;
+        }
+        before = after;
+    }
+    printf( "  the wire did not settle (no send and no arrival across two drain passes) in %d passes\n", POSIX_HK_SETTLE_PASSES );
+    fflush( stdout );
+    posix_hard_killed_require( equal == 2 );
+}
+
 static void posix_hk_wire_mark( struct rocketnet_server_transport_t * server, std::vector<posix_hk_live_t> & live )
 {
+    posix_hk_wire_settle( server, live );
     for ( size_t i = 0; i < live.size(); i++ )
     {
         posix_hk_wire_read( server, live[i], &live[i].wire_up_sent, &live[i].wire_up_received, &live[i].wire_down_sent, &live[i].wire_down_received );
@@ -747,8 +794,9 @@ static uint64_t posix_hk_wire_lost( uint64_t sent_before, uint64_t sent_after, u
     return sent > received ? sent - received : 0;
 }
 
-static void posix_hk_require_accounted( struct rocketnet_server_transport_t * server, const std::vector<posix_hk_live_t> & live )
+static void posix_hk_require_accounted( struct rocketnet_server_transport_t * server, std::vector<posix_hk_live_t> & live )
 {
+    posix_hk_wire_settle( server, live );
     for ( size_t i = 0; i < live.size(); i++ )
     {
         uint64_t up_sent, up_received, down_sent, down_received;
