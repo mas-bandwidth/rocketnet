@@ -291,11 +291,16 @@ jobs:
       # irqaffinity=, isolcpus= and nohz_full= (B1, scripts/rocketnet-provision),
       # so the guest script's xdp cases need them: the guest boots once more
       # with the line ci.yml's xdp guests use, and its /proc/cmdline is read
-      # back. The reboot is bounded as the first boot is.
+      # back. The reboot is bounded as the first boot is. The pre-flight also
+      # refuses a kernel that throttles real-time threads (R8: before 6.12,
+      # so jammy's 5.15 and noble's 6.8) unless kernel.sched_rt_runtime_us
+      # is -1: the guest gets the persistent file docs/LINUX.md and
+      # scripts/rocketnet-provision name, and the reboot applies it.
       - name: The guest kernel command line the XDP cases need (grub, one reboot)
         run: |
           set -euo pipefail
           "$WORK/g" 'printf "GRUB_CMDLINE_LINUX_DEFAULT=\"\$GRUB_CMDLINE_LINUX_DEFAULT irqaffinity=0 isolcpus=1 nohz_full=1\"\n" | sudo tee /etc/default/grub.d/99-rocketnet-xdp.cfg && sudo update-grub'
+          "$WORK/g" "echo 'kernel.sched_rt_runtime_us = -1' | sudo tee /etc/sysctl.d/90-rocketnet-xdp.conf"
           before=$("$WORK/g" 'cat /proc/sys/kernel/random/boot_id')
           "$WORK/g" 'sudo systemd-run --on-active=2 systemctl reboot'
           boot_deadline=300
@@ -322,6 +327,12 @@ jobs:
               *) echo "GUEST-CMDLINE the reboot did not take the XDP line ($want missing)"; exit 1 ;;
             esac
           done
+          rt_runtime=$("$WORK/g" 'cat /proc/sys/kernel/sched_rt_runtime_us')
+          echo "guest kernel.sched_rt_runtime_us: $rt_runtime"
+          if [ "$rt_runtime" != "-1" ]; then
+            echo "GUEST-SYSCTL the reboot did not take /etc/sysctl.d/90-rocketnet-xdp.conf (kernel.sched_rt_runtime_us is $rt_runtime, want -1: R8)"
+            exit 1
+          fi
           # the sysctl the install step set does not survive the reboot
           "$WORK/g" 'sudo sysctl -w net.core.rmem_max=4194304 net.core.wmem_max=4194304'
 

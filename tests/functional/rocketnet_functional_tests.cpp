@@ -12512,7 +12512,16 @@ static std::vector<std::string> rocketnet_xdp_veth_lines( const char * command )
         }
     }
 
-    pclose( file );
+    // a command that fails is loud: tcpdump -r refused its file (AppArmor's
+    // tcpdump profile on Ubuntu reads and writes only *.pcap, *.pcapng and
+    // *.cap) prints nothing on stdout, which read as an empty capture
+
+    const int status = pclose( file );
+    if ( status != 0 )
+    {
+        rocketnet_printf( ROCKETNET_LOG_LEVEL_NONE, "FAILED: \"%s\" exited with status %d", command, WIFEXITED( status ) ? WEXITSTATUS( status ) : status );
+    }
+    rocketnet_check( status == 0 );
 
     return lines;
 }
@@ -12727,9 +12736,13 @@ struct rocketnet_server_transport_t * rocketnet_xdp_veth_start( bool ipv6, const
     rocketnet_xdp_veth_capture_present = capture_tool_present;
     if ( capture_tool_present )
     {
-        snprintf( rocketnet_xdp_veth_pcap, sizeof( rocketnet_xdp_veth_pcap ), "/tmp/rocketnet_xdp_veth_XXXXXX" );
+        // the .pcap suffix is load-bearing: Ubuntu's AppArmor profile for
+        // tcpdump (/etc/apparmor.d/usr.bin.tcpdump) lets it read and write
+        // only files named *.pcap, *.pcapng or *.cap (or under root's home)
 
-        const int pcap_fd = mkstemp( rocketnet_xdp_veth_pcap );
+        snprintf( rocketnet_xdp_veth_pcap, sizeof( rocketnet_xdp_veth_pcap ), "/tmp/rocketnet_xdp_veth_XXXXXX.pcap" );
+
+        const int pcap_fd = mkstemps( rocketnet_xdp_veth_pcap, 5 );
         rocketnet_check( pcap_fd >= 0 );
         close( pcap_fd );
 
@@ -13874,8 +13887,10 @@ void rocketnet_test_xdp_vlan_tag_stripped_ipv4()
 
 static pid_t rocketnet_xdp_veth_capture_near( const char * case_name, const char * filter, char * path, size_t path_bytes )
 {
-    snprintf( path, path_bytes, "/tmp/rocketnet_xdp_near_XXXXXX" );
-    const int fd = mkstemp( path );
+    // *.pcap: the name Ubuntu's AppArmor profile for tcpdump lets it read
+    // and write (as rocketnet_xdp_veth_start's capture)
+    snprintf( path, path_bytes, "/tmp/rocketnet_xdp_near_XXXXXX.pcap" );
+    const int fd = mkstemps( path, 5 );
     rocketnet_check( fd >= 0 );
     close( fd );
 
