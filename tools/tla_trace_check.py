@@ -329,6 +329,13 @@ LAYERS = {
         "pinned": {
             22436: "tlc.yml run 46357119742 (2026-11-30): a silent clock move after the walk landed on the due time "
                    "(confirm_next_time == probe_next_time), so due went TRUE in a ClientRecvLarge record",
+            22228: "seeds 22000-23999 swept at 856cd8b1c (2026-12-04): rejected by TLC for the cause of 22436",
+            22716: "seeds 22000-23999 swept at 856cd8b1c (2026-12-04): rejected by TLC for the cause of 22436",
+            22988: "seeds 22000-23999 swept at 856cd8b1c (2026-12-04): rejected by TLC for the cause of 22436",
+            23620: "seeds 22000-23999 swept at 856cd8b1c (2026-12-04): rejected by TLC for the cause of 22436",
+            23744: "seeds 22000-23999 swept at 856cd8b1c (2026-12-04): rejected by TLC for the cause of 22436",
+            23772: "seeds 22000-23999 swept at 856cd8b1c (2026-12-04): rejected by TLC for the cause of 22436",
+            23844: "seeds 22000-23999 swept at 856cd8b1c (2026-12-04): rejected by TLC for the cause of 22436",
         },
     },
     "path-probe-retry": {
