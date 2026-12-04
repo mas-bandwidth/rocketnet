@@ -202,3 +202,50 @@ static void test_public_null_lifecycle_and_simulator_calls_count_misuse()
 }
 
 REGISTER_UNIT_TEST( test_public_null_lifecycle_and_simulator_calls_count_misuse );
+
+#if ROCKETNET_DEV
+
+// The network simulators take latency and jitter of 0 .. 60000 ms and loss and
+// duplicate of 0 .. 100 percent, both ends included: every value in range is
+// taken with no misuse, and one step outside either end of each is refused
+// as one misuse (planted: the jitter's lower bound tests jitter > 0, and a
+// jitter of 10 ms is refused while -1 is taken).
+
+static void test_public_simulator_ranges_take_both_ends_and_refuse_outside()
+{
+    rocketnet_quiet( 1 );
+    rocketnet_assert_function( api_core_count_assert );
+
+    rocketnet_server_config_t config;
+    api_core_server_config( &config );
+    rocketnet_server_t * server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &config, NULL );
+    check( server != NULL );
+
+    const int taken[][4] = { { 0, 0, 0, 0 }, { 60000, 60000, 100, 100 }, { 0, 10, 0, 0 }, { 10, 0, 0, 0 }, { 0, 0, 10, 10 } };
+    for ( size_t i = 0; i < sizeof( taken ) / sizeof( taken[0] ); i++ )
+    {
+        const uint64_t misuse_before = rocketnet_api_misuse_count();
+        rocketnet_server_network_simulator( server, taken[i][0], taken[i][1], taken[i][2], taken[i][3] );
+        check( rocketnet_api_misuse_count() == misuse_before );
+    }
+
+    const int refused[][4] = { { -1, 0, 0, 0 }, { 60001, 0, 0, 0 }, { 0, -1, 0, 0 }, { 0, 60001, 0, 0 }, { 0, 0, -1, 0 }, { 0, 0, 101, 0 }, { 0, 0, 0, -1 }, { 0, 0, 0, 101 } };
+    for ( size_t i = 0; i < sizeof( refused ) / sizeof( refused[0] ); i++ )
+    {
+        // a value out of range is a misuse counted, never an assert: the
+        // call is well formed
+        const uint64_t misuse_before = rocketnet_api_misuse_count();
+        const int asserts_before = api_core_asserts;
+        rocketnet_server_network_simulator( server, refused[i][0], refused[i][1], refused[i][2], refused[i][3] );
+        check( rocketnet_api_misuse_count() == misuse_before + 1 );
+        check( api_core_asserts == asserts_before );
+    }
+
+    rocketnet_server_destroy( server );
+    rocketnet_assert_function( NULL );
+    rocketnet_quiet( 0 );
+}
+
+REGISTER_UNIT_TEST( test_public_simulator_ranges_take_both_ends_and_refuse_outside );
+
+#endif // #if ROCKETNET_DEV

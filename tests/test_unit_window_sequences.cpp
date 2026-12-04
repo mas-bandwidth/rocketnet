@@ -1181,7 +1181,8 @@ REGISTER_UNIT_TEST( test_window_ack_frees_descriptor_when_message_fully_acked );
 // 2^24 wrap, past 2^32 and at the top of uint64_t (accept's overflow refusal);
 // numbers from 80 behind R to 140 ahead (negative deltas, every in-window
 // delta, deltas at and past W) and at the half-range boundary; the received
-// bits clear, set and in two alternating patterns; descriptors free or live
+// bits clear, set, in two alternating patterns and in two that are not
+// symmetric about any index; descriptors free or live
 // under another number (SLOT_COLLISION); no violation, or one latched.
 
 static rn_receive_descriptor_t g_agree_desc[64];
@@ -1194,7 +1195,10 @@ static void test_window_receive_duplicate_agrees_with_accept()
     const uint64_t starts[] = { 0, 1, 63, 64, 65, half - 1, half, half + 1, 0xFFFFC0, 0xFFFFFF, 0x1000000, 0x1000005,
                                 0x100000007ULL, UINT64_MAX - 70, UINT64_MAX - 3, UINT64_MAX };
     const int64_t far[] = { (int64_t) half - 1, (int64_t) half, (int64_t) half + 1, -(int64_t) half, -(int64_t) half + 1 };
-    const uint64_t patterns[] = { 0, ~0ULL, 0xAAAAAAAAAAAAAAAAULL, 0x5555555555555555ULL };
+    // the alternating patterns give R + delta and R - delta the same bit (an
+    // even distance apart); the last two do not, so a received bit read at
+    // the wrong index is seen (planted: R - delta in duplicate())
+    const uint64_t patterns[] = { 0, ~0ULL, 0xAAAAAAAAAAAAAAAAULL, 0x5555555555555555ULL, 0x0F0F0F0F0F0F0F0FULL, 0x0123456789ABCDEFULL };
     const int violations[] = { ROCKETNET_MESSAGE_VIOLATION_NONE, ROCKETNET_MESSAGE_VIOLATION_NUMBER_OUTSIDE_WINDOW };
 
     rn_region_t region;

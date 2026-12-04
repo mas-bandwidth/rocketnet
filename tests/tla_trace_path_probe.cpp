@@ -717,10 +717,12 @@ static int trace_path_probe( uint64_t seed, int steps, const char * out )
         weights[OP_REPLAY] = honest_up ? ( noisy ? 2 : 1 ) : 0;
         weights[OP_ATTACK] = forged_up < 2 && walk->attacks < steps ? ( noisy ? 2 : 0 ) : 0;
         weights[OP_ATTACK_REPLY] = walk->attacks < steps ? ( noisy ? 1 : 0 ) : 0;
-        // the clock to the confirm's next send, crossing nothing the model sees
-        // while probing, only to a confirm due before the pair is
+        // the clock to the confirm's next send, crossing nothing the model sees:
+        // while probing, only to a confirm due before the pair is; after the
+        // walk, any time once due, else only short of the due time, which
+        // due reads (a move to it or past it is the model's Tick, not silent)
         const bool silent_crosses_nothing = probing ? clock_event && walk->client.confirm_next_time < walk->client.probe_next_time
-                                                    : !clock_event || walk->client.confirm_next_time < next_time;
+                                                    : !clock_event || walk->client.confirm_next_time < walk->client.probe_next_time;
         weights[OP_SILENT] = confirming && !confirm_due && silent_crosses_nothing ? 3 : 0;
         weights[OP_DONE] = terminal ? 1 : 0;
         // the slot reused once, in scenario 3, in the walk's second half
@@ -890,7 +892,17 @@ static int trace_path_probe( uint64_t seed, int steps, const char * out )
 
             case OP_SILENT:
             {
+                // no record: the move must leave every model variable as it
+                // was, and due is the one the clock alone can change
+                const bool due_before = pp_due( walk );
                 walk->now = walk->client.confirm_next_time;
+                if ( pp_due( walk ) != due_before )
+                {
+                    fprintf( stderr, "tla_trace path-probe: a silent clock move to %f crossed the due time %f in phase %s\n", walk->now,
+                             walk->client.probe_next_time, phase.c_str() );
+                    failed = true;
+                    break;
+                }
                 step--;
                 break;
             }

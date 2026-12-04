@@ -544,6 +544,22 @@ def setup_script(setup):
     return "".join(APPLY_STEP_FILES if line == STEP_BREAK else line + "\n" for line in setup.split("\n"))
 
 
+# a line that names a failure: a compiler's or a tool's error, a fatal, a FAIL, a TOOL-MISSING; a
+# counter named like one (an ACTS line's Error=34) is not
+ERROR_LINE = re.compile(r"\b(error|fatal|failed|fail|TOOL-MISSING)\b(?!=)", re.I)
+
+
+def failure_detail(output):
+    """The first two lines that name an error (a parallel build prints its error long before
+    its last lines), then the last three: the cause is named, never only the tail."""
+    lines = [line.strip() for line in output.strip().splitlines() if line.strip()]
+    tail = " | ".join(lines[-3:])
+    errors = [line for line in lines[:-3] if ERROR_LINE.search(line)][:2]
+    if not errors:
+        return f"last lines: {tail[:300]}"
+    return f"first error lines: {' | '.join(errors)[:400]}; last lines: {tail[:300]}"
+
+
 def run_row(row, root, path, timeout=None, keep=False, checkout=scratch_checkout):
     """(verdict, detail) for one row; verdict RED, GREEN, BROKEN or HUNG."""
     tree = checkout(root, path)
@@ -566,16 +582,14 @@ def run_row(row, root, path, timeout=None, keep=False, checkout=scratch_checkout
         if status is None:
             return "HUNG", f"no verdict within {timeout} s"
         if MARKER not in output:
-            tail = " | ".join(output.strip().splitlines()[-3:])
-            return "BROKEN", f"setup failed (exit {status}): {tail[:300]}"
+            return "BROKEN", f"setup failed (exit {status}): {failure_detail(output)}"
         after = output.split(MARKER, 1)[1]
         match = re.search(row["red"], after, re.M)
         if status != 0 and match:
             line = after[:match.start()].rsplit("\n", 1)[-1] + after[match.start():].split("\n", 1)[0]
             return "RED", line.strip()[:300]
-        tail = " | ".join(after.strip().splitlines()[-3:])
         why = "exit 0" if status == 0 else f"exit {status} but no line matches {row['red']!r}"
-        return "GREEN", f"the check did not catch its plant: {why}; last lines: {tail[:300]}"
+        return "GREEN", f"the check did not catch its plant: {why}; {failure_detail(after)}"
     finally:
         if not keep:
             remove_checkout(root, tree)
@@ -853,6 +867,16 @@ def self_test(out=say):
         code_b, lines_b = go([good, lazy, matrixed, uncovered, broken_row], "--only", "w/stepbreak")
         expect("a step break hands GITHUB_ENV to the next setup step (RED)",
                has(lines_b, "PLANT-RED w/stepbreak") and code_b == 0, lines_b)
+        # a setup whose error is followed by more output: the BROKEN line names the error line, and a
+        # counter named Error= before it is not taken for one
+        noisy = ["w/noisy", "w.yml", "matrixed", "Check ${{ matrix.part }}", "linux", "-",
+                 "write:a.txt:BAD\\n",
+                 "echo 'ACTS Call=5 Error=3'\\necho 'x.h(252,50): error : planted signedness'\\nfor n in 1 2 3 4; do echo built $n; done\\nexit 1",
+                 "sh check.sh a.txt", r"check: BAD found in a\.txt"]
+        code_n, lines_n = go([good, lazy, matrixed, uncovered, noisy], "--only", "w/noisy")
+        expect("a BROKEN setup names its first error line, not only its tail",
+               has(lines_n, "PLANT-BROKEN w/noisy (setup failed (exit 1): first error lines: "
+                            "x.h(252,50): error : planted signedness") and code_n == 1, lines_n)
         expect("all red, complete table exits 0", code == 0)
         expect("the plant did not touch the real tree", (repo / "data.txt").read_text() == "fine\n")
         # a check that does not catch its plant

@@ -1,16 +1,26 @@
 # Nightly client per-frame main-thread budget gate.
 #
 # Runs client_main_thread_cost at P=32 (2000 measured frames, 3 runs) and gates
-# the median total_us_p99 <= 100 us on the dedicated quiet Linux runner
-# ([self-hosted, Linux, X64, rocketnet-quiet]).
+# the median total_us_p99 <= 100 us on the frame budget's own Linux runner
+# ([self-hosted, Linux, X64, rocketnet-frame-budget]): one runner, on space,
+# a host that carries no other runner.
 #
-# The schedule measures main and sprint/rocketnet-proof. A manual dispatch
-# measures the branch it was dispatched on, on every leg, so a fix can be
-# checked on the quiet runner before it lands.
+# The schedule measures main (sprint/rocketnet-proof, the second row until
+# 2026-12-04, is merged into main: no commit of its own since 2026-10-20). A
+# manual dispatch measures the branch it was dispatched on, on every leg, so a
+# fix can be checked on the measuring runner before it lands.
+#
+# Each leg waits for its host to go quiet (1-minute load at most cores / 4,
+# the gate's own test) before it measures, for up to 3 hours, checking every
+# 30 s; the gate then reads the load again before each run and voids on a
+# loaded host as before. The wait only picks the minute; it changes neither
+# the load threshold nor the budget.
 #
 # The macOS leg runs the same script with --report-only on the fleet's
-# Apple-silicon runner: it records the msgx per-frame latency every night
-# without gating on a machine that is not reserved quiet. The Windows leg runs
+# Apple-silicon bench runner ([self-hosted, macOS, ARM64, mac-bench]: one
+# runner, on mini-m5, never the studio, which is Glenn's desk and never quiet
+# by day): it records the msgx per-frame latency every night without gating
+# on a machine that is not reserved quiet. The Windows leg runs
 # report-only on the Windows fleet runner ([self-hosted, Windows, X64,
 # rocketnet-windows]), which also carries other fleet work, so its numbers are
 # recorded without gating. Report-only is the job's verdict, not the night's: a
@@ -18,18 +28,21 @@
 # watch lists it red (REPORT-FAIL); a macOS VOID annotates UNMEASURED.
 #
 # Hosted minutes budget:
-#   - linux-frame-budget:   0 hosted minutes (self-hosted rocketnet-quiet)
-#   - macos-frame-budget:   0 hosted minutes (self-hosted macOS, ARM64, fleet)
+#   - linux-frame-budget:   0 hosted minutes (self-hosted rocketnet-frame-budget)
+#   - macos-frame-budget:   0 hosted minutes (self-hosted macOS, ARM64, mac-bench)
 #   - windows-frame-budget: 0 hosted minutes (self-hosted rocketnet-windows)
 #
-# Slot: 02:00 UTC. The rocketnet-quiet runners live on hetzner2 beside the
-# fleet runners. At the old 05:30 slot the row shared hetzner2 with TLC
-# records (05:00 cron, 05:03 to 06:17 on 11-21) and CBMC (05:10 cron, 05:15
-# to 05:40), and voided at load 26.88 (11-20) and 195.24 (11-21) on 32
-# cores. No rocketnet job ran on hetzner2 between 00:00 and 03:00 on 11-19,
-# 11-20 or 11-21; the first scheduled one is nightly-real-load at 03:00.
-# The Linux legs run one at a time (max-parallel: 1) so the main and
-# sprint rows do not share the host with each other either.
+# Host: until 2026-12-04 the Linux leg ran on the rocketnet-quiet runners on
+# hetzner2, which also carries five schema runners, the sprint worker and
+# bench work, none of it bound to a clock. It voided on 11-30 (load 16.41),
+# 12-03 (31.04: inky quality runs) and 12-04 (162.76: the sprint-corpus
+# preflight factory's go test ./... runs, 01:20-03:30 UTC) on 32 cores, whose
+# limit is 8. space, its host now, read load 0.00-0.43 at every 10-minute
+# sample between 01:30 and 03:00 UTC on 11-27..12-02 (sar); bench work
+# loaded it on 12-03 (27.46 at 02:50) and 12-04 (4.94-39.25, the same
+# factory), which the wait above rides out. Its one runner also means no
+# other GitHub job shares the host while this one runs.
+# Slot: 02:00 UTC. The Linux legs run one at a time (max-parallel: 1).
 
 name: Nightly Client Frame Budget
 
@@ -57,14 +70,14 @@ defaults:
 jobs:
   linux-frame-budget:
     name: frame budget (${{ matrix.ref }} / linux-quiet portable)
-    runs-on: [self-hosted, Linux, X64, rocketnet-quiet]
+    runs-on: [self-hosted, Linux, X64, rocketnet-frame-budget]
     timeout-minutes: 7200
     strategy:
       fail-fast: false
-      # one row at a time on the quiet host (header: Slot)
+      # one row at a time on the measuring host (header: Host)
       max-parallel: 1
       matrix:
-        ref: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', github.ref_name)) || fromJSON('["main", "sprint/rocketnet-proof"]') }}
+        ref: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', github.ref_name)) || fromJSON('["main"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -77,6 +90,17 @@ jobs:
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target client_main_thread_cost --parallel 8
 
+      - name: Wait for a quiet host (load at most cores / 4, up to 3 hours)
+        run: &wait-quiet |
+          # the gate's own test (tools/check_frame_budget.py, is_quiet_host); the gate reads the load again itself
+          for _ in $(seq 360); do
+            if python3 -c 'import os, sys; load = os.getloadavg()[0]; cores = os.cpu_count() or 1; print(f"load={load:.2f} cores={cores} limit={cores / 4.0:g}"); sys.exit(0 if load <= cores / 4.0 else 1)'; then
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "still loaded after 3 hours; the gate below reads the load and voids"
+
       - name: Enforce P=32 frame budget (portable)
         run: |
           python3 tools/check_frame_budget.py --bin ./bin/client_main_thread_cost --transport portable
@@ -84,11 +108,14 @@ jobs:
   macos-frame-budget:
     name: frame budget (${{ matrix.ref }} / macos msgx report-only)
     # Report-only: the fleet Mac is not reserved quiet (it also carries other
-    # fleet work), so the budget is recorded rather than enforced. Its one
-    # runner takes one job at a time, so no other workflow job overlaps the
-    # measurement, and the workflow concurrency group above keeps one run of each event kind of
-    # this workflow per ref.
-    runs-on: [self-hosted, macOS, ARM64, fleet]
+    # fleet work), so the budget is recorded rather than enforced. mac-bench is
+    # mini-m5's one rocketnet runner, which takes one job at a time, so no
+    # other rocketnet job overlaps the measurement, and the workflow concurrency group above keeps one run of each event kind of
+    # this workflow per ref. [macOS, ARM64, fleet] also matched the studio
+    # runners (VOID at load 298.32 on 12-03 and 15.46 on 12-04) and the
+    # MacBook's (VOID at 94.19 on 12-01, 20.85 on 12-02); mini-m5 measured on
+    # 11-25, 11-27, 11-29 and 11-30.
+    runs-on: [self-hosted, macOS, ARM64, mac-bench]
     timeout-minutes: 7200
     env:
       # read by tools/check_nightly_dispositions.py: a VOID here exits 0 and annotates UNMEASURED
@@ -98,7 +125,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', github.ref_name)) || fromJSON('["main", "sprint/rocketnet-proof"]') }}
+        ref: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', github.ref_name)) || fromJSON('["main"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -142,6 +169,9 @@ jobs:
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target client_main_thread_cost --parallel 4
+
+      - name: Wait for a quiet host (load at most cores / 4, up to 3 hours)
+        run: *wait-quiet
 
       - name: Report P=32 frame budget (msgx, report-only)
         run: |

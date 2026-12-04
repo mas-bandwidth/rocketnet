@@ -1854,7 +1854,7 @@ jobs:
           set -euo pipefail
           job=$(mktemp -d "$RUNNER_TEMP/rocketnet-trace.XXXXXX")
           echo "TRACE_JOB=$job" >> "$GITHUB_ENV"
-          git -c credential.helper= clone --filter=blob:none --no-checkout https://github.com/mas-bandwidth/nova-tools.git "$job/runner"
+          for attempt in 1 2 3; do git -c credential.helper= clone --filter=blob:none --no-checkout https://github.com/mas-bandwidth/nova-tools.git "$job/runner" && break; echo "CLONE-RETRY nova-tools attempt $attempt of 3 failed on $RUNNER_NAME"; rm -rf "$job/runner"; [ "$attempt" -lt 3 ] || exit 1; sleep 5; done
           git -C "$job/runner" checkout --detach 0c97d5958bf2b3cb1ad24e6e1b58f5b04e70347a
           (cd "$job/runner" && go build -o "$job/tlacheck" ./tools/tlacheck)
           jar=/opt/tla/tla2tools.jar

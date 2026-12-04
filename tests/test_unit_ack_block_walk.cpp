@@ -761,3 +761,34 @@ static void test_ack_block_memo_cleared_by_send_and_by_deferral()
     rocketnet_free( NULL, ep );
 }
 REGISTER_UNIT_TEST( test_ack_block_memo_cleared_by_send_and_by_deferral );
+
+// The state comparison the differential cases lean on, over received
+// records: two endpoints given the same received packets are equal, and one
+// given the same sequence at another size is not (planted: the received
+// record's sequence compared with !=, so equal records read as different).
+
+static void test_ack_state_equal_over_received_records()
+{
+    struct rocketnet_ack_endpoint_t * a = (struct rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) );
+    struct rocketnet_ack_endpoint_t * b = (struct rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) );
+    rocketnet_unit_check( a && b );
+    rocketnet_ack_endpoint_reset( a );
+    rocketnet_ack_endpoint_reset( b );
+    rocketnet_unit_check( rocketnet_ack_endpoint_state_equal( a, b ) );
+
+    for ( uint64_t sequence = 1; sequence <= 5; sequence++ )
+    {
+        rocketnet_ack_endpoint_record_received( a, sequence, 100 + (int) sequence, 10.0 + (double) sequence );
+        rocketnet_ack_endpoint_record_received( b, sequence, 100 + (int) sequence, 10.0 + (double) sequence );
+        rocketnet_unit_check( rocketnet_ack_endpoint_state_equal( a, b ) );
+        rocketnet_unit_check( rocketnet_ack_endpoint_state_equal( b, a ) );
+    }
+
+    rocketnet_ack_endpoint_record_received( a, 6, 200, 20.0 );
+    rocketnet_ack_endpoint_record_received( b, 6, 201, 20.0 );
+    rocketnet_unit_check( !rocketnet_ack_endpoint_state_equal( a, b ) );
+
+    rocketnet_free( NULL, a );
+    rocketnet_free( NULL, b );
+}
+REGISTER_UNIT_TEST( test_ack_state_equal_over_received_records );

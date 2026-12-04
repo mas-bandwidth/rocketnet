@@ -130,7 +130,7 @@ jobs:
           job=$(mktemp -d "$RUNNER_TEMP/rocketnet-tlc.XXXXXX")
           echo "TLC_EVIDENCE=$job" >> "$GITHUB_ENV"
           git rev-parse HEAD > "$job/source-revision.txt"
-          git -c credential.helper= clone --filter=blob:none --no-checkout https://github.com/mas-bandwidth/nova-tools.git "$job/runner"
+          for attempt in 1 2 3; do git -c credential.helper= clone --filter=blob:none --no-checkout https://github.com/mas-bandwidth/nova-tools.git "$job/runner" && break; echo "CLONE-RETRY nova-tools attempt $attempt of 3 failed on $RUNNER_NAME"; rm -rf "$job/runner"; [ "$attempt" -lt 3 ] || exit 1; sleep 5; done
           git -C "$job/runner" checkout --detach 0c97d5958bf2b3cb1ad24e6e1b58f5b04e70347a
           (cd "$job/runner" && go build -o "$job/tlacheck" ./tools/tlacheck)
           adapter_sha=$(sha256sum tools/tlc_nightly.go | cut -d' ' -f1)
@@ -303,7 +303,7 @@ jobs:
             echo "TOOL-MISSING java on $RUNNER_NAME"
             exit 1
           fi
-          git -c credential.helper= clone --filter=blob:none --no-checkout https://github.com/mas-bandwidth/nova-tools.git "$job/runner"
+          for attempt in 1 2 3; do git -c credential.helper= clone --filter=blob:none --no-checkout https://github.com/mas-bandwidth/nova-tools.git "$job/runner" && break; echo "CLONE-RETRY nova-tools attempt $attempt of 3 failed on $RUNNER_NAME"; rm -rf "$job/runner"; [ "$attempt" -lt 3 ] || exit 1; sleep 5; done
           git -C "$job/runner" checkout --detach 0c97d5958bf2b3cb1ad24e6e1b58f5b04e70347a
           adapter_sha=$(sha256sum tools/tlc_nightly.go | cut -d' ' -f1)
           echo "$adapter_sha" > "$job/adapter-source-sha256.txt"
@@ -385,7 +385,7 @@ jobs:
           set -euo pipefail
           job=$(mktemp -d "$RUNNER_TEMP/rocketnet-trace.XXXXXX")
           trap 'rm -rf -- "$job"' EXIT
-          git -c credential.helper= clone --filter=blob:none --no-checkout https://github.com/mas-bandwidth/nova-tools.git "$job/runner"
+          for attempt in 1 2 3; do git -c credential.helper= clone --filter=blob:none --no-checkout https://github.com/mas-bandwidth/nova-tools.git "$job/runner" && break; echo "CLONE-RETRY nova-tools attempt $attempt of 3 failed on $RUNNER_NAME"; rm -rf "$job/runner"; [ "$attempt" -lt 3 ] || exit 1; sleep 5; done
           git -C "$job/runner" checkout --detach 0c97d5958bf2b3cb1ad24e6e1b58f5b04e70347a
           (cd "$job/runner" && go build -o "$job/tlacheck" ./tools/tlacheck)
           jar=/opt/tla/tla2tools.jar

@@ -24,6 +24,10 @@
 //     refuses) with nothing left live, a table's allocations are exactly
 //     its plan, and churn through both tables writes nothing past any array
 //     (each block's tail after the carved array is a guard checked at free);
+//   * test_encryption_map_create_at_the_capacity_bounds: the encryption map
+//     refuses the same capacities before allocating, and plans nothing below 1;
+//   * test_seeded_hash_key_is_the_hash_of_the_seed_and_kind: a seeded table key
+//     is BLAKE2b of the seed's eight bytes and the kind, and no seed leaves it;
 //   * test_token_index_cell_at_capacity_is_never_a_hit: by fault injection, an
 //     index cell naming the slot one past the last (slot == capacity) is
 //     skipped by every lookup. The slack after each allocation is filled with
@@ -38,12 +42,20 @@
 #include "rocketnet_memory.h"
 #include "rocketnet_address.h"
 #include "rocketnet_token_tables.h"
+#include "rocketnet_encryption_map.h"
+#include "rocketnet_test_seams.h"
 #include "loopback_hub.h"
 
 #include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined( ROCKETNET_USE_SYSTEM_SODIUM )
+#include <sodium.h>
+#else
+#include "../sodium/sodium.h"
+#endif // #if defined( ROCKETNET_USE_SYSTEM_SODIUM )
 
 #define check rocketnet_unit_check
 
@@ -915,6 +927,130 @@ static void test_token_history_create_at_the_capacity_bounds()
 }
 
 REGISTER_UNIT_TEST( test_token_history_create_at_the_capacity_bounds );
+
+// The encryption map keeps the table family's capacity bound: create refuses
+// 0, -1 and INT_MAX / 2 + 1 before allocating, and a map in range allocates
+// and returns all of it (planted: the bound's two tests joined by && instead
+// of ||, so no capacity is refused and 0 makes a map).
+
+// create asserts capacity > 0 where asserts are compiled in; the refusal is
+// what is checked here, in every build
+static void tt_quiet_assert( const char *, const char *, const char *, int )
+{
+}
+
+static void test_encryption_map_create_at_the_capacity_bounds()
+{
+    tt_allocator_t state;
+    tt_allocator_begin( &state );
+    const int live = state.live;
+
+    rocketnet_quiet( 1 );
+    rocketnet_assert_function( tt_quiet_assert );
+    const int refused[] = { INT_MIN, -1, 0, INT_MAX / 2 + 1, INT_MAX };
+    for ( int i = 0; i < (int) ( sizeof( refused ) / sizeof( refused[0] ) ); ++i )
+    {
+        tt_allocator_mark( &state );
+        check( rocketnet_encryption_map_create( &state, refused[i] ) == NULL );
+        check( state.calls == 0 );
+        check( state.live == live );
+    }
+    rocketnet_assert_function( NULL );
+    rocketnet_quiet( 0 );
+
+    struct rocketnet_encryption_map_t * map = rocketnet_encryption_map_create( &state, 4 );
+    check( map != NULL );
+    rocketnet_encryption_map_destroy( map );
+    check( state.live == live );
+
+    tt_allocator_end( &state );
+
+    // the memory plan keeps the same lower bound: nothing for a capacity
+    // below 1, something from 1 (planted: the plan's test is capacity < 0,
+    // and 0 is planned as a map)
+    check( rocketnet_encryption_map_allocation_bytes( INT_MIN ) == 0 );
+    check( rocketnet_encryption_map_allocation_bytes( -1 ) == 0 );
+    check( rocketnet_encryption_map_allocation_bytes( 0 ) == 0 );
+    check( rocketnet_encryption_map_allocation_bytes( 1 ) > 0 );
+}
+
+REGISTER_UNIT_TEST( test_encryption_map_create_at_the_capacity_bounds );
+
+// Every table's plan is a run of carves (sdk/rocketnet_memory.h): a carve
+// whose running size, rounded up to its alignment, still fits in 64 bits is
+// taken, and one byte more fails the carve (planted: the guard takes align
+// instead of align - 1 off the top, refusing the last size that fits).
+
+static void test_carve_takes_the_last_size_that_rounds_inside_64_bits()
+{
+    for ( uint64_t align = 1; align <= ROCKETNET_ALLOCATION_ALIGNMENT; align *= 2 )
+    {
+        const uint64_t last = UINT64_MAX - ( align - 1 );
+
+        rocketnet_carve_t past = { last + 1, false };
+        if ( align > 1 )
+        {
+            check( rocketnet_carve( past, 0, 1, align ) == 0 );
+            check( past.failed );
+        }
+
+#if !ROCKETNET_RED_ZONES
+        // a red zone after the carve would not fit up there: only a build
+        // without them can take it
+        rocketnet_carve_t top = { last, false };
+        check( rocketnet_carve( top, 0, 1, align ) == ( last & ~( align - 1 ) ) );
+        check( !top.failed );
+#endif // #if !ROCKETNET_RED_ZONES
+    }
+}
+
+REGISTER_UNIT_TEST( test_carve_takes_the_last_size_that_rounds_inside_64_bits );
+
+#if ROCKETNET_DEV
+
+// A seeded table key is BLAKE2b of exactly nine bytes, the seed little endian
+// and the table kind, so a seed gives every platform the same key per kind
+// (planted: the input buffer one byte longer, which hashes a tenth byte).
+
+static void test_seeded_hash_key_is_the_hash_of_the_seed_and_kind()
+{
+    const uint64_t seed = UINT64_C( 0x5EED0102030405D1 );
+    rocketnet_dev_set_hash_key_seed( seed );
+
+    const int kinds[] = { ROCKETNET_DEV_HASH_KEY_CLIENT_SLOTS, ROCKETNET_DEV_HASH_KEY_TOKEN_TABLE,
+                          ROCKETNET_DEV_HASH_KEY_ENCRYPTION_MAP, ROCKETNET_DEV_HASH_KEY_COOKIE_REPLY_SOURCES };
+    for ( int k = 0; k < (int) ( sizeof( kinds ) / sizeof( kinds[0] ) ); ++k )
+    {
+        uint8_t input[9];
+        for ( int i = 0; i < 8; i++ )
+        {
+            input[i] = (uint8_t) ( seed >> ( 8 * i ) );
+        }
+        input[8] = (uint8_t) kinds[k];
+
+        uint8_t expected[16];
+        check( crypto_generichash( expected, sizeof( expected ), input, sizeof( input ), NULL, 0 ) == 0 );
+
+        uint8_t key[16];
+        memset( key, 0xA5, sizeof( key ) );
+        rocketnet_dev_seed_hash_key( key, sizeof( key ), kinds[k] );
+        check( memcmp( key, expected, sizeof( key ) ) == 0 );
+    }
+
+    // no seed: the key the create drew is left as it is
+    rocketnet_dev_set_hash_key_seed( 0 );
+    uint8_t key[16];
+    memset( key, 0xA5, sizeof( key ) );
+    rocketnet_dev_seed_hash_key( key, sizeof( key ), ROCKETNET_DEV_HASH_KEY_ENCRYPTION_MAP );
+    for ( int i = 0; i < (int) sizeof( key ); i++ )
+    {
+        check( key[i] == 0xA5 );
+    }
+}
+
+REGISTER_UNIT_TEST( test_seeded_hash_key_is_the_hash_of_the_seed_and_kind );
+
+#endif // #if ROCKETNET_DEV
 
 // rn_token_table_create's allocation order: the history, then for each table
 // (bindings, then claims) the table, its index, the free stack, ...: the

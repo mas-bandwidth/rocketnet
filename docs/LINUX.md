@@ -677,6 +677,13 @@ sudo sysctl -w kernel.sched_rt_runtime_us=-1
 echo 'kernel.sched_rt_runtime_us = -1' | sudo tee /etc/sysctl.d/90-rocketnet-xdp.conf
 ```
 
+With the throttle off, nothing else runs on a worker's CPU while the worker
+spins: on a kernel before 6.12, kernel work handed to that CPU's own threads
+(a deferred softirq, for one) waits for as long as the worker runs. Seen on
+5.15 with a veth pair whose receive was queued on the worker's CPU: the
+frames were never delivered. Keep device interrupts and receive steering off
+the worker CPUs, as the layout above does.
+
 `scripts/rocketnet-provision` sets the running value and `verify` reports it
 unmet; only the file keeps it across a reboot. The library's pre-flight
 checks the same rule from the same files and refuses `xdp` while it is unmet:

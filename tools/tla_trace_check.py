@@ -81,6 +81,11 @@ TESTS = ROOT / "tests"
 #                   a layout layer must show (wrapped, full, empty after a
 #                   wrap). Each costs one more TLC run per seed until hit.
 #   steps           (optional) the walk's length for this layer (400).
+#   pinned          (optional) seeds this layer walks and checks in every run
+#                   besides --seeds, wherever its home is (its first seed's
+#                   shard, or every 0/1 run), each with the finding it
+#                   pins: a seed a rolling run found red stays checked per
+#                   commit, not only when the roll lands on it again.
 #   header_only     (optional, true) the layer's code is a header-only library file:
 #                   its plant define is set in the plant block and tested by a
 #                   directive of the sdk header the layer includes whole; without
@@ -321,6 +326,17 @@ LAYERS = {
             "badStale": "the history of ReuseStartsFresh, computed by the model",
         },
         "reach": ["RaisedBelowMax", "ServerRaised", "Waiting", "Retrying", "Reused"],
+        "pinned": {
+            22436: "tlc.yml run 46357119742 (2026-11-30): a silent clock move after the walk landed on the due time "
+                   "(confirm_next_time == probe_next_time), so due went TRUE in a ClientRecvLarge record",
+            22228: "seeds 22000-23999 swept at 856cd8b1c (2026-12-04): rejected by TLC for the cause of 22436",
+            22716: "seeds 22000-23999 swept at 856cd8b1c (2026-12-04): rejected by TLC for the cause of 22436",
+            22988: "seeds 22000-23999 swept at 856cd8b1c (2026-12-04): rejected by TLC for the cause of 22436",
+            23620: "seeds 22000-23999 swept at 856cd8b1c (2026-12-04): rejected by TLC for the cause of 22436",
+            23744: "seeds 22000-23999 swept at 856cd8b1c (2026-12-04): rejected by TLC for the cause of 22436",
+            23772: "seeds 22000-23999 swept at 856cd8b1c (2026-12-04): rejected by TLC for the cause of 22436",
+            23844: "seeds 22000-23999 swept at 856cd8b1c (2026-12-04): rejected by TLC for the cause of 22436",
+        },
     },
     "path-probe-retry": {
         "modules": ["RNPathProbeRetryLayout.tla", "TraceRNPathProbeRetryLayout.tla"],
@@ -382,7 +398,7 @@ SHARDS = [
 STEPS = 400
 # the shortest walk a row may ask for
 MIN_STEPS = 100
-ROW_KEYS = {"modules", "untraced", "ghost", "reach", "steps", "self_contained", "header_only"}
+ROW_KEYS = {"modules", "untraced", "ghost", "reach", "steps", "self_contained", "header_only", "pinned"}
 # the rows whose code may live in the layer's own file
 SELF_CONTAINED = {"example"}
 WALK_TIMEOUT = 120
@@ -1158,6 +1174,9 @@ def main():
     # a layer's coverage runs where its first seed is, and its reach there too
     # unless a "layer:reach" entry moved it (0/1 runs every layer's reach)
     homes = sorted({n for n, seed in pairs if seed == args.seeds.start})
+    # a home layer's pinned seeds, past those --seeds names
+    pairs += [(n, seed) for n in homes for seed in sorted(LAYERS[n].get("pinned", {}))
+              if isinstance(seed, int) and (n, seed) not in pairs]
     reach_here = sorted(moved | {n for n in homes if count == 1 or n not in reach_at})
     names = sorted({n for n, _ in pairs} | moved)
     if args.library_config is None:
@@ -1176,6 +1195,15 @@ def main():
             failed.append(f"layer {n}: only the example is self-contained; a layer traces sdk code")
         if args.steps == 0 and layer.get("steps", STEPS) < MIN_STEPS:
             failed.append(f"layer {n}: steps {layer['steps']} is under {MIN_STEPS}")
+        pinned = layer.get("pinned")
+        if pinned is None:
+            pass
+        elif not isinstance(pinned, dict) or not pinned:
+            failed.append(f"layer {n}: pinned is a non-empty table of seed to the finding it pins")
+        else:
+            for seed, reason in sorted(pinned.items(), key=str):
+                if not isinstance(seed, int) or seed < 1 or not isinstance(reason, str) or not reason.strip():
+                    failed.append(f"layer {n}: pinned seed {seed!r} needs a positive seed and the finding it pins")
 
     # the harness and the plant binaries against the table
     registered, refusals = listed(args.bin / "tla_trace")

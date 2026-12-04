@@ -3816,6 +3816,56 @@ static void test_send_room_watch_crosses_once_and_rearms_below_half()
     rn_unit_arena_destroy( arena );
 }
 
+// the room's permille is the fullest pool's: the descriptors, each store class
+// and the spans, worked out here from the region after every send of a class's
+// chunk size; a store class leads at some step, so the class term is seen
+// (planted: the class loop never raises the permille)
+
+static void test_send_room_permille_is_the_fullest_pool()
+{
+    rocketnet_message_config_t config;
+    mo_small_config( &config );
+    config.client_send_kbps = config.server_send_kbps = 0;
+
+    const int sizes[] = { RN_STORE_SMALL_BYTES, RN_STORE_MEDIUM_BYTES, RN_STORE_LARGE_BYTES };
+    bool class_led = false;
+    for ( int bytes : sizes )
+    {
+        rocketnet_counters_t counters;
+        memset( &counters, 0, sizeof( counters ) );
+        rn_arena_t * arena = rn_unit_arena_create_zeroed( &config, 1, &counters );
+        check( arena );
+        rn_region_t * region = rn_arena_region( arena, 0 );
+
+        while ( rn_region_send_fits( region, bytes, NULL, NULL, NULL ) == 1 )
+        {
+            check( rn_region_send_alloc( region, bytes ) != RN_DESCRIPTOR_NONE );
+
+            rn_send_room_t room;
+            rn_region_send_room( region, &room );
+
+            uint32_t fullest = room.messages ? (uint32_t) ( (uint64_t) room.used_messages * 1000 / room.messages ) : 0;
+            uint32_t classes = 0;
+            for ( int c = 0; c < RN_STORE_NUM_CLASSES; c++ )
+            {
+                const rn_store_class_t * cls = &region->store.classes[c];
+                const uint32_t used = cls->num_chunks - cls->free_count;
+                const uint32_t p = cls->num_chunks ? (uint32_t) ( (uint64_t) used * 1000 / cls->num_chunks ) : 0;
+                classes = p > classes ? p : classes;
+            }
+            const uint32_t span = room.span_bytes ? (uint32_t) ( room.span_used_bytes * 1000 / room.span_bytes ) : 0;
+            class_led = class_led || ( classes > fullest && classes > span );
+            fullest = classes > fullest ? classes : fullest;
+            fullest = span > fullest ? span : fullest;
+            check( room.permille == fullest );
+        }
+
+        rn_unit_arena_destroy( arena );
+    }
+
+    check( class_led );
+}
+
 // ---------------------------------------------------------------------------
 // the room query (rn_message_object_send_room, under
 // rocketnet_client_can_send_message and rocketnet_server_can_send_message):
@@ -6001,6 +6051,7 @@ static void test_message_release_of_a_released_view_is_misuse()
 REGISTER_UNIT_TEST( test_message_release_of_a_released_view_is_misuse );
 #endif // #if ROCKETNET_DEV
 REGISTER_UNIT_TEST( test_send_room_watch_crosses_once_and_rearms_below_half );
+REGISTER_UNIT_TEST( test_send_room_permille_is_the_fullest_pool );
 #if ROCKETNET_DEV
 REGISTER_UNIT_TEST( test_send_room_query_says_no_exactly_when_a_start_is_refused );
 UNIT_TEST_SKIPPED_UNLESS( test_send_room_query_says_no_exactly_when_a_start_is_refused, ROCKETNET_MAX_CHANNELS >= 2 ); // runs at 2 channels, not at 1

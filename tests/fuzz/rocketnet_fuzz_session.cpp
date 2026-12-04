@@ -30,9 +30,10 @@
 // uses it keeps the safety checks on deliveries it can attribute and drops
 // the liveness check. A connection the script itself tears down (a sealed
 // disconnect, or a long enough silence) also skips liveness; a script with
-// neither, once connected (or from the start of an unfaulted handshake with
-// timeout room left), whose wire was never silent either way for half the
-// timeout before either side dropped (the quiet that follows never counts),
+// neither, once connected (or from the start of a handshake with no wire fault
+// or silence and timeout room left), whose wire was never silent either way
+// for half the timeout before either side dropped (the quiet that follows
+// never counts; client -> server, only session datagrams break a silence),
 // must end connected, and an untainted client never fails before the timeout.
 //
 // INPUT: [selector][op]...
@@ -122,10 +123,32 @@ enum
 };
 static uint64_t rocketnet_fuzz_session_c2s_by_path[ROCKETNET_FUZZ_SESSION_C2S_PATHS];
 
-// a client -> server datagram delivered after connect, by any path (clean,
-// faulty, corrupting): the server may have wound its receive clock, so a drop
-// no longer measures the client -> server silence from the slot coming up.
-// Every path that delivers client -> server traffic calls this.
+// whether a client -> server datagram can wind the server's receive clock for
+// a connected slot: a session type (keep-alive, payload, disconnect, ack,
+// probe). A connection response cannot: the server leaves a connected slot's
+// receive time where it is on a retransmitted response
+// (rocketnet_server_protocol.cpp, "A response retransmission is not fresh
+// session activity"; proofs/tla/ServerConnection.tla
+// RefreshConnectedOnResponse), and the client's last responses are still on
+// the wire in the step it connects. The type byte is in the clear
+// (rocketnet_prefilter_check).
+static bool rocketnet_fuzz_session_winds_server( const struct rocketnet_fuzz_datagram_t * d )
+{
+    if ( d->bytes < 1 )
+    {
+        return false;
+    }
+    const uint8_t type = d->data[0];
+    return type == ROCKETNET_CONNECTION_KEEP_ALIVE_PACKET || type == ROCKETNET_CONNECTION_PAYLOAD_PACKET ||
+           type == ROCKETNET_CONNECTION_DISCONNECT_PACKET || type == ROCKETNET_CONNECTION_ACK_PACKET ||
+           type == ROCKETNET_CONNECTION_PROBE_PACKET;
+}
+
+// a client -> server session datagram (rocketnet_fuzz_session_winds_server)
+// delivered after connect, by any path (clean, faulty, corrupting): the server
+// may have wound its receive clock, so a drop no longer measures the client
+// -> server silence from the slot coming up. Every path that delivers client
+// -> server session traffic calls this.
 static void rocketnet_fuzz_session_c2s_delivered( const struct rocketnet_fuzz_pair_t * pair, int path )
 {
     if ( !rocketnet_fuzz_session_ever_up || rocketnet_fuzz_session_went_down )
@@ -394,11 +417,21 @@ static void rocketnet_fuzz_session_update( struct rocketnet_fuzz_pair_t * pair, 
 // server -> client), at least one datagram: the receiver hears the sender now.
 // The time since the last such delivery is a silence, measured only until a
 // drop (rocketnet_fuzz_session_update), so a drop cannot excuse itself with
-// the quiet it causes; the longest is kept
+// the quiet it causes; the longest is kept. Client -> server, the server hears
+// only a session datagram: connection responses alone leave that way silent
 static void rocketnet_fuzz_session_heard_from( const struct rocketnet_fuzz_pair_t * pair, int direction )
 {
     const struct rocketnet_fuzz_ring_t * ring = direction == 0 ? &pair->c2s : &pair->s2c;
     if ( ring->count == 0 || !rocketnet_fuzz_session_ever_up || rocketnet_fuzz_session_went_down )
+    {
+        return;
+    }
+    bool heard = direction == 1;
+    for ( int i = 0; i < ring->count && !heard; i++ )
+    {
+        heard = rocketnet_fuzz_session_winds_server( &ring->packet[i] );
+    }
+    if ( !heard )
     {
         return;
     }
@@ -438,7 +471,7 @@ static void rocketnet_fuzz_session_faulty_step( struct rocketnet_fuzz_pair_t * p
         for ( int k = 0; k < count && i < ring->count; k++ )
         {
             const uint8_t decision = rocketnet_fuzz_u8( cursor ) & 3;
-            if ( pass == 0 && ( decision == 0 || decision == 2 ) )
+            if ( pass == 0 && ( decision == 0 || decision == 2 ) && rocketnet_fuzz_session_winds_server( &ring->packet[i] ) )
             {
                 rocketnet_fuzz_session_c2s_delivered( pair, ROCKETNET_FUZZ_SESSION_C2S_FAULTY );
             }
@@ -532,7 +565,13 @@ static uint64_t rocketnet_fuzz_session_run( const uint8_t * data, size_t size )
     for ( int ops = 0; ops < 1024 && rocketnet_fuzz_more( &cursor ); ops++ )
     {
         const int op = rocketnet_fuzz_u8( &cursor ) % 12;
-        if ( !rocketnet_fuzz_session_ever_up && op >= 3 && op <= 9 )
+        // a silence (op 11) drops everything both ways, so in the handshake it
+        // is a wire fault like ops 3 to 9: the server's half-open mapping keeps
+        // its fixed handshake deadline (TRANSPORT.md t12 rule 14,
+        // handshake_deadline_seconds 5 by default; proofs/tla/ServerConnection.tla
+        // Expired), and a silence across it leaves the client answering a
+        // challenge no server holds until its own timeout
+        if ( !rocketnet_fuzz_session_ever_up && ( ( op >= 3 && op <= 9 ) || op == 11 ) )
         {
             rocketnet_fuzz_session_handshake_faulted = true;
         }
@@ -600,12 +639,21 @@ static uint64_t rocketnet_fuzz_session_run( const uint8_t * data, size_t size )
                 // carries is still delivered client -> server when that is
                 // the corrupted way. Only an intact datagram can wind the
                 // server's receive clock: the corrupted one fails
-                // authentication, so a lone datagram under a nonzero mask
-                // delivers nothing the server accepts
+                // authentication, so only a session datagram other than the
+                // one under a nonzero mask can wind it
                 rocketnet_fuzz_session_heard_from( pair, ( direction & 1 ) ? 0 : 1 );
-                if ( ( direction & 1 ) == 0 && ( pair->c2s.count > 1 || ( pair->c2s.count == 1 && mask == 0 ) ) )
+                if ( ( direction & 1 ) == 0 )
                 {
-                    rocketnet_fuzz_session_c2s_delivered( pair, ROCKETNET_FUZZ_SESSION_C2S_CORRUPTING );
+                    bool winds = false;
+                    for ( int i = 0; i < pair->c2s.count && !winds; i++ )
+                    {
+                        winds = ( mask == 0 || i != ( direction >> 1 ) % pair->c2s.count ) &&
+                                rocketnet_fuzz_session_winds_server( &pair->c2s.packet[i] );
+                    }
+                    if ( winds )
+                    {
+                        rocketnet_fuzz_session_c2s_delivered( pair, ROCKETNET_FUZZ_SESSION_C2S_CORRUPTING );
+                    }
                 }
                 rocketnet_fuzz_pair_deliver_all( pair );
                 break;
