@@ -49,7 +49,7 @@ jobs:
   check:
     name: roadmap (sexp parses, ids unique)
     if: github.event_name == 'pull_request'
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     # per-commit: bounded to two minutes (tools/check_ci_budget.py)
     timeout-minutes: 2
     steps:
@@ -67,7 +67,7 @@ jobs:
   regenerate:
     name: roadmap (regenerate ROADMAP.md on main)
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     # per-commit: bounded to two minutes (tools/check_ci_budget.py)
     timeout-minutes: 2
     permissions:

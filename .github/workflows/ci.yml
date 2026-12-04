@@ -163,7 +163,7 @@ concurrency:
 #       job, refuses a per-commit job in any workflow without that bound.
 #       The job count is sized to the pools that run it at once: the fleet's
 #       macOS runners (self-hosted,macOS,ARM64,fleet), three Windows runners
-#       (rocketnet-windows), and the shared Linux fleet (self-hosted,Linux,X64,fleet).
+#       (rocketnet-windows), and the fleet's Linux rocketnet-pr runners (self-hosted,Linux,X64,fleet,rocketnet-pr).
 #   nightly (nightly-ci.yml, full: true, no time limit): every job and every
 #       step in this file, the per-commit ones included. What runs only here:
 #
@@ -229,9 +229,11 @@ jobs:
 
   build-and-test:
     name: ${{ matrix.os }} / ${{ matrix.build_type }} / ${{ matrix.leg }}${{ matrix.shard && format(' ({0})', matrix.shard) || '' }}
-    # Linux rows run on the fleet's organization runners (labels self-hosted,Linux,X64,fleet: Linux x64 gcc
-    # hosts), provisioned by the fleet's provisioning repository (group_vars ci_apt_packages), which is why the
-    # self-hosted apt step is skipped. macOS rows run on the fleet's macOS arm64 runners (labels
+    # Per-commit Linux jobs run on the fleet's rocketnet-pr runners (labels self-hosted,Linux,X64,fleet,rocketnet-pr:
+    # Linux x64 gcc hosts measured inside the two-minute cap; the label is set in the fleet record). The generic
+    # Linux pool also carries other repositories' CI, and on busy hosts jobs took 60-128 s against 25-52 s and were
+    # cancelled at the cap (runs 47370861197, 47364705105). The hosts are provisioned by the fleet's provisioning
+    # repository (group_vars ci_apt_packages), which is why the self-hosted apt step is skipped. macOS rows run on the fleet's macOS arm64 runners (labels
     # self-hosted,macOS,ARM64,fleet). matrix.os is the display name the check names carry (linux, macos);
     # runner is the label set runs-on uses.
     runs-on: ${{ fromJSON(matrix.runner) }}
@@ -269,7 +271,7 @@ jobs:
         # the default.
         include:
           - { build_type: Release, dev: 'OFF' }
-          - { os: linux, runner: '["self-hosted","Linux","X64","fleet"]' }
+          - { os: linux, runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
           # The Linux Release unit leg runs in two shards (test --shard i/2,
           # tests/suite_runner.h), as the Windows and ASan unit jobs do: one
           # row with the build, the sodium, purity and environment checks and
@@ -283,8 +285,8 @@ jobs:
           # field from the include rows above, so each gives every field.
           # The once-per-leg checks are named by field (first, purity, audit,
           # counters, ambient_shard; the note above "Sodium known answers").
-          - { os: linux, build_type: Release, leg: unit, shard: 0/2, first: true, purity: true, dev: 'OFF', runner: '["self-hosted","Linux","X64","fleet"]' }
-          - { os: linux, build_type: Release, leg: unit, shard: 1/2, with_builds: true, dev: 'OFF', runner: '["self-hosted","Linux","X64","fleet"]' }
+          - { os: linux, build_type: Release, leg: unit, shard: 0/2, first: true, purity: true, dev: 'OFF', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
+          - { os: linux, build_type: Release, leg: unit, shard: 1/2, with_builds: true, dev: 'OFF', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
           - { os: macos, runner: '["self-hosted","macOS","ARM64","fleet"]' }
           # The macOS Debug unit leg runs in two shards (2026-11-13): one row
           # ran the build (12-36 s), the suite (19-25 s), the environment check
@@ -314,10 +316,10 @@ jobs:
           # the suite and of the environment check (ambient_shard); 0/4 the
           # sodium answers and the partition check, 1/4 the development source
           # audit, 2/4 counter-observed, 3/4 purity.
-          - { os: linux, build_type: Debug, leg: unit, shard: 0/4, first: true, ambient_shard: true, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet"]' }
-          - { os: linux, build_type: Debug, leg: unit, shard: 1/4, audit: true, ambient_shard: true, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet"]' }
-          - { os: linux, build_type: Debug, leg: unit, shard: 2/4, counters: true, ambient_shard: true, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet"]' }
-          - { os: linux, build_type: Debug, leg: unit, shard: 3/4, purity: true, ambient_shard: true, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet"]' }
+          - { os: linux, build_type: Debug, leg: unit, shard: 0/4, first: true, ambient_shard: true, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
+          - { os: linux, build_type: Debug, leg: unit, shard: 1/4, audit: true, ambient_shard: true, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
+          - { os: linux, build_type: Debug, leg: unit, shard: 2/4, counters: true, ambient_shard: true, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
+          - { os: linux, build_type: Debug, leg: unit, shard: 3/4, purity: true, ambient_shard: true, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
           # The Linux Release checks leg runs as two rows split by what each
           # builds: one row ran the Release build and some forty checks, 61 to
           # 120 s on main (about 98 s on a quiet runner, 117 to 127 s on a
@@ -336,8 +338,8 @@ jobs:
           # checks row (macOS, Linux Debug; nightly) runs both halves. The
           # checks row stays an original row in both tiers, so the Linux
           # include row above always has one to merge into.
-          - { os: linux, build_type: Release, leg: checks, split_checks: true, dev: 'OFF', runner: '["self-hosted","Linux","X64","fleet"]' }
-          - { os: linux, build_type: Release, leg: source_checks, dev: 'OFF', runner: '["self-hosted","Linux","X64","fleet"]' }
+          - { os: linux, build_type: Release, leg: checks, split_checks: true, dev: 'OFF', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
+          - { os: linux, build_type: Release, leg: source_checks, dev: 'OFF', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
           # The Linux functional legs run in three shards each (the suite's own --shard
           # I/N, tests/suite_runner.h: a case's shard is a function of its name):
           # the suite step alone took 81 s (Debug) and 106 s (Release, the production
@@ -352,13 +354,13 @@ jobs:
           # (contract) also runs the native driver contract and the external
           # backend over its production build, moved from the Linux Release
           # checks row (13-17 s; that row ran 67-128 s).
-          - { os: linux, build_type: Debug, leg: functional, shard: 0/4, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet"]' }
-          - { os: linux, build_type: Debug, leg: functional, shard: 1/4, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet"]' }
-          - { os: linux, build_type: Debug, leg: functional, shard: 2/4, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet"]' }
-          - { os: linux, build_type: Debug, leg: functional, shard: 3/4, small: true, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet"]' }
-          - { os: linux, build_type: Release, leg: functional, shard: 0/3, contract: true, dev: 'OFF', runner: '["self-hosted","Linux","X64","fleet"]' }
-          - { os: linux, build_type: Release, leg: functional, shard: 1/3, dev: 'OFF', runner: '["self-hosted","Linux","X64","fleet"]' }
-          - { os: linux, build_type: Release, leg: functional, shard: 2/3, small: true, dev: 'OFF', runner: '["self-hosted","Linux","X64","fleet"]' }
+          - { os: linux, build_type: Debug, leg: functional, shard: 0/4, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
+          - { os: linux, build_type: Debug, leg: functional, shard: 1/4, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
+          - { os: linux, build_type: Debug, leg: functional, shard: 2/4, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
+          - { os: linux, build_type: Debug, leg: functional, shard: 3/4, small: true, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
+          - { os: linux, build_type: Release, leg: functional, shard: 0/3, contract: true, dev: 'OFF', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
+          - { os: linux, build_type: Release, leg: functional, shard: 1/3, dev: 'OFF', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
+          - { os: linux, build_type: Release, leg: functional, shard: 2/3, small: true, dev: 'OFF', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
           # The macOS Release functional row ran both suites in one job, 1m30
           # to 1m50 against the two-minute bound. The production library's
           # suite (functional_production) runs in this row of its own, on its
@@ -377,10 +379,10 @@ jobs:
           # eight main runs. Shard I/2 runs the xdp cases at positions I, I+2,
           # ... of the cell's case list in its own three guests; shard 0/2 also
           # runs the socket cells. Summary jobs carry the unsharded names.
-          - { os: linux, build_type: Debug, leg: transport_matrix, shard: 0/2, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet"]' }
-          - { os: linux, build_type: Debug, leg: transport_matrix, shard: 1/2, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet"]' }
-          - { os: linux, build_type: Release, leg: transport_matrix, shard: 0/2, dev: 'OFF', runner: '["self-hosted","Linux","X64","fleet"]' }
-          - { os: linux, build_type: Release, leg: transport_matrix, shard: 1/2, dev: 'OFF', runner: '["self-hosted","Linux","X64","fleet"]' }
+          - { os: linux, build_type: Debug, leg: transport_matrix, shard: 0/2, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
+          - { os: linux, build_type: Debug, leg: transport_matrix, shard: 1/2, dev: 'ON', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
+          - { os: linux, build_type: Release, leg: transport_matrix, shard: 0/2, dev: 'OFF', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
+          - { os: linux, build_type: Release, leg: transport_matrix, shard: 1/2, dev: 'OFF', runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
     steps:
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -1466,7 +1468,7 @@ jobs:
     name: linux / Debug / unit
     needs: build-and-test
     if: always()
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     # A job-level permissions block replaces the workflow's: contents: read stays for the checkout.
     permissions:
@@ -1521,7 +1523,7 @@ jobs:
     name: linux / Debug / functional
     needs: build-and-test
     if: always()
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     # A job-level permissions block replaces the workflow's: contents: read stays for the checkout.
     permissions:
@@ -1568,7 +1570,7 @@ jobs:
     name: linux / Release / functional
     needs: build-and-test
     if: always()
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     # A job-level permissions block replaces the workflow's: contents: read stays for the checkout.
     permissions:
@@ -1620,7 +1622,7 @@ jobs:
     name: linux / Debug / transport_matrix
     needs: build-and-test
     if: always()
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     # A job-level permissions block replaces the workflow's: contents: read stays for the checkout.
     permissions:
@@ -1667,7 +1669,7 @@ jobs:
     name: linux / Release / transport_matrix
     needs: build-and-test
     if: always()
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     # A job-level permissions block replaces the workflow's: contents: read stays for the checkout.
     permissions:
@@ -1716,7 +1718,7 @@ jobs:
     name: macos / Debug / unit
     needs: build-and-test
     if: always()
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     # A job-level permissions block replaces the workflow's: contents: read stays for the checkout.
     permissions:
@@ -1805,7 +1807,7 @@ jobs:
   # nightly runs all ten and its summary requires all ten.
   tla-trace:
     name: TLA+ trace check (fixed seeds, shard ${{ matrix.shard }})
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     strategy:
       fail-fast: false
@@ -1863,7 +1865,7 @@ jobs:
     name: TLA+ trace check (fixed seeds)
     needs: tla-trace
     if: always()
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     # A job-level permissions block replaces the workflow's: contents: read stays for the checkout.
     permissions:
@@ -1912,7 +1914,7 @@ jobs:
   # bound. The three compilers run the same binary in nightly-dst.yml.
   release-dev-unit:
     name: ubuntu-24.04 / Release / ROCKETNET_DEV=ON / unit
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     steps:
 
@@ -2494,7 +2496,7 @@ jobs:
   happy-path:
     name: happy path / ${{ matrix.os }}
     # every OS on the fleet: Linux and macOS on the fleet pools, Windows on rocketnet-windows
-    runs-on: ${{ fromJSON(matrix.os == 'windows' && '["self-hosted","Windows","X64","rocketnet-windows"]' || startsWith(matrix.os, 'macos') && '["self-hosted","macOS","ARM64","fleet"]' || '["self-hosted","Linux","X64","fleet"]') }}
+    runs-on: ${{ fromJSON(matrix.os == 'windows' && '["self-hosted","Windows","X64","rocketnet-windows"]' || startsWith(matrix.os, 'macos') && '["self-hosted","macOS","ARM64","fleet"]' || '["self-hosted","Linux","X64","fleet","rocketnet-pr"]') }}
     # the Windows row waits for a captain build slot first (build-and-test-windows)
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     # Git Bash on the Windows row: a bash command line (the workflow default)
@@ -2755,7 +2757,7 @@ jobs:
     # nightly tier: the token bytes are held per commit by standard
     # conformance against standard/vectors; the backends follow nightly
     if: inputs.full
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: 7200
     strategy:
       fail-fast: false
@@ -2876,7 +2878,7 @@ jobs:
 
   sanitizers:
     name: asan + ubsan (${{ matrix.leg }})
-    runs-on: [self-hosted, Linux, X64, fleet]   # was ubuntu-24.04, then one host's rocketnet label; the fleet's org runners (see build-and-test's note)
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]   # was ubuntu-24.04, then one host's rocketnet label; the fleet's rocketnet-pr runners (see build-and-test's note)
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     strategy:
       fail-fast: false
@@ -3043,7 +3045,7 @@ jobs:
 
   fuzz-smoke:
     name: fuzz smoke (${{ matrix.leg }})
-    runs-on: [self-hosted, Linux, X64, fleet]   # was ubuntu-24.04, then one host's rocketnet label; the fleet's org runners (see build-and-test's note)
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]   # was ubuntu-24.04, then one host's rocketnet label; the fleet's rocketnet-pr runners (see build-and-test's note)
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     strategy:
       fail-fast: false
@@ -3193,7 +3195,7 @@ jobs:
     name: fuzz smoke NDEBUG (every fuzzer, corpus replay)
     # nightly tier; fuzz smoke replays the corpora per commit
     if: inputs.full
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: 7200
     steps:
 
@@ -3394,7 +3396,7 @@ jobs:
     name: big endian s390x / ${{ matrix.build_type }}
     # Any Linux fleet runner: the runner role provisions the s390x cross
     # toolchain, the s390x multiarch libraries and qemu-user on every host.
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     strategy:
       fail-fast: false
@@ -3633,7 +3635,7 @@ jobs:
 
   tsan:
     name: tsan (${{ matrix.leg }})
-    runs-on: [self-hosted, Linux, X64, fleet]   # was ubuntu-24.04, then one host's rocketnet label; the fleet's org runners (see build-and-test's note)
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]   # was ubuntu-24.04, then one host's rocketnet label; the fleet's rocketnet-pr runners (see build-and-test's note)
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     strategy:
       fail-fast: false
@@ -3736,7 +3738,7 @@ jobs:
     # glibc, so its key names the host's distribution, release, machine and
     # C library (the instruction gate's host key), and a prefix built on one
     # distro is never restored on another.
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: 7200
     env:
       SODIUM_VERSION: "1.0.20"
@@ -3869,7 +3871,7 @@ jobs:
   distro-container:
     name: ubuntu ${{ matrix.release }} / container build and unit suite
     if: inputs.full
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: 7200
     strategy:
       fail-fast: false
@@ -3952,7 +3954,7 @@ jobs:
         include:
           # the Linux platform selftest runs on the fleet bench; a host that
           # cannot build a harness reports it as SKIPPED and fails a built one
-          - { os: linux, runner: '["self-hosted","Linux","X64","fleet"]' }
+          - { os: linux, runner: '["self-hosted","Linux","X64","fleet","rocketnet-pr"]' }
           - { os: macos, runner: '["self-hosted","macOS","ARM64","fleet"]' }
     steps:
 
@@ -4091,7 +4093,7 @@ jobs:
     # Every Linux fleet runner is ubuntu-26.04 x86_64 glibc-2.43, and the
     # nightly on main saves that key. A host the key does not name misses,
     # and the per-commit tier refuses the cold cache by name.
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     # Per commit the gate restores the pinned toolchain and never builds it
     # (396s cold); the nightly tier builds it on a miss and saves it from
     # main, where every branch and pull request can restore it.
@@ -4234,7 +4236,7 @@ jobs:
   #   3/4  the remaining tools' own self-test suites
   lint:
     name: lint (0/4)
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -4495,7 +4497,7 @@ jobs:
 
   lint-source:
     name: lint (1/4)
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -4704,7 +4706,7 @@ jobs:
 
   lint-models:
     name: lint (2/4)
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -4789,7 +4791,7 @@ jobs:
 
   lint-tools:
     name: lint (3/4)
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -4973,7 +4975,7 @@ jobs:
     name: lint (workflows, format, standard, tool selftests)
     needs: [lint, lint-source, lint-models, lint-tools]
     if: always()
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     # A job-level permissions block replaces the workflow's: contents: read stays for the checkout.
     permissions:
@@ -5025,7 +5027,7 @@ jobs:
     name: unit-case coverage
     needs: [build-and-test, build-and-test-windows, sanitizers, sodium-pinned]
     if: ${{ inputs.full && !cancelled() }}
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: 7200
     steps:
 
