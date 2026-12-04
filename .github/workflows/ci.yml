@@ -800,6 +800,23 @@ jobs:
             exit 1
           fi
 
+      # soak_sim smoke: the in-memory simulator must connect and deliver.
+      # Every build leg compiles bin/soak_sim but nothing per commit ran it,
+      # so connect token v3 left the simulator's server without its key id
+      # (every request refused as CONNECTION_REQUEST_WRONG_SERVER_KEY) and only
+      # the nightlies saw it. A short seed-pinned run, a few seconds: soak_sim
+      # itself exits nonzero on a failed client, a hang, an unexplained
+      # refusal or no delivery, and the step also requires a connect and a
+      # verified payload. The deep runs stay in nightly-soak.yml.
+      - name: "Functional: soak_sim smoke (connects and delivers)"
+        if: matrix.leg == 'functional' && matrix.build_type == 'Release' && (!matrix.shard || matrix.small)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROCKETNET_SOAK_SIM_SEED=1 ./bin/soak_sim 20000 > soak-sim-smoke.log 2>&1 || { tail -20 soak-sim-smoke.log; echo "soak_sim smoke: the run failed"; exit 1; }
+          grep -E '^soak_sim finished: ' soak-sim-smoke.log
+          grep -qE '^soak_sim finished: .*, [1-9][0-9]* connects, .*, [1-9][0-9]* payloads verified, ' soak-sim-smoke.log || { echo "soak_sim smoke: no connect or no verified payload"; exit 1; }
+
       # The load harness's resource census (tests/load/load_census.h) is the
       # oracle behind load's and load_split's resource_baseline verdict; its
       # self-test plants a file left open, a reused descriptor number, the
