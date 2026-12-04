@@ -571,7 +571,8 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // keys: 320 fewer to the client and 128 fewer to the server at 1000 clients:
 // actual=15195090 and 2146872050 (hetzner2, gcc, Debug, DEV ON), measured;
 // arm64 the same 128 fewer than its c7g reading (2146872194 - 128 =
-// 2146872066), computed: no arm64 reading since connect token v3.
+// 2146872066), computed, then read: actual=2146872066 (AWS c7g.8xlarge and
+// c7g.4xlarge, Ubuntu 26.04, gcc 15, Debug, DEV ON, 2026-12-04), measured.
 #define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145823490ULL )
 #else // #if defined( __aarch64__ )
 #define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145823474ULL )
@@ -619,7 +620,8 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // 48-byte aarch64 glibc pthread_mutex_t, not x86-64's 40 (the server's note
 // above): actual=15195418 (AWS c7g.4xlarge, Ubuntu 26.04, gcc 15, Debug, DEV
 // ON, main 856cd8b1c, 2026-12-02), measured, before connect token v3; 320
-// fewer since (15195098), computed. Before that reading the client shared
+// fewer since (15195098), computed, then read: actual=15195098 (AWS c7g.8xlarge
+// and c7g.4xlarge, the same, 2026-12-04), measured. Before that reading the client shared
 // the x86-64 pin and failed there by 8.
 #define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14146522 )
 #else // #if defined( __aarch64__ )
