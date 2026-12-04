@@ -40,7 +40,7 @@ jobs:
   tsan-qualified:
     name: threaded tsan run on the release commit
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     permissions:
       actions: read
       contents: read
@@ -61,7 +61,7 @@ jobs:
     name: release gates passed on the tag
     needs: [tsan-qualified, version-consistency]
     if: ${{ always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     timeout-minutes: 2
     steps:
       - name: The second check and the version check succeeded
@@ -79,7 +79,7 @@ jobs:
 
   version-consistency:
     name: version consistency
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     # per-commit: bounded to two minutes (tools/check_ci_budget.py)
     timeout-minutes: 2
     steps:
@@ -171,7 +171,7 @@ jobs:
   unreleased-wire-changes:
     name: unreleased wire changes
     if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/')
-    runs-on: [self-hosted, Linux, X64, fleet]
+    runs-on: [self-hosted, Linux, X64, fleet, rocketnet-pr]
     # per-commit: bounded to two minutes (tools/check_ci_budget.py)
     timeout-minutes: 2
     steps:
