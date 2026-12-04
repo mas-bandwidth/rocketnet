@@ -11,9 +11,9 @@ Planned work for RocketNet that is not on main. Work lands on main before new wo
 - [Existing nightly proof debt](#existing-nightly-proof-debt) (6)
 - [Found while preparing v1.0.1](#found-while-preparing-v101) (23)
 - [Trace check: gaps the README declares](#trace-check-gaps-the-readme-declares) (9)
-- [Decisions](#decisions) (7)
+- [Decisions](#decisions) (6)
 - [Found while landing and re-measuring the v1.1.x transport work](#found-while-landing-and-re-measuring-the-v11x-transport-work) (28)
-- [Found by the review before v1.2.0, not fixed for it](#found-by-the-review-before-v120-not-fixed-for-it) (89)
+- [Found by the review before v1.2.0, not fixed for it](#found-by-the-review-before-v120-not-fixed-for-it) (88)
 
 ## Suspected defects not yet fixed
 
@@ -446,12 +446,6 @@ From: #794
 Main has no ruleset on GitHub that requires a check, on purpose for now. Apply .github/rulesets/main.json on GitHub before the first outside pull request. Left off for now.
 
 From: .github/rulesets/main.json
-
-### A runner label for the nightly frame budget held only by two fleet runners
-
-rocketnet-quiet also covers a third, different machine; the frame budget is a wall-clock gate that compares only on one machine class.
-
-From: #731
 
 ### A server token clock that follows the wall clock within a bound (option A of R40)
 
@@ -1114,12 +1108,6 @@ From: Tests review TM017 (P12), the same gap in harden-cell
 DST caps messages at 16384 bytes (tests/dst_checks.h) and draws sizes from 14 to 16384 (rocketnet_dst_draw_size in tests/dst_harness.h), so it reaches about 15 fragments and never the 57-fragment default, the 64-fragment ceiling, or the resend bitmap words past them. 16384 is an input to the budget slack derivation (dst_checks.h, dst_harness.h), so raising it means deriving that slack again, not changing one constant.
 
 From: Tests review TA030 (P12)
-
-### Nightly jobs red on runner setup, not code
-
-Scheduled jobs that fail before testing anything: nightly-toolchains v143 and v145 (runs-on [self-hosted, Windows, X64, rocketnet-windows] matches runners without the toolset: MSB8020, or MSVC 14.52 not installed); nightly-ubuntu-lts-vms 24.04 (gpg-agent fails in the cloud image verify step). Settled 2026-12-04: nightly-framework clones the framework through the fleet's read-only deploy key, the appverif legs read the Application Verifier settings the fleet provisions per image name, and nightly-real-load is on demand only (item real-load-runner-jobs). Smallest fix for the rest: the toolsets on the runners the label picks and the gpg setup, each through the fleet's own tooling.
-
-From: Nightly triage 2026-11-14
 
 ### Nightly fuzz macOS falls under its executions floor
 
