@@ -106,11 +106,6 @@
    :text "Main has no ruleset on GitHub that requires a check, on purpose for now. Apply .github/rulesets/main.json on GitHub before the first outside pull request. Left off for now."
    :date "2026-11-12" :origin ".github/rulesets/main.json")
 
-  (item "frame-budget-runner-label" :group "decisions" :area "fleet"
-   :title "A runner label for the nightly frame budget held only by two fleet runners"
-   :text "rocketnet-quiet also covers a third, different machine; the frame budget is a wall-clock gate that compares only on one machine class."
-   :date "2026-10-31" :origin "#731")
-
   (item "uring-enomem-status" :group "after-v1-0-1" :area "rocketnet"
    :title "io_uring setup ENOMEM: a status, or the gso fallback"
    :text "Under kernel memory pressure io_uring ring setup can fail with ENOMEM, and create treats it as an ordinary refusal: auto falls to gso and a pinned io_uring ends NO_TRANSPORT_FOUND. Reporting an out-of-memory status instead would stop that fallback, a behaviour change, so it belongs in a minor release. Decide which, then pin it with a test."
