@@ -229,8 +229,7 @@ static void test_public_simulator_ranges_take_both_ends_and_refuse_outside()
         check( rocketnet_api_misuse_count() == misuse_before );
     }
 
-    const int refused[][4] = { { -1, 0, 0, 0 }, { 60001, 0, 0, 0 }, { 0, -1, 0, 0 }, { 0, 60001, 0, 0 },
-                               { 0, 0, -1, 0 }, { 0, 0, 101, 0 }, { 0, 0, 0, -1 }, { 0, 0, 0, 101 } };
+    const int refused[][4] = { { -1, 0, 0, 0 }, { 60001, 0, 0, 0 }, { 0, -1, 0, 0 }, { 0, 60001, 0, 0 }, { 0, 0, -1, 0 }, { 0, 0, 101, 0 }, { 0, 0, 0, -1 }, { 0, 0, 0, 101 } };
     for ( size_t i = 0; i < sizeof( refused ) / sizeof( refused[0] ); i++ )
     {
         // a value out of range is a misuse counted, never an assert: the
