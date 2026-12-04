@@ -174,8 +174,20 @@ for t in "${TARGETS[@]}"; do
             n="$(find "$dir" -type f | wc -l | tr -d ' ')"
             campaign=$((campaign + n))
             [ "$n" -gt 0 ] || continue
-            find "$dir" -type f -print0 | LLVM_PROFILE_FILE="$OUT/raw/$t-campaign-%p%c.profraw" xargs -0 $SLOT "$bin" >/dev/null 2>&1 \
-                || { echo "fuzz_coverage: $t failed replaying the campaign corpus in $dir" >&2; exit 1; }
+            # the replay's own output is kept, so a failure names its oracle
+            # and the first input that fails alone
+            replay_log="$OUT/$t-campaign-$(basename "$dir").log"
+            if ! find "$dir" -type f -print0 | LLVM_PROFILE_FILE="$OUT/raw/$t-campaign-%p%c.profraw" xargs -0 $SLOT "$bin" >"$replay_log" 2>&1; then
+                echo "fuzz_coverage: $t failed replaying the campaign corpus in $dir; log $replay_log" >&2
+                grep -m 5 -E 'fuzz oracle failed:|ERROR: |runtime error:|SUMMARY:' "$replay_log" >&2 || [ $? -eq 1 ]
+                while IFS= read -r -d '' input; do
+                    if ! LLVM_PROFILE_FILE="$OUT/reproducer-%p.profraw" $SLOT "$bin" "$input" >/dev/null 2>&1; then
+                        echo "  REPRODUCER $t $input" >&2
+                        break
+                    fi
+                done < <(find "$dir" -type f -print0 | sort -z)
+                exit 1
+            fi
         done
         echo "replayed $t over $campaign campaign inputs from $FUZZ_COV_CORPORA"
     fi

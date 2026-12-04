@@ -55,6 +55,10 @@ NO_CAPTURE = {
         "the session target's input is a selector and a script of pair operations, not one datagram",
     "tests/fuzz/corpus_session/regress_server_up_before_connect_ndebug":
         "the session target's input is a selector and a script of pair operations, not one datagram",
+    "tests/fuzz/corpus_session/regress_handshake_silence_past_deadline":
+        "the session target's input is a selector and a script of pair operations, not one datagram",
+    "tests/fuzz/corpus_session_raw/regress_response_after_connect":
+        "the session_raw target's input is a selector and a script of pair operations, not one datagram",
 }
 
 
