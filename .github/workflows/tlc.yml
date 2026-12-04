@@ -34,14 +34,14 @@
 # ClientConnectionLCrash 1093 / 1156 and 1191 s (the measured_s column is the
 # alone time; LCrash's state space grew fivefold with W2-51 and W2-113).
 # The budgets (ReplayWindowMid 5020 s, RNClientIoDecrypt 7570 s,
-# ClientConnectionLCrash 17400 s, ServerSessionTwoClients 2210 s, RNFillPhaseN3
-# 883 s, RNFillPhaseN3Fills 5694 s) are twice the
+# ClientConnectionLCrash 17400 s, ServerSessionTwoClients 2210 s,
+# RNFillPhaseN3Fills 5694 s) are twice the
 # slower bench time times 7.3559, the slowest runner/bench ratio of the full
 # re-run 43601169748 on hetzner1-2 (a planted-violations job beside it; a
 # median 4.39 times the aws-mut-2 time), which stopped all four at their old
 # budgets; proofs/tla/NIGHTLY-DEBT.tsv holds the numbers. That adds about
-# 2350 s of measured time a night on a quiet runner (the two RNFillPhase
-# three-filler runs, 60 s and 387 s alone on amd-2, since 2026-12-04), run beside the slice's
+# 2290 s of measured time a night on a quiet runner (RNFillPhaseN3Fills,
+# 387 s alone on amd-2, since 2026-12-04), run beside the slice's
 # other cases.
 # tools/check_tla_records.py checks the file on every commit.
 #

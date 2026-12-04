@@ -338,11 +338,20 @@ The reversed witnesses that break a property the S runs check
 (`BrokenCommitEarly` on `CommitsOnAnswer`, `BrokenEarlyAnyCookie` on
 `EarlySendPerAdvance`, `BrokenEarlyPayload` on `PayloadOnlyWhenConnected`)
 were run at every S size through the same module, and all ten at the `SNone`
-and `SArbitrary` sizes. At the `SNone` size every one goes red except
-`BrokenRetryKeepsAttempt`, which needs a second attempt (it runs at the
-`SArbitrary` size), and `BrokenDeadlineInResponse`, whose `Timeout` 2 fires
-before the `Deadline` 4 in state 3; through the same module at its own
-constants it goes red (`NoConnectClockAfterResponse`, 208 distinct states).
+and `SArbitrary` sizes (2026-12-04, amd-2). Every run goes red within
+seconds except these three:
+- `BrokenRetryKeepsAttempt` needs a second attempt. At the `SNone` size
+  (`MaxAttempts` 1) it cannot fail. At the `SArbitrary` size it goes red
+  (`FreshAttemptFromFailure`).
+- `BrokenDeadlineInResponse` did not go red at either size; the runs were
+  stopped after 206 s and 410 s. At these constants the idle `Timeout` 2
+  fires in state 3 before the `Deadline`. Through the same
+  module at its own constants it goes red (`NoConnectClockAfterResponse`).
+- `BrokenEarlyPayload` cannot reach connected at the `SFirstkind` size,
+  where first-of-kind loss lets the idle timeout fire first (see
+  `ReachSFirstkind` below). Through the same module at `ReachSFirstkind`'s
+  constants it goes red (`PayloadOnlyWhenConnected`, 231,467 distinct
+  states).
 
 ## What TLC found
 

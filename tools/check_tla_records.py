@@ -64,7 +64,6 @@ DECLARED_DEBT = frozenset(
         "MCClientConnectionSDelay.cfg",
         "MCReplayWindowMid.cfg",
         "MCRNClientIoDecrypt.cfg",
-        "MCRNFillPhaseN3.cfg",
         "MCRNFillPhaseN3Fills.cfg",
         "MCRNGsoQueueBankLayoutFlush3.cfg",
         "MCSessionAcksLive.cfg",

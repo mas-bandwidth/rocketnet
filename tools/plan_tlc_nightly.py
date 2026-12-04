@@ -51,9 +51,9 @@ from pathlib import Path
 # under an hour; the whole inventory is re-run every three nights. Unloaded,
 # a 4-CPU slot of a bench ran the cases in 0.54 of their recorded time.
 # The nightly debt runs in every slice: its slowest measurements (taken on
-# loaded benches; the two RNFillPhase three-filler runs, 60 s and 387 s, alone
-# on amd-2) sum to about 1460 s, 730 s at two at once, so a loaded N=3
-# night is about 2531 + 730 = 3261 s (54 min).
+# loaded benches; RNFillPhaseN3Fills, 387 s alone on amd-2) sum to about
+# 1400 s, 700 s at two at once, so a loaded N=3
+# night is about 2531 + 700 = 3231 s (54 min).
 SLICES = 3
 
 

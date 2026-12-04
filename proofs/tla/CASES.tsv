@@ -1069,7 +1069,7 @@ MCRNFillPhaseBrokenNoReset.cfg	MCRNFillPhase.tla	invariant	NoFalseAlarm	check	rn
 MCRNFillPhaseBrokenNoRestore.cfg	MCRNFillPhase.tla	invariant	NoFalseAlarm	check	rnfillphase	required	-
 MCRNFillPhaseBrokenNoEpochLook.cfg	MCRNFillPhase.tla	invariant	OneFiller	check	rnfillphase	required	-
 MCRNFillPhaseBrokenScanOne.cfg	MCRNFillPhase.tla	invariant	Sound	check	rnfillphase	required	-
-MCRNFillPhaseN3.cfg	MCRNFillPhaseSym.tla	pass	-	check	rnfillphase	bench	three-fillers-three-main-operations-over-budget-nightly-debt
+MCRNFillPhaseN3.cfg	MCRNFillPhaseSym.tla	pass	-	check	rnfillphase	required	-
 MCRNFillPhaseN3Fills.cfg	MCRNFillPhaseSym.tla	pass	-	check	rnfillphase	bench	three-fillers-two-fill-calls-over-budget-nightly-debt
 MCRNFillPhaseLatch.cfg	MCRNFillPhase.tla	pass	-	check	rnfillphase	required	-
 MCRNFillPhaseBrokenArmedAtCreate.cfg	MCRNFillPhase.tla	invariant	NoCheckBeforeOptIn	check	rnfillphase	required	-
