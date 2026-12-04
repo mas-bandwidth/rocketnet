@@ -12718,6 +12718,28 @@ struct rocketnet_server_transport_t * rocketnet_xdp_veth_start( bool ipv6, const
         }
     }
 
+    // the far end's receive in a NAPI thread, off the worker's cpu. Without
+    // NAPI, veth hands each frame the server transmits to the far end's
+    // backlog on the transmitting cpu, the worker's isolated one, and only a
+    // NET_RX softirq on that cpu delivers it (RPS too queues its IPIs from
+    // there). The worker spins at SCHED_RR with the real-time throttle off
+    // (R8), so once that softirq runs past its budget and is handed to
+    // ksoftirqd it never runs again, and every later frame to the client
+    // waits in that backlog for good: on 5.15, where a pending ksoftirqd
+    // takes every softirq of its cpu, 5 in 100 runs of
+    // test_xdp_transport_over_mtu_frame_refused_ipv4 stopped there. On a NIC
+    // the receive is another machine's. GRO on the far end gives it a NAPI
+    // instance, threaded runs that in a kernel thread, which nohz_full keeps
+    // off the isolated cpus, and the near end's TSO off lets veth hand the
+    // server's frames to it (veth_skb_is_eligible_for_gro).
+
+    snprintf( command, sizeof( command ), "ethtool -K %s tso off >/dev/null", net.near_name );
+    rocketnet_xdp_veth_run( command );
+    snprintf( command, sizeof( command ), "ip netns exec %s ethtool -K %s gro on >/dev/null", net.netns, net.far_name );
+    rocketnet_xdp_veth_run( command );
+    snprintf( command, sizeof( command ), "ip netns exec %s sh -c 'echo 1 > /sys/class/net/%s/threaded'", net.netns, net.far_name );
+    rocketnet_xdp_veth_run( command );
+
     const char * server_host = ipv6 ? net.near6 : net.near4;
 
     if ( ipv6 )
