@@ -182,12 +182,12 @@ static void stress_client_config( rocketnet_client_config_t * config, int channe
                                     &config->unreliable_messages_per_update, &config->max_message_receipts, channels );
 }
 
-static void stress_server_config( rocketnet_server_config_t * config, const uint8_t * backend_public_key, int max_clients, int channels )
+static void stress_server_config( rocketnet_server_config_t * config, const uint8_t * server_key, int max_clients, int channels )
 {
     check( rocketnet_server_default_config( config ) == ROCKETNET_STATUS_OK );
     config->protocol_id = STRESS_PROTOCOL;
     config->max_clients = max_clients;
-    memcpy( config->backend_public_key, backend_public_key, sizeof( config->backend_public_key ) );
+    memcpy( config->server_key, server_key, sizeof( config->server_key ) );
     config->transport = "loopback";
     config->loopback_hub = rocketnet_test_loopback_hub();
     config->per_client_send_kbps = ROCKETNET_SEND_KBPS_UNLIMITED;
@@ -462,8 +462,7 @@ static double stress_clock( void * ) { return stress_now; }
 
 struct stress_world_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
     rocketnet_server_t * server;
     rocketnet_client_t * client;
     stress_allocation_count_t server_count;
@@ -525,10 +524,10 @@ static void stress_world_create( stress_world_t * world )
     {
         seed[i] = (uint8_t) ( 0x5A ^ i );
     }
-    check( rocketnet_generate_backend_keypair_from_seed( seed, world->backend_public, world->backend_secret ) == ROCKETNET_STATUS_OK );
+    rn_test_server_key_from_seed( seed, world->server_key );
 
     rocketnet_server_config_t server_config;
-    stress_server_config( &server_config, world->backend_public, 1, STRESS_NUM_CHANNELS );
+    stress_server_config( &server_config, world->server_key, 1, STRESS_NUM_CHANNELS );
 
     enum rocketnet_status_t status = ROCKETNET_TEST_STATUS_UNSET;
     world->server = rocketnet_server_create( &world->server_count, "127.0.0.1:0", NULL, &server_config, &status );
@@ -551,8 +550,8 @@ static void stress_world_create( stress_world_t * world )
 
     const char * addresses[] = { address };
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    check( rn_test_server_token_string( world->backend_secret, world->server, STRESS_PROTOCOL, addresses, 1, 0x5157E55ULL, 1000,
-                                        1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+    check( rn_test_production_token_string( world->server_key, STRESS_PROTOCOL, addresses, 1, 0x5157E55ULL, 1000,
+                                            1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
     check( rocketnet_client_connect( world->client, token ) == ROCKETNET_STATUS_OK );
 
     for ( int i = 0; i < 2000 && !( rocketnet_client_state( world->client ) == ROCKETNET_CLIENT_STATE_CONNECTED &&
@@ -661,7 +660,7 @@ static size_t stress_client_plan( int channels )
 
 static size_t stress_server_plan( int max_clients, int channels )
 {
-    uint8_t key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
+    uint8_t key[ROCKETNET_SERVER_KEY_BYTES];
     memset( key, 0x11, sizeof( key ) );
 
     rocketnet_server_config_t config;
@@ -784,9 +783,8 @@ static void test_channels_stress_memory_is_planned()
         seed[i] = (uint8_t) ( 0xA5 ^ i );
     }
 
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    rn_test_server_key_from_seed( seed, server_key );
 
     size_t server_plans[2];
 
@@ -799,7 +797,7 @@ static void test_channels_stress_memory_is_planned()
         stress_count_reset( &count );
 
         rocketnet_server_config_t config;
-        stress_server_config( &config, backend_public, max_clients, STRESS_NUM_CHANNELS );
+        stress_server_config( &config, server_key, max_clients, STRESS_NUM_CHANNELS );
 
         rocketnet_server_t * server = rocketnet_server_create( &count, "127.0.0.1:0", NULL, &config, NULL );
         check( server != NULL );

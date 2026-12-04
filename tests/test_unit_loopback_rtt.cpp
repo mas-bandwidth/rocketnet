@@ -134,20 +134,14 @@ static bool loopback_rtt_pair_setup( struct loopback_rtt_pair_t * pair )
     rocketnet_quiet( 1 );
 
     const uint64_t protocol_id = 0x6c6f6f7072747431ULL;
-    uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret_key[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret_key[RN_TEST_SERVER_SECRET_KEY_BYTES];
-    rocketnet_unit_check( rocketnet_generate_backend_keypair( backend_public_key, backend_secret_key ) == ROCKETNET_STATUS_OK );
-    rocketnet_unit_check( rocketnet_generate_server_keypair( server_public_key, server_secret_key ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    rocketnet_unit_check( rocketnet_generate_key( server_key ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_server_transport_config_t server_config;
     rocketnet_server_transport_default_config_current( &server_config );
     server_config.protocol_id = protocol_id;
     server_config.max_clients = 1;
-    memcpy( server_config.backend_public_key, backend_public_key, sizeof( server_config.backend_public_key ) );
-    memcpy( server_config.server_public_key, server_public_key, sizeof( server_config.server_public_key ) );
-    memcpy( server_config.server_secret_key, server_secret_key, sizeof( server_config.server_secret_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     snprintf( server_config.transport, sizeof( server_config.transport ), "%s", "loopback" );
     server_config.loopback_hub = rocketnet_test_loopback_hub();
 
@@ -164,7 +158,7 @@ static bool loopback_rtt_pair_setup( struct loopback_rtt_pair_t * pair )
 
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
     const char * addresses[] = { server_address };
-    rocketnet_unit_check( rocketnet_write_production_connect_token( backend_secret_key, server_public_key, protocol_id, addresses, 1,
+    rocketnet_unit_check( rocketnet_write_production_connect_token( server_key, protocol_id, addresses, 1,
                                                                     0x2545f4914f6cdd1dULL, 0, 1ULL << 40, 60, NULL,
                                                                     token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
 

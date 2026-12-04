@@ -119,19 +119,13 @@ static void sr_connect( struct sr_rig_t * rig, int max_clients )
     sr_clock = 1000.0;
 
     const uint64_t protocol_id = 0x7265736572766531ULL;
-    uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret_key[64];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret_key[sizeof( rocketnet_dev_server_secret_key )];
-    check( rocketnet_generate_backend_keypair( backend_public_key, backend_secret_key ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( server_public_key, server_secret_key ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    check( rocketnet_generate_key( server_key ) == ROCKETNET_STATUS_OK );
 
     rocketnet_server_transport_default_config_current( &rig->config );
     rig->config.protocol_id = protocol_id;
     rig->config.max_clients = max_clients;
-    memcpy( rig->config.backend_public_key, backend_public_key, sizeof( rig->config.backend_public_key ) );
-    memcpy( rig->config.server_public_key, server_public_key, sizeof( rig->config.server_public_key ) );
-    memcpy( rig->config.server_secret_key, server_secret_key, sizeof( rig->config.server_secret_key ) );
+    memcpy( rig->config.server_key, server_key, sizeof( rig->config.server_key ) );
     snprintf( rig->config.transport, sizeof( rig->config.transport ), "%s", "loopback" );
     rig->config.loopback_hub = rocketnet_test_loopback_hub();
 
@@ -142,7 +136,7 @@ static void sr_connect( struct sr_rig_t * rig, int max_clients )
     snprintf( server_address, sizeof( server_address ), "127.0.0.1:%d", rocketnet_server_transport_port( rig->server ) );
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
     const char * addresses[] = { server_address };
-    check( rocketnet_write_production_connect_token( backend_secret_key, server_public_key, protocol_id, addresses, 1, 0x5eed0000feedULL, 0,
+    check( rocketnet_write_production_connect_token( server_key, protocol_id, addresses, 1, 0x5eed0000feedULL, 0,
                                                      1ULL << 40, 60, NULL, token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_client_transport_config_t client_config;

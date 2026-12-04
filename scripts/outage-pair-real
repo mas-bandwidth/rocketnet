@@ -266,13 +266,12 @@ start_pair()
 {
     local case_name=$1 mode=$2 port=$3
     shift 3
-    local server_log="$LOG_DIR/$case_name-server.log" client_log="$LOG_DIR/$case_name-client.log" key
+    local server_log="$LOG_DIR/$case_name-server.log" client_log="$LOG_DIR/$case_name-client.log"
     ip netns exec "$NS_SERVER" "$BIN_DIR/outage_pair" server "$SERVER_ADDRESS:$port" "$mode" > "$server_log" 2>&1 &
     SERVER_PID=$!
     PIDS+=("$SERVER_PID")
-    wait_for_line "$server_log" "outage_pair server public key " 10 || fail "$case_name: the server printed no public key"
-    key=$(sed -n 's/^outage_pair server public key //p' "$server_log" | head -n 1)
-    ip netns exec "$NS_CLIENT" "$BIN_DIR/outage_pair" client "$SERVER_ADDRESS:$port" "$key" "$mode" "$@" > "$client_log" 2>&1 &
+    wait_for_line "$server_log" "outage_pair server started" 10 || fail "$case_name: the server did not start"
+    ip netns exec "$NS_CLIENT" "$BIN_DIR/outage_pair" client "$SERVER_ADDRESS:$port" "$mode" "$@" > "$client_log" 2>&1 &
     CLIENT_PID=$!
     PIDS+=("$CLIENT_PID")
     wait_for_line "$client_log" "outage_pair client connected" 15 || fail "$case_name: the client did not connect"

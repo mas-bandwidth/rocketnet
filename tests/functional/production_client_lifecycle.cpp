@@ -103,15 +103,11 @@ int main()
 
     production_lifecycle_check( rocketnet_init( NULL, NULL, NULL ) == ROCKETNET_STATUS_OK );
 
-    uint8_t seed[32];
-    for ( int i = 0; i < 32; ++i )
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    for ( int i = 0; i < ROCKETNET_SERVER_KEY_BYTES; ++i )
     {
-        seed[i] = (uint8_t) ( 0xA7 ^ i );
+        server_key[i] = (uint8_t) ( 0xA7 ^ i );
     }
-
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    production_lifecycle_check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_server_config_t server_config;
     production_lifecycle_check( rocketnet_server_default_config( &server_config ) == ROCKETNET_STATUS_OK );
@@ -119,7 +115,7 @@ int main()
     server_config.protocol_id = protocol_id;
     server_config.max_clients = 1;
     server_config.transport = "portable";
-    memcpy( server_config.backend_public_key, backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     memcpy( server_config.packet_filter, packet_filter, sizeof( server_config.packet_filter ) );
 
     enum rocketnet_status_t status = ROCKETNET_STATUS_OK;
@@ -146,13 +142,10 @@ int main()
     char server_address[ROCKETNET_MAX_ADDRESS_STRING_BYTES];
     production_lifecycle_check( rocketnet_server_ipv4_address( server, server_address, sizeof( server_address ) ) );
 
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_server_public_key( server, server_public );
-
     const char * server_addresses[] = { server_address };
     uint8_t token_bytes[ROCKETNET_CONNECT_TOKEN_BYTES];
     production_lifecycle_check( rocketnet_write_production_connect_token(
-                                    backend_secret, server_public, protocol_id, server_addresses, 1,
+                                    server_key, protocol_id, server_addresses, 1,
                                     0xC11E17ULL, 0, 1ULL << 40, 5, NULL,
                                     token_bytes, sizeof( token_bytes ) ) == ROCKETNET_STATUS_OK );
 

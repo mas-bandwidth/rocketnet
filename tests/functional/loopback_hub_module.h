@@ -32,9 +32,9 @@
 #define LOOPBACK_HUB_MODULE_CLIENT_ID 7
 
 // the server module: init its copy, create the hub for one client and a
-// started loopback server on it; returns 1 and writes the hub, the server's
-// address and its public key, or 0
-typedef int ( *loopback_hub_server_module_start_t )( struct rocketnet_loopback_hub_t ** hub, char * address, int address_bytes, uint8_t * public_key );
+// started loopback server on it under the development server key; returns 1
+// and writes the hub and the server's address, or 0
+typedef int ( *loopback_hub_server_module_start_t )( struct rocketnet_loopback_hub_t ** hub, char * address, int address_bytes );
 
 // one server frame at the caller's time: update, receive, answer each "ping"
 // with "pong", send; returns the pings answered
@@ -46,7 +46,7 @@ typedef int ( *loopback_hub_server_module_stop_t )( void );
 
 // the client module: init its copy, mint a development token for the server,
 // create a loopback client on the hub and connect; returns 1 or 0
-typedef int ( *loopback_hub_client_module_start_t )( struct rocketnet_loopback_hub_t * hub, const char * address, const uint8_t * public_key );
+typedef int ( *loopback_hub_client_module_start_t )( struct rocketnet_loopback_hub_t * hub, const char * address );
 
 // one client frame at the caller's time: update, receive, send "ping" once
 // connected, send; returns 1 once "pong" arrived, -1 for a client in a

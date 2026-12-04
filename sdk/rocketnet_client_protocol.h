@@ -68,7 +68,7 @@ typedef void ( *rocketnet_client_retire_keys_t )( void * context );
     X( counters, struct rocketnet_counters_t * counters ) \
     X( state, int state ) \
     X( token, struct rocketnet_connect_token_t token ) \
-    X( signed_fields, struct rocketnet_signed_connect_data_t signed_fields ) \
+    X( token_fields, struct rocketnet_connect_data_t token_fields ) \
     X( server_address, struct rocketnet_address_t server_address ) \
     X( connection_salt, uint8_t connection_salt[ROCKETNET_CONNECTION_SALT_BYTES] ) \
     X( client_ephemeral_public_key, uint8_t client_ephemeral_public_key[ROCKETNET_KEY_BYTES] ) \

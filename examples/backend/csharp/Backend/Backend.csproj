@@ -12,9 +12,10 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
-  <!-- .NET has no Ed25519, X25519, XSalsa20-Poly1305 or BLAKE2b, so this one
-       package brings libsodium, the library sodium/ in the C SDK vendors: the
-       token is sealed and signed by the same code that opens and verifies it -->
+  <!-- .NET has no XChaCha20-Poly1305 or BLAKE2b, so this one package brings
+       libsodium, the library sodium/ in the C SDK vendors: the token is sealed
+       (crypto_aead_xchacha20poly1305_ietf_encrypt) and the server keys derived
+       (crypto_generichash) by the same code the server opens them with -->
 
   <ItemGroup>
     <PackageReference Include="Sodium.Core" Version="1.4.1" />

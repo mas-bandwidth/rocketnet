@@ -121,9 +121,8 @@ void rocketnet_test_bundled_rng_closes_and_reopens_on_mac()
         uint8_t random_data[32];
         rocketnet_random_bytes( random_data, sizeof( random_data ) );
 
-        uint8_t public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-        uint8_t secret_key[32];     // an X25519 server secret, present in production builds too
-        rocketnet_check( rocketnet_generate_server_keypair( public_key, secret_key ) == ROCKETNET_STATUS_OK );
+        uint8_t key[ROCKETNET_SERVER_KEY_BYTES];     // a server key, drawn in production builds too
+        rocketnet_check( rocketnet_generate_key( key ) == ROCKETNET_STATUS_OK );
 
         // The old bug kept /dev/urandom open across term. If the first term
         // failed to close it, baseline already includes that descriptor and
@@ -183,9 +182,8 @@ static void rng_concurrent_keygen( bool * ok )
     {
     }
 
-    uint8_t public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t secret_key[32];
-    *ok = rocketnet_generate_server_keypair( public_key, secret_key ) == ROCKETNET_STATUS_OK;
+    uint8_t key[ROCKETNET_SERVER_KEY_BYTES];
+    *ok = rocketnet_generate_key( key ) == ROCKETNET_STATUS_OK;
 }
 
 void rocketnet_test_bundled_rng_opens_once_under_concurrent_keygen_on_mac()
@@ -243,9 +241,8 @@ void rocketnet_test_bundled_rng_opens_once_under_concurrent_keygen_on_mac()
                                   {
             while ( !stop.load( std::memory_order_relaxed ) )
             {
-                uint8_t public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-                uint8_t secret_key[32];
-                if ( rocketnet_generate_server_keypair( public_key, secret_key ) != ROCKETNET_STATUS_OK )
+                uint8_t key[ROCKETNET_SERVER_KEY_BYTES];
+                if ( rocketnet_generate_key( key ) != ROCKETNET_STATUS_OK )
                 {
                     failures++;
                 }
@@ -344,25 +341,22 @@ void rocketnet_test_sodium_crit_leave_unlocks_only_on_the_owner()
 
 #endif // #if !defined( _WIN32 ) && !defined( ROCKETNET_USE_SYSTEM_SODIUM ) && !defined( ROCKETNET_PLATFORM_PRIMITIVES_STANDALONE )
 
-static void rocketnet_test_fill_vector_fields( struct rocketnet_signed_connect_data_t * signed_fields,
+static void rocketnet_test_fill_vector_fields( struct rocketnet_connect_data_t * token_fields,
                                                struct rocketnet_connect_token_private_t * private_fields )
 {
-    memset( signed_fields, 0, sizeof( *signed_fields ) );
-    signed_fields->version = ROCKETNET_WIRE_VERSION;
-    signed_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields->create_timestamp = ROCKETNET_TEST_CREATE_TS;
-    signed_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
-    signed_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
-    signed_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    memset( token_fields, 0, sizeof( *token_fields ) );
+    token_fields->version = ROCKETNET_WIRE_VERSION;
+    token_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields->create_timestamp = ROCKETNET_TEST_CREATE_TS;
+    token_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
+    token_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
+    token_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
 
     const uint8_t server_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };   // 203.0.113.10:40000
-    memcpy( signed_fields->ipv4_address, server_address, 6 );
-    memcpy( signed_fields->server_public_key, rocketnet_test_server_public_key, 32 );
+    memcpy( token_fields->ipv4_address, server_address, 6 );
 
     memset( private_fields, 0, sizeof( *private_fields ) );
     private_fields->client_id = ROCKETNET_TEST_CLIENT_ID;
-    private_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields->client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields->server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 }
@@ -373,9 +367,9 @@ struct rocketnet_mint_thread_result_t
     int mints;
 };
 
-// one thread's independent run: mint into its own buffer, then verify and open
-// every token against the test keys and its own private fields
-static void rocketnet_test_connect_token_mint_thread( struct rocketnet_signed_connect_data_t signed_fields,
+// one thread's independent run: mint into its own buffer, then open every
+// token under the test server key and check it against its own private fields
+static void rocketnet_test_connect_token_mint_thread( struct rocketnet_connect_data_t token_fields,
                                                       struct rocketnet_connect_token_private_t private_fields,
                                                       uint64_t base_client_id,
                                                       int iterations,
@@ -390,7 +384,7 @@ static void rocketnet_test_connect_token_mint_thread( struct rocketnet_signed_co
         fields.client_id = base_client_id + (uint64_t) i;
 
         uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
-        if ( !rocketnet_write_connect_token( &signed_fields, &fields, rocketnet_test_backend_secret_key, token_data ) )
+        if ( !rocketnet_write_connect_token( &token_fields, &fields, rocketnet_test_server_key, token_data ) )
         {
             result->ok = false;
             return;
@@ -398,14 +392,8 @@ static void rocketnet_test_connect_token_mint_thread( struct rocketnet_signed_co
 
         struct rocketnet_connect_token_t token;
         rocketnet_read_connect_token( &token, token_data );
-        if ( !rocketnet_verify_signed_connect_data( token.signed_connect_data, token.signature, rocketnet_test_backend_public_key ) )
-        {
-            result->ok = false;
-            return;
-        }
-
         struct rocketnet_connect_token_private_t opened;
-        if ( !rocketnet_open_connect_token_private( &opened, token.signed_connect_data, rocketnet_test_server_public_key, rocketnet_test_server_secret_key ) )
+        if ( !rocketnet_open_connect_token( &opened, token.connect_data, rocketnet_test_server_key ) )
         {
             result->ok = false;
             return;
@@ -434,16 +422,16 @@ void rocketnet_test_connect_token_mint_concurrent()
     // ids and output buffer, and each opens only its own tokens: minting must
     // touch no state outside its own call
 
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    rocketnet_test_fill_vector_fields( &signed_fields, &private_fields );
+    rocketnet_test_fill_vector_fields( &token_fields, &private_fields );
 
     const int iterations = 300;
     struct rocketnet_mint_thread_result_t results[2];
 
-    std::thread thread_a( rocketnet_test_connect_token_mint_thread, signed_fields, private_fields,
+    std::thread thread_a( rocketnet_test_connect_token_mint_thread, token_fields, private_fields,
                           ROCKETNET_TEST_CLIENT_ID + 1, iterations, &results[0] );
-    std::thread thread_b( rocketnet_test_connect_token_mint_thread, signed_fields, private_fields,
+    std::thread thread_b( rocketnet_test_connect_token_mint_thread, token_fields, private_fields,
                           ROCKETNET_TEST_CLIENT_ID + 0x100000, iterations, &results[1] );
     thread_a.join();
     thread_b.join();
@@ -919,9 +907,7 @@ static void rocketnet_platform_primitives_key_warning_environment()
 
     rocketnet_server_transport_config_t config;
     rocketnet_server_transport_default_config( &config );
-    memset( config.backend_public_key, 0x42, 32 );
-    memset( config.server_public_key, 0x43, 32 );
-    memset( config.server_secret_key, 0x44, 32 );
+    memset( config.server_key, 0x42, sizeof( config.server_key ) );
     config.protocol_id = 1;
 
     // a private filter: DEV=0 refuses the published test filter before the transport order
@@ -967,9 +953,7 @@ static void rocketnet_platform_primitives_public_config_environment()
 static void rocketnet_platform_primitives_production_config( rocketnet_server_transport_config_t * config )
 {
     rocketnet_server_transport_default_config( config );
-    memset( config->backend_public_key, 0x42, 32 );
-    memset( config->server_public_key, 0x43, 32 );
-    memset( config->server_secret_key, 0x44, 32 );
+    memset( config->server_key, 0x42, sizeof( config->server_key ) );
     config->protocol_id = 1;
     {
         const uint8_t private_filter[4] = { 0xA1, 0xB2, 0xC3, 0xD4 };
@@ -1046,23 +1030,29 @@ static void rocketnet_platform_primitives_production_simulator_environment()
     const rocketnet_config_field_t * client_table = rocketnet_client_transport_config_fields( &client_fields );
     int server_fields = 0;
     const rocketnet_config_field_t * server_table = rocketnet_server_transport_config_fields( &server_fields );
-    rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = 1;
-    signed_fields.create_timestamp = 1;
-    signed_fields.expire_timestamp = UINT64_C( 1 ) << 40;
-    signed_fields.timeout_seconds = 300;
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
-    signed_fields.ipv4_address[0] = 127;
-    signed_fields.ipv4_address[3] = 1;
-    signed_fields.ipv4_address[4] = 0x40;
-    signed_fields.ipv4_address[5] = 0x9c;
-    memset( signed_fields.server_public_key, 0x43, sizeof( signed_fields.server_public_key ) );
+    rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = 1;
+    token_fields.create_timestamp = 1;
+    token_fields.expire_timestamp = UINT64_C( 1 ) << 40;
+    token_fields.timeout_seconds = 300;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    token_fields.ipv4_address[0] = 127;
+    token_fields.ipv4_address[3] = 1;
+    token_fields.ipv4_address[4] = 0x40;
+    token_fields.ipv4_address[5] = 0x9c;
+    // a key id of its own: a production client refuses the development
+    // server key's id before it reads the config
+    {
+        uint8_t own_key[ROCKETNET_SERVER_KEY_BYTES];
+        memset( own_key, 0x43, sizeof( own_key ) );
+        rocketnet_server_key_id( token_fields.server_key_id, own_key );
+    }
 
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
     memset( token, 0, sizeof( token ) );
-    rocketnet_write_signed_connect_data( &signed_fields, token );
+    rocketnet_write_connect_data( &token_fields, token );
     rocketnet_check( rocketnet_platform_primitives_setenv( "ROCKETNET_CLIENT_SIMULATED_DROP_EVERY_NTH", "7" ) == 0 );
 
     int status = ROCKETNET_STATUS_OK;
@@ -1140,17 +1130,14 @@ static void rocketnet_platform_primitives_production_filter_environment()
     client_filter.set( encoded_filter );
     server_filter.set( encoded_filter );
 
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    uint8_t seed[32];
-    memset( seed, 0x3C, sizeof( seed ) );
-    rocketnet_check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    memset( server_key, 0x3C, sizeof( server_key ) );
 
     rocketnet_server_config_t server_config;
     rocketnet_check( rocketnet_server_default_config( &server_config ) == ROCKETNET_STATUS_OK );
     server_config.protocol_id = UINT64_C( 0x2E50C0FFEE0A11CE );
     server_config.max_clients = 1;
-    memcpy( server_config.backend_public_key, backend_public, sizeof( backend_public ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
 
     enum rocketnet_status_t status = ROCKETNET_STATUS_INVALID_ARGUMENT;
 
@@ -1171,14 +1158,11 @@ static void rocketnet_platform_primitives_production_filter_environment()
     rocketnet_check( rocketnet_server_port( server ) != 0 );
     snprintf( address, sizeof( address ), "127.0.0.1:%d", (int) rocketnet_server_port( server ) );
 
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_server_public_key( server, server_public );
-
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
     const char * addresses[] = { address };
     const time_t wall_now = time( NULL );
     rocketnet_check( wall_now != (time_t) -1 );
-    rocketnet_check( rocketnet_write_production_connect_token( backend_secret, server_public, server_config.protocol_id,
+    rocketnet_check( rocketnet_write_production_connect_token( server_key, server_config.protocol_id,
                                                                addresses, 1, 0x3000, (uint64_t) wall_now, (uint64_t) wall_now + 60, 15, NULL, token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
     char token_text[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
     rocketnet_check( rocketnet_base64_encode_data( token, sizeof( token ), token_text, sizeof( token_text ) ) == ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES - 1 );

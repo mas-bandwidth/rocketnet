@@ -72,21 +72,20 @@ static void hang_pair_create_list( hang_pair_t & pair, const int * link_mtus, in
     rocketnet_quiet( 1 );
     hang_now = 1000.0;
 
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
     uint8_t seed[32];
     for ( int i = 0; i < 32; i++ )
     {
         seed[i] = (uint8_t) ( 0x3C ^ i );
     }
-    check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
+    rn_test_server_key_from_seed( seed, server_key );
 
     const uint64_t protocol_id = 0x4A11C1C1E5EED001ULL;
     rocketnet_server_config_t server_config;
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = protocol_id;
     server_config.max_clients = 1;
-    memcpy( server_config.backend_public_key, backend_public, sizeof( backend_public ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     server_config.transport = "loopback";
     server_config.loopback_hub = rocketnet_test_loopback_hub();
     if ( num_link_mtus > 0 )
@@ -126,7 +125,7 @@ static void hang_pair_create_list( hang_pair_t & pair, const int * link_mtus, in
     snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( pair.server ) );
     const char * addresses[] = { address };
     char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-    check( rn_test_server_token_string( backend_secret, pair.server, protocol_id, addresses, 1, 42, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+    check( rn_test_production_token_string( server_key, protocol_id, addresses, 1, 42, 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
     check( rn_test_client_connect_after_completion( pair.client, token ) == ROCKETNET_STATUS_OK );
 
     pair.connect_steps = -1;
@@ -290,7 +289,7 @@ static void test_link_mtu_no_hang_on_a_1200_link()
 REGISTER_UNIT_TEST( test_link_mtu_no_hang_on_a_1200_link );
 
 // A path that carries the handshake but no packet size of the list (540
-// bytes: the request is 518, the smallest size 548): the client connects at
+// bytes: the request is 318, the smallest size 548): the client connects at
 // 548, 1172, the first step up, is ruled out, then 548 itself, checked
 // last, and the connection ends in MTU_PROBE_FAILED rather than hanging,
 // within a second of connect: STRIKES pairs at the fast pace for each of

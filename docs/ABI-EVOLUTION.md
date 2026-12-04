@@ -4,7 +4,7 @@ This document is the rule for growing a public struct of `sdk/rocketnet.h`
 without breaking a caller compiled against an older header. It is the document
 `docs/ERRORS-AND-LOGGING.md` refers to as `docs/ABI-EVOLUTION.md`.
 
-The SDK's ABI revision is its major version (`ROCKETNET_VERSION_MAJOR`), and
+The SDK's ABI revision (2 for 1.4) is set by `ROCKETNET_ABI_SOVERSION`, and
 the shared library's soname follows it (`CMakeLists.txt`,
 `ROCKETNET_ABI_SOVERSION`). A change this document admits is additive: it keeps
 the major version; any new exports are added to `tools/exports.txt`. A change it does not
@@ -81,7 +81,8 @@ The steps for adding a field:
    revision's `sizeof`, with a default that equals the old behaviour.
 2. Write its default in the library's default fill, and its environment
    variable beside the field in the header when it has one. Callbacks,
-   `loopback_hub`, `server_secret_key`, and `config_bytes` have no environment form.
+   `loopback_hub`, the reserved slots (`reserved_0`, `reserved_1`), and
+   `config_bytes` have no environment form.
 3. Add a case to `tests/test_unit_sized_config.cpp` that passes the previous
    revision's size as `config_bytes` and checks the new field reads its
    default.
@@ -98,12 +99,11 @@ bytes used are the smaller of the caller's `config_bytes` and the library's
 caller's struct, after `config_bytes`, which it keeps; a create or
 required-memory call fills a full struct with the defaults and copies the
 caller's bytes over them, then runs on the full struct. The server config
-contains the backend's public key and protocol id, plus an optional
-`server_secret_key`. An all-zero server secret requests a generated X25519
-keypair; a supplied secret is copied and its public key derived during create.
-The backend signing secret never belongs in this config. Read the server public
-key through `rocketnet_server_public_key`; destroy wipes the server's secret
-copy. The caller wipes its supplied copy after create. See [Keys](KEYS.md).
+contains the protocol id and the server's 32-byte `server_key`, the key the
+backend seals that server's connect tokens under. Create copies the key and
+makes none of its own; destroy wipes the server's copy. The caller wipes its
+supplied copy after create. The master key the backend may derive server keys
+from never belongs in this config. See [Keys](KEYS.md).
 
 The internal transport and message configs keep oldest-first known-size lists
 in the internal layer header, checked in `sdk/rocketnet_abi.cpp`; the public
@@ -135,9 +135,9 @@ field added to one of them is an incompatible change and bumps the major
 version. `rocketnet_receipt_t` is also the element of an array
 the library hands out, so its stride is part of the ABI.
 
-## 5. The lifecycle API in ABI 1
+## 5. The lifecycle API in ABI 2
 
-The ABI revision is 1 (soname `librocketnet.so.1`).
+The ABI revision is 2 (soname `librocketnet.so.2`).
 Client creation returns a disconnected object and connection begins with
 `rocketnet_client_connect`. Server creation returns a stopped object;
 `rocketnet_server_start`, `rocketnet_server_stop` and
@@ -169,14 +169,55 @@ priority switch are installed through `rocketnet_init`,
 exported symbols follow the append-only rules: a new status code takes the
 next negative value, and no published value changes.
 
-The backend signing keypair is separate from the server's X25519 keypair.
-Only the backend public key is supplied in `rocketnet_server_config_t`; the
-backend keeps its signing secret and mints tokens for the server public key.
-Development builds expose `ROCKETNET_DEV_BACKEND_PUBLIC_KEY` and
-`rocketnet_create_dev_connect_token` for local use. A release server refuses
-that published development key.
+A server holds one symmetric key, `server_key` in `rocketnet_server_config_t`.
+The backend holds the same key, derived from its master key or registered by
+the server's host, and seals each connect token for that server under it.
+Development builds expose `ROCKETNET_DEV_SERVER_KEY` and
+`rocketnet_create_dev_connect_token` for local use. A production server
+refuses that published development key at start.
 
-## 6. Public enums are int-sized, and zero is a named receipt status
+## 6. How 1.4.0 kept the 1.3 config layout
+
+v1.4.0 replaced the connect token with connect token v3, sealed under one
+symmetric server key, and removed every key field of the old token path. The
+config structs could not lose those fields without moving every later field,
+so each removed field became a reserved slot of the same size at the same
+offset, and every field after it kept the offset it had in 1.3:
+
+| Struct | 1.3 field | 1.4.0 field |
+| :--- | :--- | :--- |
+| `rocketnet_server_config_t` | `backend_public_key[32]` | `server_key[32]` |
+| `rocketnet_server_config_t` | `server_secret_key[32]` | `reserved_0[32]` |
+| `rocketnet_connect_token_config_t` | `backend_secret_key[64]` | `server_key[32]`, then `reserved_0[32]` |
+| `rocketnet_connect_token_config_t` | `server_public_key[32]` | `reserved_1[32]` |
+
+The library never reads a reserved slot; leave it zero. It has no environment
+form. `ROCKETNET_SERVER_SERVER_KEY` replaced
+`ROCKETNET_SERVER_BACKEND_PUBLIC_KEY`.
+
+v1.4.0 removed, with no replacement under the old names:
+`rocketnet_generate_backend_keypair`, `rocketnet_generate_server_keypair`
+and `rocketnet_server_public_key` (from `tools/exports.txt` too), the size
+macros `ROCKETNET_BACKEND_PUBLIC_KEY_BYTES`, `ROCKETNET_BACKEND_SECRET_KEY_BYTES`,
+`ROCKETNET_SERVER_PUBLIC_KEY_BYTES` and `ROCKETNET_SERVER_SECRET_KEY_BYTES`, and
+the four published development keys, replaced by the one
+`ROCKETNET_DEV_SERVER_KEY`. It added `rocketnet_generate_key`,
+`rocketnet_derive_server_key`, `ROCKETNET_SERVER_KEY_BYTES` and
+`ROCKETNET_MASTER_KEY_BYTES`. `rocketnet_create_dev_connect_token` lost its
+server public key argument: it seals under the development key, so its
+arguments are the two addresses, `expire_seconds`, `timeout_seconds`,
+`client_id`, `protocol_id`, `unix_timestamp`, `user_data` and the output.
+`ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES` shrank to fit the smaller token.
+
+The layout holds, but the release is not one a 1.3 program can take
+unchanged, and the major version stayed 1 by decision: a
+program that calls a removed function or names a removed macro does not
+build or link against 1.4.0; a 1.3 server's key in `backend_public_key`
+now lands in `server_key` and opens no connect token v3; and a 1.3 backend's
+tokens are refused at connect by length and version. A title moves its
+backend, servers and clients to connect token v3 together ([Keys](KEYS.md)).
+
+## 7. Public enums are int-sized, and zero is a named receipt status
 
 The library and its callers are built without `-fshort-enums`. Every public
 enum in `sdk/rocketnet.h` is the size of `int`. A static assert in

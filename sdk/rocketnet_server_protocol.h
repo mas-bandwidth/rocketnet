@@ -107,9 +107,8 @@ struct rocketnet_server_protocol_t
     double send_rate;                                       // keep-alives per second per client, default style: 10
     uint8_t packet_filter[ROCKETNET_FILTER_VALUE_BYTES];
 
-    uint8_t backend_public_key[ROCKETNET_KEY_BYTES];
-    uint8_t server_public_key[ROCKETNET_KEY_BYTES];
-    uint8_t server_secret_key[ROCKETNET_KEY_BYTES];
+    uint8_t server_key[ROCKETNET_TOKEN_SERVER_KEY_BYTES];          // secret: the key tokens for this server are sealed under (t6.6)
+    uint8_t server_key_id[ROCKETNET_SERVER_KEY_ID_BYTES];          // its id, compared at t6.4 check 3
 
     struct rocketnet_address_t advertised_ipv4;             // type NONE when not advertised
     struct rocketnet_address_t advertised_ipv6;
@@ -152,7 +151,7 @@ struct rocketnet_server_protocol_t
     struct rocketnet_client_slots_t * client_slots;
     struct rocketnet_server_acks_t * acks;
     struct rocketnet_counters_t * counters;
-    struct rocketnet_signature_verify_budget_t signature_verify_budget;   // per-source failed-verify budget, before the verify
+    struct rocketnet_token_verify_budget_t token_verify_budget;   // per-source failed-verify budget, before the verify
 
     // the repeat rung (standard/TRANSPORT.md t12 rule 9 item 6;
     // proofs/tla/ReceiveOrder.tla, the repeat rung): the token identifiers

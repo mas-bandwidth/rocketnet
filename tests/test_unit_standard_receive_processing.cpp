@@ -71,15 +71,15 @@ static const rn_standard_vector_t standard_receive_processing_table[] = {
     RN_STANDARD_VECTOR( "t10.client-wrong-direction", "0000b7590100" ),
     RN_STANDARD_VECTOR( "t10.client-session-wrong-size", "0400b7590100" ),
     RN_STANDARD_VECTOR( "t10.client-cookie-state-before-size", "0700b759010000000000000000000000000000000000000000000000000000000000000000" ),
-    RN_STANDARD_VECTOR( "t10.client-wrong-state", "0400b7590100e80300001e9e1564b9d8a08f69ab9307a53cd686818926e9b39191de9eb8b6a8b9278b" ),
+    RN_STANDARD_VECTOR( "t10.client-wrong-state", "0400b7590100e80300001e9e1564b9d8a08f69ab9307a53cd6bd36109bb08da2ebf00c5872a161895c" ),
     RN_STANDARD_VECTOR( "t10.server-no-mapping", "0400b75901000000000000000000000000000000000000000000000000000000000000000000000000" ),
-    RN_STANDARD_VECTOR( "t10.server-not-connected", "0400b7590100e80300002e73ac3a5ddfe7a58af04af3979df327e22cca3f8d6bc93d938acba8603cf8" ),
-    RN_STANDARD_VECTOR( "t10.zero-sequence", "0400b7590100000000001e9e1564b9d8a08f69ab9307a53cd686818926e9b39191de9eb8b6a8b9278b" ),
-    RN_STANDARD_VECTOR( "t10.already-received", "0400b7590100e80300001e9e1564b9d8a08f69ab9307a53cd686818926e9b39191de9eb8b6a8b9278b" ),
-    RN_STANDARD_VECTOR( "t10.did-not-open", "0400b7590100e8030000f8c3ad9b054ea2d3b579df2948342f0cd17216427d93b865b5dcb4ed450357" ),
-    RN_STANDARD_VECTOR( "t10.bad-ack-block", "0400b7590100e80300001b9e1564b9d8a08f69ab9303a53cd6c2152136a0a62318d559486e150f82df" ),
-    RN_STANDARD_VECTOR( "t10.wrong-opened-size", "0400b7590100e80300001e9e1564b9d8a08f69ab9303a53cd6c62f1bfba8b4d0a10e732d85eed5b92bf2" ),
-    RN_STANDARD_VECTOR( "t10.keep-alive-invalid-index", "0400b7590100e80300001e9e1564b9d8a08b69ab9307a53cd61202ef36281ba172419b6e9bebf46f2a" ),
+    RN_STANDARD_VECTOR( "t10.server-not-connected", "0400b7590100e80300002e73ac3a5ddfe7a58af04af3979df3764f63865e87c3a795de8a14639fefd9" ),
+    RN_STANDARD_VECTOR( "t10.zero-sequence", "0400b7590100000000001e9e1564b9d8a08f69ab9307a53cd6bd36109bb08da2ebf00c5872a161895c" ),
+    RN_STANDARD_VECTOR( "t10.already-received", "0400b7590100e80300001e9e1564b9d8a08f69ab9307a53cd6bd36109bb08da2ebf00c5872a161895c" ),
+    RN_STANDARD_VECTOR( "t10.did-not-open", "0400b7590100e8030000f8c3ad9b054ea2d3b579df2948342f37a2ed04b2a3c580e9765603395a86f9" ),
+    RN_STANDARD_VECTOR( "t10.bad-ack-block", "0400b7590100e80300001b9e1564b9d8a08f69ab9303a53cd6f9caa7aa67803472e7c7e7290eb7e3b0" ),
+    RN_STANDARD_VECTOR( "t10.wrong-opened-size", "0400b7590100e80300001e9e1564b9d8a08f69ab9303a53cd6c666d0811d7caab268859b24aace618dc3" ),
+    RN_STANDARD_VECTOR( "t10.keep-alive-invalid-index", "0400b7590100e80300001e9e1564b9d8a08b69ab9307a53cd644b775abeff4b1cc53090e57e49cd1fb" ),
 };
 
 static const uint8_t standard_time_start = 0;
@@ -436,7 +436,7 @@ static void standard_client_setup( struct standard_client_t * fixture, int state
     memset( &fixture->counters, 0, sizeof( fixture->counters ) );
     rocketnet_client_protocol_init( &fixture->client, &fixture->counters );
     fixture->client.state = state;
-    fixture->client.signed_fields.protocol_id = standard_protocol_id;
+    fixture->client.token_fields.protocol_id = standard_protocol_id;
     memcpy( fixture->client.connection_salt, standard_salt, ROCKETNET_CONNECTION_SALT_BYTES );
     memcpy( fixture->client.keys.session_server_to_client, standard_server_to_client_key, ROCKETNET_KEY_BYTES );
     fixture->client.send_sequence_session = 1;

@@ -282,14 +282,13 @@ static void receive_latency_run( const struct receive_latency_row_t * row )
     {
         seed[i] = (uint8_t) ( 0x6C ^ i );
     }
-    uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret_key[64];
-    receive_latency_check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public_key, backend_secret_key ) == ROCKETNET_STATUS_OK, name, "backend keypair" );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    rn_test_server_key_from_seed( seed, server_key );
 
     struct rocketnet_server_config_t server_config;
     receive_latency_check( rocketnet_server_default_config( &server_config ) == ROCKETNET_STATUS_OK, name, "server default config" );
     server_config.protocol_id = RECEIVE_LATENCY_PROTOCOL_ID;
-    memcpy( server_config.backend_public_key, backend_public_key, sizeof( backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     memcpy( server_config.packet_filter, receive_latency_packet_filter, sizeof( server_config.packet_filter ) );
     server_config.transport = row->server_transport;
     server_config.max_clients = RECEIVE_LATENCY_CLIENTS;
@@ -383,8 +382,8 @@ static void receive_latency_run( const struct receive_latency_row_t * row )
     {
         const uint64_t create_timestamp = rocketnet_functional_token_timestamp( 0, rocketnet_time() );
         char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-        receive_latency_check( rn_test_server_token_string( backend_secret_key, server, RECEIVE_LATENCY_PROTOCOL_ID, server_addresses, 1, (uint64_t) c + 1,
-                                                            create_timestamp, create_timestamp + 120, 10, NULL, token ) == ROCKETNET_STATUS_OK,
+        receive_latency_check( rn_test_production_token_string( server_key, RECEIVE_LATENCY_PROTOCOL_ID, server_addresses, 1, (uint64_t) c + 1,
+                                                                create_timestamp, create_timestamp + 120, 10, NULL, token ) == ROCKETNET_STATUS_OK,
                                name, "connect token" );
         clients[c] = rocketnet_client_create( NULL, &client_config, &status );
         receive_latency_check( clients[c] && status == ROCKETNET_STATUS_OK, name, "client create" );

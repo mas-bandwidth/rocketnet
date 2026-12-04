@@ -203,7 +203,7 @@ void rocketnet_test_real_environment_server_ipv4_address()
     rocketnet_server_config_t config;
     rocketnet_check( rocketnet_server_default_config( &config ) == ROCKETNET_STATUS_OK );
     config.protocol_id = 1;
-    memset( config.backend_public_key, 0x42, sizeof( config.backend_public_key ) );
+    memset( config.server_key, 0x42, sizeof( config.server_key ) );
 
     enum rocketnet_status_t status = ROCKETNET_STATUS_OK;
     rocketnet_server_t * server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &config, &status );

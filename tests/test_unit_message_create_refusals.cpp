@@ -152,20 +152,14 @@ static void test_message_required_memory_takes_the_create_budget()
     check( rocketnet_init( NULL, mcr_malloc, mcr_free ) == ROCKETNET_STATUS_OK );
 
     const uint64_t protocol_id = 0x6d63727265717531ULL;
-    uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret_key[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret_key[RN_TEST_SERVER_SECRET_KEY_BYTES];
-    check( rocketnet_generate_backend_keypair( backend_public_key, backend_secret_key ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( server_public_key, server_secret_key ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    check( rocketnet_generate_key( server_key ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_server_transport_config_t server_config;
     rocketnet_server_transport_default_config_current( &server_config );
     server_config.protocol_id = protocol_id;
     server_config.max_clients = 2;
-    memcpy( server_config.backend_public_key, backend_public_key, sizeof( server_config.backend_public_key ) );
-    memcpy( server_config.server_public_key, server_public_key, sizeof( server_config.server_public_key ) );
-    memcpy( server_config.server_secret_key, server_secret_key, sizeof( server_config.server_secret_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     snprintf( server_config.transport, sizeof( server_config.transport ), "%s", "loopback" );
     server_config.loopback_hub = rocketnet_test_loopback_hub();
     memset( server_config.packet_filter, 0x5A, sizeof( server_config.packet_filter ) );    // not the published test filter, which a production build refuses first
@@ -179,7 +173,7 @@ static void test_message_required_memory_takes_the_create_budget()
 
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
     const char * addresses[] = { "127.0.0.1:40000" };
-    check( rocketnet_write_production_connect_token( backend_secret_key, server_public_key, protocol_id, addresses, 1,
+    check( rocketnet_write_production_connect_token( server_key, protocol_id, addresses, 1,
                                                      0x2545f4914f6cdd1dULL, 0, 1ULL << 40, 60, NULL,
                                                      token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
 
@@ -329,20 +323,14 @@ static void test_message_server_create_unwind_waits_for_the_worker()
     rocketnet_term();
     check( rocketnet_init( NULL, mcu_malloc, mcu_free ) == ROCKETNET_STATUS_OK );
 
-    uint8_t backend_public_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret_key[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    uint8_t server_public_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret_key[RN_TEST_SERVER_SECRET_KEY_BYTES];
-    check( rocketnet_generate_backend_keypair( backend_public_key, backend_secret_key ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( server_public_key, server_secret_key ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    check( rocketnet_generate_key( server_key ) == ROCKETNET_STATUS_OK );
 
     struct rocketnet_server_transport_config_t server_config;
     rocketnet_server_transport_default_config_current( &server_config );
     server_config.protocol_id = 0x6d63756e77696e64ULL;
     server_config.max_clients = 1;
-    memcpy( server_config.backend_public_key, backend_public_key, sizeof( server_config.backend_public_key ) );
-    memcpy( server_config.server_public_key, server_public_key, sizeof( server_config.server_public_key ) );
-    memcpy( server_config.server_secret_key, server_secret_key, sizeof( server_config.server_secret_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     snprintf( server_config.transport, sizeof( server_config.transport ), "%s", "loopback" );
     server_config.loopback_hub = rocketnet_test_loopback_hub();
     memset( server_config.packet_filter, 0x5A, sizeof( server_config.packet_filter ) );

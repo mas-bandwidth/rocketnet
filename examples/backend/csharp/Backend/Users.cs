@@ -15,9 +15,8 @@
     The client id in every connect token this backend mints is the user
     hash: 64 bits of a BLAKE2b keyed with a backend secret, over
     "<provider>:<user id>". The client never sends or picks a client id.
-    The id travels inside the private block, sealed to the server, and the
-    backend's signature covers it, so the client can neither read nor
-    change it.
+    The id travels inside the private block, sealed under the server's own
+    key, so the client can neither read nor change it.
 
     Bans are by user hash. A banned user gets no token. Each user hash sits
     on at most one server's whitelist, the server it was last matched to,
@@ -302,9 +301,9 @@ namespace RocketNet.Backend
         readonly MockProvider mock;
         readonly VerifyTicket verify;
         readonly Action<byte[]> random;
-        readonly Func<byte[], byte[], byte[]> seal;
+        readonly Sealer seal;
 
-        public UserRoutes( BackendConfig config, ServerRegistry registry, Users users, MockProvider mock, VerifyTicket verify, Action<byte[]> random, Func<byte[], byte[], byte[]> seal )
+        public UserRoutes( BackendConfig config, ServerRegistry registry, Users users, MockProvider mock, VerifyTicket verify, Action<byte[]> random, Sealer seal )
         {
             this.config = config;
             this.registry = registry;
@@ -356,7 +355,7 @@ namespace RocketNet.Backend
             {
                 return new Reply( 403, "this user is banned" );
             }
-            byte[] token = ConnectToken.Generate( config.ForServer( picked.Value.Server ), userHash, now, random, seal );
+            byte[] token = ConnectToken.Generate( config, picked.Value.Server.Addresses, picked.Value.Server.Key, userHash, now, random, seal );
             // Commit the seat only after minting succeeds. A ban during minting
             // must still refuse this match before the token goes to the client.
             if ( !users.Seat( userHash, picked.Value.Id ) )

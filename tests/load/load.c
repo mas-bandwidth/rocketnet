@@ -598,12 +598,12 @@ static void load_warm_cycle( void )
         return;
     }
 
-    static const uint8_t dev_backend_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES] = ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
+    static const uint8_t dev_server_key[ROCKETNET_SERVER_KEY_BYTES] = ROCKETNET_DEV_SERVER_KEY;
     struct rocketnet_server_config_t server_config;
     rocketnet_server_default_config( &server_config );
     server_config.protocol_id = LOAD_PROTOCOL_ID;
     server_config.max_clients = 1;
-    memcpy( server_config.backend_public_key, dev_backend_key, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, dev_server_key, sizeof( server_config.server_key ) );
 
     enum rocketnet_status_t status = ROCKETNET_STATUS_OK;
     struct rocketnet_server_t * server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &server_config, &status );
@@ -613,13 +613,10 @@ static void load_warm_cycle( void )
         char address[64];
         snprintf( address, sizeof( address ), "127.0.0.1:%u", (unsigned) rocketnet_server_port( server ) );
 
-        uint8_t key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-        rocketnet_server_public_key( server, key );
-
         char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
         struct rocketnet_client_config_t client_config;
         rocketnet_client_default_config( &client_config );
-        if ( rocketnet_create_dev_connect_token( address, NULL, key, 30, 10, 1, LOAD_PROTOCOL_ID,
+        if ( rocketnet_create_dev_connect_token( address, NULL, 30, 10, 1, LOAD_PROTOCOL_ID,
                                                  (uint64_t) time( NULL ), NULL, token ) == ROCKETNET_STATUS_OK )
         {
             client = rocketnet_client_create( NULL, &client_config, &status );
@@ -1954,13 +1951,13 @@ int main( int argc, char ** argv )
         rocketnet_client_default_config( &client_config );
     }
 
-    /* the published development backend key, set by hand (a real server
-       brings its backend's key); the server makes its own keypair at create,
-       and every client's token is sealed to rocketnet_server_public_key */
-    static const uint8_t dev_backend_key[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES] = ROCKETNET_DEV_BACKEND_PUBLIC_KEY;
+    /* the published development server key, set by hand (a real server
+       brings its own key); every client's token is sealed under it by
+       rocketnet_create_dev_connect_token */
+    static const uint8_t dev_server_key[ROCKETNET_SERVER_KEY_BYTES] = ROCKETNET_DEV_SERVER_KEY;
 
     server_config.protocol_id = LOAD_PROTOCOL_ID;
-    memcpy( server_config.backend_public_key, dev_backend_key, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, dev_server_key, sizeof( server_config.server_key ) );
     server_config.max_clients = num_clients;
     server_config.handshake_deadline_seconds = 10;
 
@@ -2041,8 +2038,6 @@ int main( int argc, char ** argv )
     char server_address[96];
     snprintf( server_address, sizeof( server_address ), "%s:%d", server_host,
               (int) rocketnet_server_port( server ) );
-    uint8_t server_key[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    rocketnet_server_public_key( server, server_key );
 
     struct rocketnet_client_t ** clients =
         (struct rocketnet_client_t **) calloc( (size_t) num_clients, sizeof( *clients ) );
@@ -2140,7 +2135,7 @@ int main( int argc, char ** argv )
             return 1;
         }
 #endif // #if defined( __linux__ )
-        if ( rocketnet_create_dev_connect_token( server_address, NULL, server_key, 30, 10, (uint64_t) ( i + 1 ), LOAD_PROTOCOL_ID, token_now, NULL, connect_token ) != ROCKETNET_STATUS_OK )
+        if ( rocketnet_create_dev_connect_token( server_address, NULL, 30, 10, (uint64_t) ( i + 1 ), LOAD_PROTOCOL_ID, token_now, NULL, connect_token ) != ROCKETNET_STATUS_OK )
         {
             fprintf( stderr, "load: failed to create dev connect token for client %d\n", i );
             return 1;

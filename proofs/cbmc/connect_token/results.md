@@ -1,15 +1,37 @@
 # Connect-token readers: ESBMC 8.5 results
 
-**A run at the current sizes is owed.** On 2026-11-25 the connect token's user
-data went from 256 to 64 bytes, so every bound below shrank: token 576 bytes,
-signed data 384, sealed block 240, private block 192. `proof.mk` now unwinds
-the field-copy paths 385, 241 and 65 and the private-block open 193. ESBMC has
-not been run at those bounds; the table below records the previous sizes and
-counts nothing for this tree. The run that discharges it:
+**A run at the current sizes is owed.** Connect token version 3 (v1.4.0)
+replaced the signed, sealed-box token with one sealed by XChaCha20-Poly1305
+under the server key: token 312 bytes, connect data 248, sealed block 152,
+private block 136, with the server key id, the token nonce and a 7-byte zero
+pad in the connect data. The harnesses moved with it:
+
+- `harness_read_connect_token`: the three fields (connect data, then the two
+  clear keys) at their offsets, the last ending at the token's end; unwind 249.
+- `harness_read_connect_data` (was `harness_read_signed_connect_data`): every
+  field at its offset, the server key id and token nonce among them, the pad
+  skipped, the sealed block ending at the connect data's end; unwind 153.
+- `harness_connect_data_pad_is_zero` (new): the pad check reads only the pad
+  and answers exactly whether it is zero; unwind 8.
+- `harness_read_connect_token_private`: client id, the two keys and the user
+  data, ending exactly at the block's end; unwind 65.
+- `harness_open_connect_token` (was `harness_open_connect_token_private`): the
+  open model checks the sealed block, the token nonce and the associated data
+  (connect data bytes 0 to 71) at their offsets and lengths, and the output
+  length; unwind 137.
+- `harness_connect_token_identifier`: the hash of the 248-byte connect data;
+  unwind 17.
+
+Removed, with their subject: `harness_verify_signed_connect_data` (the token
+carries no signature) and `harness_private_consistent` (the private block no
+longer repeats the protocol id and expire; the open model's associated-data
+assertions now carry that property, every public field bound to the seal).
+ESBMC has not been run at these bounds; the table below records the version 2
+sizes and counts nothing for this tree. The run that discharges it:
 
     make -C proofs/cbmc proofs-connect_token
 
-The results below are for the previous sizes.
+The results below are for token version 2, before the 2026-11-25 user data change.
 
 The nightly target includes the actual `sdk/rocketnet_connect_token.cpp` through
 `proof_connect_token.cpp`. The shared `../esbmc_shim.h` models the CBMC-style

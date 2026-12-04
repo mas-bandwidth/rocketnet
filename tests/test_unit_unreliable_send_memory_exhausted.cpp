@@ -64,9 +64,8 @@ static void run_unreliable_exhaust_case( enum rocketnet_reliability_t probe_reli
     {
         seed[i] = (uint8_t) ( 0x4D ^ i );
     }
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[RN_TEST_BACKEND_SECRET_KEY_BYTES];
-    check( rocketnet_generate_backend_keypair_from_seed( seed, backend_public, backend_secret ) == ROCKETNET_STATUS_OK );
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
+    memcpy( server_key, seed, sizeof( server_key ) );
 
     struct rocketnet_server_config_t server_config;
     check( rocketnet_server_default_config( &server_config ) == ROCKETNET_STATUS_OK );
@@ -75,7 +74,7 @@ static void run_unreliable_exhaust_case( enum rocketnet_reliability_t probe_reli
     server_config.transport = "loopback";
     server_config.loopback_hub = rocketnet_test_loopback_hub();
     server_config.packets_per_update = 1;
-    memcpy( server_config.backend_public_key, backend_public, sizeof( server_config.backend_public_key ) );
+    memcpy( server_config.server_key, server_key, sizeof( server_config.server_key ) );
     enum rocketnet_status_t create_status = ROCKETNET_STATUS_OK;
     rocketnet_server_t * server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &server_config, &create_status );
     check( server != NULL );
@@ -102,8 +101,8 @@ static void run_unreliable_exhaust_case( enum rocketnet_reliability_t probe_reli
         check( create_status == ROCKETNET_STATUS_OK );
 
         char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-        check( rn_test_server_token_string( backend_secret, server, UNRELIABLE_EXHAUST_PROTOCOL, addresses, 1,
-                                            (uint64_t) ( 0x81 + i ), 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
+        check( rn_test_production_token_string( server_key, UNRELIABLE_EXHAUST_PROTOCOL, addresses, 1,
+                                                (uint64_t) ( 0x81 + i ), 1000, 1ULL << 40, 300, NULL, token ) == ROCKETNET_STATUS_OK );
         check( rocketnet_client_connect( clients[i], token ) == ROCKETNET_STATUS_OK );
     }
 

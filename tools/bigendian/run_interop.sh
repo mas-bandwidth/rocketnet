@@ -43,14 +43,12 @@ SSH=(ssh -i "$ssh_key" -p "$ssh_port"
 
 work=$(mktemp -d)
 
-# the server's public key from its log, once it has printed it; empty if the
-# server exits first or does not print it within 600 seconds
-server_key() {
-    local log="$1" pid="$2" i=0 key=""
+# whether the server said it started, once it has; fails if the server exits
+# first or does not say it within 600 seconds
+server_started() {
+    local log="$1" pid="$2" i=0
     while [ "$i" -lt 600 ]; do
-        key=$(sed -n 's/^server public key \([0-9a-f]*\)$/\1/p' "$log")
-        if [ -n "$key" ]; then
-            echo "$key"
+        if grep -q "^server started on " "$log"; then
             return 0
         fi
         if ! kill -0 "$pid" 2>/dev/null; then
@@ -81,9 +79,9 @@ wait_server() {
 run() {
     local label="$1" server_log="$2" client_log="$3"
     shift 3
-    local verdict=FAIL key=""
-    if key=$(server_key "$server_log" "$server_pid"); then
-        if "$@" "$key" "$clients" > "$client_log" 2>&1; then
+    local verdict=FAIL
+    if server_started "$server_log" "$server_pid"; then
+        if "$@" "$clients" > "$client_log" 2>&1; then
             if wait_server "$server_pid"; then
                 verdict=PASS
             fi

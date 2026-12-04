@@ -31,7 +31,7 @@ struct rn_message_object_t;
 #define ROCKETNET_CLIENT_PROTOCOL_CONNECTION_FIELDS( X ) \
     X( KEEP, packet_filter ) X( KEEP, send_rate ) X( KEEP, counters ) \
     X( KEEP, state ) X( KEEP, defer_payload_acks ) \
-    X( RESET, token ) X( RESET, signed_fields ) X( RESET, server_address ) \
+    X( RESET, token ) X( RESET, token_fields ) X( RESET, server_address ) \
     X( RESET, connection_salt ) X( RESET, client_ephemeral_public_key ) \
     X( RESET, client_ephemeral_secret_key ) X( RESET, return_cookie ) X( RESET, has_cookie ) \
     X( RESET, latest_cookie ) X( RESET, has_latest_cookie ) X( RESET, send_latest_cookie ) \

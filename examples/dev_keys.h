@@ -2,15 +2,15 @@
     RocketNet. Copyright 2026 Más Bandwidth LLC.
     Licensed under the GNU Affero General Public License v3.0 or later, or the Más Bandwidth Source License 1.0 (MBSL-1.0). See LICENSE and MBSL.md.
 
-    The examples' protocol id. The development backend public key the examples
-    set into the server config comes from rocketnet.h itself,
-    ROCKETNET_DEV_BACKEND_PUBLIC_KEY (development builds): it is public, and a
-    production library (ROCKETNET_DEV=0) refuses it at server start, so a
-    production server never accepts the development tokens
-    rocketnet_create_dev_connect_token makes. A Release build is still a
-    development build unless it sets ROCKETNET_DEV=0. A
-    real server brings its own backend's key, recommended through
-    ROCKETNET_SERVER_BACKEND_PUBLIC_KEY, or set in code.
+    The examples' protocol id. The development server key the examples set
+    into the server config comes from rocketnet.h itself,
+    ROCKETNET_DEV_SERVER_KEY (development builds): it is published, so anyone
+    can mint a token under it, and a production library (ROCKETNET_DEV=0)
+    refuses it at server start, so a production server never accepts the
+    development tokens rocketnet_create_dev_connect_token makes. A Release
+    build is still a development build unless it sets ROCKETNET_DEV=0. A
+    real server takes its own server key from its backend, recommended
+    through ROCKETNET_SERVER_SERVER_KEY, or set in code.
 */
 
 #pragma once

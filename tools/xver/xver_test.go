@@ -9,7 +9,7 @@ import (
 )
 
 func passingServer(ends []string, verifies int) []string {
-	lines := []string{"SRV key 00", "SRV started addr=127.0.0.1:1 transport=portable"}
+	lines := []string{"SRV started addr=127.0.0.1:1 transport=portable"}
 	for i := 0; i < verifies; i++ {
 		lines = append(lines, "SRV verify slot=0 ok")
 	}
@@ -88,7 +88,7 @@ func TestGradeRefusesOtherEndsFromV10xServer(t *testing.T) {
 }
 
 func TestGradeNamesEveryFault(t *testing.T) {
-	lines := []string{"SRV key 00", "SRV verify slot=0 FAIL bad payload", "SRV end slot=0 reason=MESSAGE_NOT_RECEIVED(9)", "SRV exit fails=1"}
+	lines := []string{"SRV verify slot=0 FAIL bad payload", "SRV end slot=0 reason=MESSAGE_NOT_RECEIVED(9)", "SRV exit fails=1"}
 	reasons := grade("basic", "main", 1, 1, []string{"CLI recv mode=2 FAIL count"}, lines)
 	want := []string{"client exited 1", "server exited 1", "client: CLI recv", "server: SRV verify", "server end reasons", "SRV exit fails=0"}
 	joined := strings.Join(reasons, "\n")

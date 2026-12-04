@@ -21,7 +21,7 @@ naming `<struct>.<member>`.
 |---|---|---|---|---|
 | `rocketnet_client_protocol_t` | `packet_filter`, `send_rate`, `counters`, `defer_payload_acks` | configuration and this connection's counters | KEEP | the object is destroyed with the connection; public session counters are read from the connection that is held |
 | | `state` | terminal state / disconnect reason | KEEP | observable until the next connection attempt |
-| | `token`, `signed_fields`, `server_address` | parsed attempt and server | RESET | belongs to one attempt |
+| | `token`, `token_fields`, `server_address` | parsed attempt and server | RESET | belongs to one attempt |
 | | `connection_salt`, ephemeral keypair, `return_cookie`, `has_cookie`, `latest_cookie`, `has_latest_cookie`, `send_latest_cookie` | handshake material | RESET | secret and attempt material must not cross attempts |
 | | `keys`, `stored_response` | session key state | RESET | one session only; key copies retire before erasure |
 | | `client_index`, `max_clients` | assigned server slot | RESET | learned by this session |
@@ -114,9 +114,9 @@ do not increment packet or seal totals.
 
 | Struct | Field | Decision | Reason |
 |---|---|---|---|
-| server protocol | protocol/filter, server keys, advertised addresses, cookie keys and rotation state | KEEP (per-slot reset; recreated on public `stop`/`start`, which keeps `server_secret_key`, `lifetime` counters and `connection_id_base`) | server identity and configuration within a running server generation |
+| server protocol | protocol/filter, server key and its key id, advertised addresses, cookie keys and rotation state | KEEP (per-slot reset; recreated on public `stop`/`start`, which keeps `server_key`, `lifetime` counters and `connection_id_base`) | server identity and configuration within a running server generation |
 | | used-token history | KEEP (per-slot reset; recreated on public `stop`/`start`) | the standard's rationale (`standard/RATIONALE.md`) says, “Entries expire with the tokens they name”; preserved across per-slot connection resets within a running server instance |
-| | signature verification budget and counters | KEEP (per-slot reset; budget recreated on public `stop`/`start`, `lifetime` counters preserved) | shared abuse budget within a running server instance and lifetime accounting across restarts |
+| | token open failure budget and counters | KEEP (per-slot reset; budget recreated on public `stop`/`start`, `lifetime` counters preserved) | shared abuse budget within a running server instance and lifetime accounting across restarts |
 | server transport | transport, I/O owner, config, whole-server wire totals and stats | KEEP | server-wide or lifetime state |
 | message object | config, arena owner, aggregate counters, clock and transport link | KEEP | object lifetime |
 

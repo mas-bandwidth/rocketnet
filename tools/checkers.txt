@@ -12,7 +12,7 @@ scripts/soak-args-selftest	bash scripts/soak-args-selftest	-	ci.yml	platform-sel
 scripts/soak-per-transport-selftest	bash scripts/soak-per-transport-selftest	-	ci.yml	platform-selftests	soak per transport verdict selftest
 scripts/soak-sim-selftest	bash scripts/soak-sim-selftest	-	ci.yml	platform-selftests	soak_sim instrument selftest
 scripts/vm-boot-guard-selftest	bash scripts/vm-boot-guard-selftest	-	ci.yml	platform-selftests	VM boot deadline selftest
-tools/check_abi.py	python3 tools/test_check_abi.py	python3 tools/check_abi.py --header {emptyfile} --exports {emptyfile} --baseline {emptyfile}	ci.yml	build-and-test	Check the 1.x ABI baseline
+tools/check_abi.py	python3 tools/test_check_abi.py	python3 tools/check_abi.py --header {emptyfile} --exports {emptyfile} --baseline {emptyfile}	ci.yml	build-and-test	Check the ABI 2 baseline
 tools/check_branch_protection.py	python3 tools/check_branch_protection.py --self-test	python3 tools/check_branch_protection.py .github/rulesets/main.json {empty}	ci.yml	lint-source	The main ruleset requires exactly the per-commit jobs
 tools/check_byte_order.py	python3 tools/check_byte_order.py --self-test	python3 tools/check_byte_order.py --root {empty}	ci.yml	lint-source	Check byte order in the library
 tools/check_cbmc_bounds.py	python3 tools/check_cbmc_bounds.py --self-test	python3 tools/check_cbmc_bounds.py --proofs {empty}	cbmc.yml	cbmc	Check the stated proof bounds against the SDK

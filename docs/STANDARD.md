@@ -40,7 +40,8 @@ sequenceDiagram
     participant B as Backend
     participant C as Client
     participant S as Server
-    S->>B: Register public key over authenticated provisioning
+    B-->>S: Server key as configuration (derived from the master key)
+    S->>B: Or: host registers its own server key over TLS
     B->>C: Connect token over secure channel
     C->>S: Request without a return cookie
     S->>C: Stateless cookie
@@ -53,8 +54,9 @@ sequenceDiagram
     S->>C: ACK after successful message-layer processing
 ```
 
-A valid signature authorizes the token. The cookie checks return reachability
-before expensive handshake work. The challenge and response establish the
+A token is authorized when its sealed block opens under the server's own key,
+with its public fields as associated data. The cookie checks return reachability
+before any token or key-exchange work. The challenge and response establish the
 connection keys and slot. An application send begins work; it does not imply
 that the receiver has received or delivered anything.
 

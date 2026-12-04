@@ -2,3 +2,11 @@
 # Format and rules: standard/STYLE.md section 10.
 #include "rocketnet_wire.h"
 slot count maximum	ROCKETNET_KEEP_ALIVE_MAX_SLOT_COUNT	32768
+#include "rocketnet_connect_token.h"
+server key derivation label	ROCKETNET_SERVER_KEY_DERIVATION_LABEL	"RKTNSKEY"
+server key id label	ROCKETNET_SERVER_KEY_ID_LABEL	"RKTNKYID"
+master key	ROCKETNET_MASTER_KEY_BYTES	32
+server key	ROCKETNET_SERVER_KEY_BYTES	32
+server key id	ROCKETNET_SERVER_KEY_ID_BYTES	8
+token nonce	ROCKETNET_TOKEN_NONCE_BYTES	24
+token associated data	ROCKETNET_TOKEN_AD_BYTES	72

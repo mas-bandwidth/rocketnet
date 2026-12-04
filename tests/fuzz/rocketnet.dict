@@ -29,8 +29,8 @@ epoch_keyed="\x01"
 
 # --- the connect token (sdk/rocketnet_connect_token.h) ---
 
-# ROCKETNET_VERSION 0x065014D9, little-endian on the wire
-version="\xd9\x14\x50\x06"
+# ROCKETNET_VERSION 0x1737BC9C, little-endian on the wire
+version="\x9c\xbc\x37\x17"
 
 # ROCKETNET_DEV_PROTOCOL_ID 0x1122334455667788, little-endian
 dev_protocol_id="\x88\x77\x66\x55\x44\x33\x22\x11"
@@ -44,8 +44,11 @@ addr_both="\x03"
 test_create_ts="\x00\xf9\xac\x68\x00\x00\x00\x00"
 
 # the dev server address the vectors and soaks use: 203.0.113.10:40000,
-# octets then port little-endian, the signed data's ipv4 field layout
+# octets then port little-endian, the connect data's ipv4 field layout
 dev_server_ipv4="\xcb\x00\x71\x0a\x40\x9c"
+
+# the development server key's id, the server key id a dev token carries
+server_key_id="\xe7\xfc\xff\xd4\x63\xbf\xf9\x25"
 
 # --- sequence numbers (STANDARD.md _Sequence numbers_) ---
 

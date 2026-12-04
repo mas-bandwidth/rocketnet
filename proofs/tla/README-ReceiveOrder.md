@@ -5,8 +5,14 @@ crypto. `RequestRungOrder` pins the request rungs to the code's order, and
 `CheapRefusalsFirst` says no packet refused at a cheap rung has passed a crypto
 rung. Keyed hashes (the cookie MAC, the token
 identifier, key derivation) are the cheap tier; keypair generation, scalar
-multiplication, AEAD seal or open, signature verification and sealed-box open
-are crypto.
+multiplication and AEAD seal or open are crypto. Connect token version 3 has
+no signature: the rung named `signature` is the token open
+(rocketnet_open_connect_token in sdk/rocketnet_connect_token.cpp, the AEAD tag
+check that authorizes the request) and the rung named `seal` is the read of the
+opened private block inside the same call, where no version 3 refusal lands.
+The names stay because every MCReceiveOrder cfg sets `PosSignature` and
+`PosSeal`; the order they pin is the code's. The failed-signature budget below
+is the per-source token-verify budget a failed open charges.
 
 The request path runs in the ruled order. `Pos` puts the rungs in the code's
 order: used, verifybudget, claim, capacity, claimfull, repeat (t12 rule 9
@@ -27,14 +33,14 @@ STANDARD step in _Processing Connection Requests_:
 | compares | cheap | address flags, advertised address, server key compares, in that order | t12 rule 6: address flags; advertised address; server public key |
 | cookie | cheap | cookie MAC | recompute the cookie MAC |
 | used | cheap | used-token history lookup | token identifier in used-token history (t12 rule 9 step 1) |
-| verifybudget | cheap | rocketnet_signature_verify_budget_allow in sdk/rocketnet_server_protocol.cpp | the failed-signature budget refuses a source with a recorded failure in the spent window (t12 rule 9 step 2) |
+| verifybudget | cheap | rocketnet_token_verify_budget_allow in sdk/rocketnet_server_protocol.cpp | the failed-signature budget refuses a source with a recorded failure in the spent window (t12 rule 9 step 2) |
 | claim | cheap | ClaimCheck: rocketnet_used_token_history_claim_check in sdk/rocketnet_token_tables.cpp; ClaimWrite: rocketnet_used_token_history_claim_record, run only after the signature verifies | the first request whose signature verifies claims its token for its source address until the handshake deadline; a second address is refused (t12 rule 9 step 3) |
 | capacity | cheap | rocketnet_encryption_map_full in sdk/rocketnet_server_protocol.cpp | a full encryption mapping table refuses before any signature, seal or keypair work (t12 rule 9 step 4) |
 | claimfull | cheap | the read-only rocketnet_used_token_history_claim_can_record in sdk/rocketnet_token_tables.cpp, run after the mapping-capacity rung | a request-claim table with no free or expired slot refuses with its own counter, CONNECTION_REQUEST_CLAIM_TABLE_FULL, and not as a mapping failure (t12 rule 9 step 5) |
 | repeat | cheap | the repeat table scan in rocketnet_server_protocol_process_connection_request (sdk/rocketnet_server_protocol.cpp), written by rocketnet_server_record_repeat and emptied in rocketnet_server_protocol_update | a token verified earlier in the update and refused by the clientid or slots rung is refused again, unanswered, counted by that reason (t12 rule 9 step 6) |
 | workbudget | cheap | the handshakes_processed_this_update check and charge in sdk/rocketnet_server_protocol.cpp, immediately before the verify | refuse, unanswered, when the per-update handshake work budget is spent; only a request that reaches it spends budget (t12 rule 8) |
-| signature | crypto | crypto_sign_verify_detached in sdk/rocketnet_connect_token.cpp | verify the signature |
-| seal | crypto | crypto_box_seal_open in sdk/rocketnet_connect_token.cpp | open the sealed private block |
+| signature | crypto | the open's tag check: rocketnet_open_connect_token in sdk/rocketnet_connect_token.cpp | open the sealed private block under the server key with connect data bytes 0 to 71 as associated data (t6.4 check 4) |
+| seal | crypto | the read of the opened block inside rocketnet_open_connect_token in sdk/rocketnet_connect_token.cpp; no version 3 refusal lands here | read the private block |
 | clientid | cheap | rocketnet_client_slots_find in rocketnet_server_process_opened_request | ignore a request whose client id already holds a slot (t12 rule 10) |
 | slots | cheap | rocketnet_client_slots_num_free in sdk/rocketnet_server_protocol.cpp | no client slots available |
 | keypair | crypto | crypto_box_keypair in sdk/rocketnet_server_protocol.cpp | obtain the server ephemeral keypair |
@@ -52,7 +58,7 @@ them with the invariant each names:
 | TokenManyAddresses | claim removed (ClaimAtRequest FALSE) | BASE: the token was not claimed at the request, so one token from many addresses bought many half-open mappings and full crypto until the map filled; OneLiveMappingPerToken fails |
 | WorkBudgetAtCookie | workbudget at 51, just after the cookie gate (WorkBudgetAtVerify FALSE) | BASE before 2026-10-31: the budget was charged after the cookie validated, so a request the used, failed-signature-budget, claim or capacity rungs then refused had spent budget; one source past its failed-signature budget, refused at no cost to itself, kept the default 16-per-update budget full at about 1000 requests per second and honest requests were refused as HANDSHAKE_BUDGET_EXCEEDED. WorkBudgetOnlyForVerify fails |
 | RepeatRungOff | the repeat rung refuses nothing (RepeatRungRefuses FALSE); repeated still records the tokens the clientid and slots rungs refuse | BASE before 2026-11-13: a request refused past the verify because its client id held a slot, or denied because the server was full, charged nothing and recorded nothing, so the same request from the same source was verified again at once; one valid token took every verify of every update (default 16, about 1.3 ms of main thread) and honest requests were refused as HANDSHAKE_BUDGET_EXCEEDED. RepeatSpendsNoVerify fails |
-| ClaimBeforeSignature | claim written at its check rung (ClaimWriteRung "claim") | BASE before the split: rocketnet_used_token_history_claim_record ran at the claim rung, ahead of rocketnet_verify_signed_connect_data, and a failed signature released it after; every unauthenticated request past the cookie wrote (and then released) a claim-table entry. ClaimOnlyAfterSignature fails |
+| ClaimBeforeOpen | claim written at its check rung (ClaimWriteRung "claim") | BASE before the split: rocketnet_used_token_history_claim_record ran at the claim rung, ahead of the token's verification (now rocketnet_open_connect_token), and a failed verification released it after; every unauthenticated request past the cookie wrote (and then released) a claim-table entry. ClaimOnlyAfterOpen fails |
 
 `VersionNotFirst` retains the healthy positions of every other rung and
 uses the unused position 12, so all rung positions remain unique. The earlier
@@ -60,14 +66,14 @@ configuration also put slots after keypair and could fail independently of
 version ordering; it is preserved in Git history, not used as the isolated
 version witness. Its declared oracle remains `CheapRefusalsFirst`.
 
-Replayed by hand: in ClaimBeforeSignature a request with fault `signature`
+Replayed by hand: in ClaimBeforeOpen a request with fault `signature`
 advances past the claim rung (position 62) with no other claim on its token,
 so `claimWritten` holds while `verified` does not, and the signature rung
 then refuses it; this is the BASE code writing the claim at the rung and
 releasing it on the failed verify. With the split the write happens on
 passing the signature rung, the same request is refused with
-`claimWritten` FALSE, and test_claim_written_only_after_signature_verifies
-pins it in the code (no claim-table entry after a forged signature).
+`claimWritten` FALSE, and test_claim_written_only_after_the_token_opens
+pins it in the code (no claim-table entry after a forged token).
 
 Replayed by hand: in RepeatRungOff (30 states) a request from `A` for `t1`
 with fault `clientid` passes every rung through the signature (position 80)
@@ -87,7 +93,7 @@ Replayed by hand: in WorkBudgetAtCookie a request with fault `budget` (a
 source past its failed-signature budget) passes the workbudget rung at 51 and
 is refused at the verifybudget rung at 61, so `WorkBudgetOnlyForVerify` fails;
 this is the BASE code charging `handshakes_processed_this_update` before
-`rocketnet_signature_verify_budget_allow` refuses.
+`rocketnet_token_verify_budget_allow` refuses.
 test_handshake_refused_source_spends_no_work_budget pins it in the code: a
 flood from such a source leaves the budget unspent and an honest request in
 the same update is challenged.

@@ -10,6 +10,8 @@ ROCKETNET_STATIC_ASSERT( ROCKETNET_CLIENT_CONFIG_BYTES_4 < ROCKETNET_CLIENT_CONF
 ROCKETNET_STATIC_ASSERT( ROCKETNET_CLIENT_CONFIG_BYTES_5 == sizeof( struct rocketnet_client_config_t ), "client public config revision 5 must be the whole struct" );
 ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_1 < ROCKETNET_SERVER_CONFIG_BYTES_2, "server public config revisions must grow" );
 ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_2 < ROCKETNET_SERVER_CONFIG_BYTES_3, "server public config revisions must grow" );
+// revision 4 was the server's X25519 secret key, removed with connect token
+// version 3 in v1.4.0: revision 5 follows revision 3
 ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_3 < ROCKETNET_SERVER_CONFIG_BYTES_4, "server public config revisions must grow" );
 ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_4 < ROCKETNET_SERVER_CONFIG_BYTES_5, "server public config revisions must grow" );
 ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_5 < ROCKETNET_SERVER_CONFIG_BYTES_6, "server public config revisions must grow" );

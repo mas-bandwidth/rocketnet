@@ -30,10 +30,7 @@ static double no_worker_clock( void * ) { return no_worker_now; }
 
 struct no_worker_world_t
 {
-    uint8_t backend_public[ROCKETNET_BACKEND_PUBLIC_KEY_BYTES];
-    uint8_t backend_secret[64];
-    uint8_t server_public[ROCKETNET_SERVER_PUBLIC_KEY_BYTES];
-    uint8_t server_secret[sizeof( rocketnet_dev_server_secret_key )];
+    uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES];
     rocketnet_server_t * server;
     rocketnet_client_t * clients[NO_WORKER_CLIENTS];
     int num_clients;
@@ -83,8 +80,7 @@ static void no_worker_server_create( no_worker_world_t * world, int max_clients 
     {
         seed[i] = (uint8_t) ( 0x3C ^ i );
     }
-    check( rocketnet_generate_backend_keypair_from_seed( seed, world->backend_public, world->backend_secret ) == ROCKETNET_STATUS_OK );
-    check( rocketnet_generate_server_keypair( world->server_public, world->server_secret ) == ROCKETNET_STATUS_OK );
+    memcpy( world->server_key, seed, sizeof( world->server_key ) );
 
     rocketnet_server_config_t config;
     check( rocketnet_server_default_config( &config ) == ROCKETNET_STATUS_OK );
@@ -94,12 +90,11 @@ static void no_worker_server_create( no_worker_world_t * world, int max_clients 
     rocketnet_test_loopback_hub_clients( max_clients );
     config.loopback_hub = rocketnet_test_loopback_hub();
     no_worker_message_config( &config, NULL );
-    memcpy( config.backend_public_key, world->backend_public, sizeof( config.backend_public_key ) );
+    memcpy( config.server_key, world->server_key, sizeof( config.server_key ) );
 
     enum rocketnet_status_t status = ROCKETNET_STATUS_OK;
     world->server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &config, &status );
     check( world->server != NULL && status == ROCKETNET_STATUS_OK );
-    rocketnet_server_public_key( world->server, world->server_public );
     check( rocketnet_server_start( world->server ) == ROCKETNET_STATUS_OK );
 }
 
@@ -152,7 +147,7 @@ static void no_worker_connect_all( no_worker_world_t * world )
     {
         uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
         char token_string[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
-        check( rocketnet_write_production_connect_token( world->backend_secret, world->server_public,
+        check( rocketnet_write_production_connect_token( world->server_key,
                                                          NO_WORKER_PROTOCOL, addresses, 1, 0x7000 + (uint64_t) i, 1000, 1ULL << 40, 300, NULL,
                                                          token, sizeof( token ) ) == ROCKETNET_STATUS_OK );
         check( rocketnet_base64_encode_data( token, sizeof( token ), token_string, sizeof( token_string ) ) ==

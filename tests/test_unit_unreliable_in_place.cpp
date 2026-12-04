@@ -1149,16 +1149,15 @@ static enum rocketnet_status_t ip_write_connect_token( const char * server_addre
         return ROCKETNET_STATUS_INVALID_ADDRESS;
     }
 
-    struct rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields.create_timestamp = current_timestamp;
-    signed_fields.expire_timestamp = current_timestamp + ROCKETNET_DEV_CONNECT_TOKEN_EXPIRE_SECONDS;
-    signed_fields.timeout_seconds = ROCKETNET_DEV_CONNECT_TOKEN_TIMEOUT_SECONDS;
-    memcpy( signed_fields.server_public_key, rocketnet_test_server_public_key, 32 );
-    signed_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
-    uint8_t * p = signed_fields.ipv4_address;
+    struct rocketnet_connect_data_t token_fields;
+    memset( &token_fields, 0, sizeof( token_fields ) );
+    token_fields.version = ROCKETNET_WIRE_VERSION;
+    token_fields.protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields.create_timestamp = current_timestamp;
+    token_fields.expire_timestamp = current_timestamp + ROCKETNET_DEV_CONNECT_TOKEN_EXPIRE_SECONDS;
+    token_fields.timeout_seconds = ROCKETNET_DEV_CONNECT_TOKEN_TIMEOUT_SECONDS;
+    token_fields.address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    uint8_t * p = token_fields.ipv4_address;
     rocketnet_write_bytes( &p, server_address.data.ipv4, 4 );
     rocketnet_write_uint16( &p, server_address.port );
 
@@ -1172,7 +1171,7 @@ static enum rocketnet_status_t ip_write_connect_token( const char * server_addre
         private_fields.server_to_client_key[i] = (uint8_t) ( 0x75 + i );
     }
 
-    return rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, connect_token ) ? ROCKETNET_STATUS_OK : ROCKETNET_STATUS_CRYPTO_INIT_FAILED;
+    return rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, connect_token ) ? ROCKETNET_STATUS_OK : ROCKETNET_STATUS_CRYPTO_INIT_FAILED;
 }
 
 static void test_unreliable_fit_in_place_every_transport()

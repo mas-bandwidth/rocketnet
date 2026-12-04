@@ -18,8 +18,8 @@
 #include "rocketnet_test_seams.h"
 
 // The encryption mapping table: the server's per-address record of derived
-// keys and handshake state, created only for a request that carried a valid
-// backend signature. Expected constant time by address: a flat open-addressed
+// keys and handshake state, created only for a request whose connect token
+// opened under the server key. Expected constant time by address: a flat open-addressed
 // index under a per-run SipHash of the canonical address bytes points to
 // generation-tagged fixed slots. Every probe validates the full slot handle
 // and full canonical address; a hash or physical index is never identity.
@@ -110,7 +110,7 @@ void rocketnet_encryption_map_destroy( struct rocketnet_encryption_map_t * map )
 int rocketnet_encryption_map_find( const struct rocketnet_encryption_map_t * map, const struct rocketnet_address_t * address );
 
 // 1 when no free mapping slot remains. A full map is refused on the request
-// path before any signature, seal or keypair work.
+// path before any token open or keypair work.
 
 int rocketnet_encryption_map_full( const struct rocketnet_encryption_map_t * map );
 

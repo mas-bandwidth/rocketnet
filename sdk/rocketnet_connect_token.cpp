@@ -17,26 +17,22 @@ void rocketnet_write_connect_token_private( const struct rocketnet_connect_token
 {
     uint8_t * p = buffer;
     rocketnet_write_uint64( &p, input->client_id );
-    rocketnet_write_uint64( &p, input->protocol_id );
-    rocketnet_write_uint64( &p, input->expire_timestamp );
     rocketnet_write_bytes( &p, input->client_to_server_key, ROCKETNET_KEY_BYTES );
     rocketnet_write_bytes( &p, input->server_to_client_key, ROCKETNET_KEY_BYTES );
     rocketnet_write_bytes( &p, input->user_data, ROCKETNET_USER_DATA_BYTES );
-    rocketnet_write_zero_bytes( &p, ROCKETNET_PRIVATE_BLOCK_BYTES - (int) ( p - buffer ) );
+    rocketnet_assert( p - buffer == ROCKETNET_PRIVATE_BLOCK_BYTES );
 }
 
 void rocketnet_read_connect_token_private( struct rocketnet_connect_token_private_t * output, const uint8_t * buffer )
 {
     const uint8_t * p = buffer;
     output->client_id = rocketnet_read_uint64( &p );
-    output->protocol_id = rocketnet_read_uint64( &p );
-    output->expire_timestamp = rocketnet_read_uint64( &p );
     rocketnet_read_bytes( &p, output->client_to_server_key, ROCKETNET_KEY_BYTES );
     rocketnet_read_bytes( &p, output->server_to_client_key, ROCKETNET_KEY_BYTES );
     rocketnet_read_bytes( &p, output->user_data, ROCKETNET_USER_DATA_BYTES );
 }
 
-void rocketnet_write_signed_connect_data( const struct rocketnet_signed_connect_data_t * input, uint8_t * buffer )
+void rocketnet_write_connect_data( const struct rocketnet_connect_data_t * input, uint8_t * buffer )
 {
     uint8_t * p = buffer;
     rocketnet_write_uint32( &p, input->version );
@@ -47,12 +43,14 @@ void rocketnet_write_signed_connect_data( const struct rocketnet_signed_connect_
     rocketnet_write_uint8( &p, input->address_flags );
     rocketnet_write_bytes( &p, input->ipv4_address, 6 );
     rocketnet_write_bytes( &p, input->ipv6_address, 18 );
-    rocketnet_write_bytes( &p, input->server_public_key, ROCKETNET_KEY_BYTES );
+    rocketnet_write_zero_bytes( &p, ROCKETNET_CONNECT_DATA_PAD_BYTES );
+    rocketnet_write_bytes( &p, input->server_key_id, ROCKETNET_SERVER_KEY_ID_BYTES );
+    rocketnet_write_bytes( &p, input->token_nonce, ROCKETNET_TOKEN_NONCE_BYTES );
     rocketnet_write_bytes( &p, input->sealed_private_block, ROCKETNET_SEALED_BLOCK_BYTES );
-    rocketnet_write_zero_bytes( &p, ROCKETNET_SIGNED_CONNECT_DATA_BYTES - (int) ( p - buffer ) );
+    rocketnet_assert( p - buffer == ROCKETNET_CONNECT_DATA_BYTES );
 }
 
-void rocketnet_read_signed_connect_data( struct rocketnet_signed_connect_data_t * output, const uint8_t * buffer )
+void rocketnet_read_connect_data( struct rocketnet_connect_data_t * output, const uint8_t * buffer )
 {
     const uint8_t * p = buffer;
     output->version = rocketnet_read_uint32( &p );
@@ -63,172 +61,179 @@ void rocketnet_read_signed_connect_data( struct rocketnet_signed_connect_data_t 
     output->address_flags = rocketnet_read_uint8( &p );
     rocketnet_read_bytes( &p, output->ipv4_address, 6 );
     rocketnet_read_bytes( &p, output->ipv6_address, 18 );
-    rocketnet_read_bytes( &p, output->server_public_key, ROCKETNET_KEY_BYTES );
+    p += ROCKETNET_CONNECT_DATA_PAD_BYTES;
+    rocketnet_read_bytes( &p, output->server_key_id, ROCKETNET_SERVER_KEY_ID_BYTES );
+    rocketnet_read_bytes( &p, output->token_nonce, ROCKETNET_TOKEN_NONCE_BYTES );
     rocketnet_read_bytes( &p, output->sealed_private_block, ROCKETNET_SEALED_BLOCK_BYTES );
 }
 
-bool rocketnet_signed_connect_data_names_port_zero( const struct rocketnet_signed_connect_data_t * signed_fields )
+bool rocketnet_connect_data_pad_is_zero( const uint8_t * connect_data )
 {
-    rocketnet_assert( signed_fields );
+    rocketnet_assert( connect_data );
+
+    uint8_t any = 0;
+    for ( int i = 0; i < ROCKETNET_CONNECT_DATA_PAD_BYTES; i++ )
+    {
+        any |= connect_data[ROCKETNET_CONNECT_DATA_OFFSET_PAD + i];
+    }
+    return any == 0;
+}
+
+bool rocketnet_connect_data_version_is_current( const uint8_t * connect_data )
+{
+    // t6.4 check 1 (proofs/tla/RNConnectToken.tla Admits, the ver conjunct: a token of
+    // an earlier version is a Refuse, whatever its seal): the version field is
+    // this wire version. A version 2 token is refused here, before any other
+    // field is read.
+
+    rocketnet_assert( connect_data );
+
+    const uint8_t * p = connect_data + ROCKETNET_CONNECT_DATA_OFFSET_VERSION;
+    return rocketnet_read_uint32( &p ) == ROCKETNET_WIRE_VERSION;
+}
+
+bool rocketnet_connect_data_names_server_key( const uint8_t * connect_data, const uint8_t * server_key_id )
+{
+    // t6.4 check 3 (proofs/tla/RNConnectToken.tla Admits, the kid conjunct: another
+    // server's key id is a Refuse): the token's server key id is this
+    // server's. A plain memcmp, not sodium_memcmp: the key id is public (it is
+    // in every token minted for this server, and is a hash of the key) and
+    // the other operand is the sender's own bytes, so an early exit leaks
+    // nothing. Not authorization: the open is.
+
+    rocketnet_assert( connect_data );
+    rocketnet_assert( server_key_id );
+
+    return memcmp( connect_data + ROCKETNET_CONNECT_DATA_OFFSET_SERVER_KEY_ID, server_key_id, ROCKETNET_SERVER_KEY_ID_BYTES ) == 0;
+}
+
+bool rocketnet_connect_data_names_port_zero( const struct rocketnet_connect_data_t * fields )
+{
+    rocketnet_assert( fields );
 
     // each port is the address's last two bytes, little-endian
 
-    const bool ipv4_port_zero = signed_fields->ipv4_address[4] == 0 && signed_fields->ipv4_address[5] == 0;
-    const bool ipv6_port_zero = signed_fields->ipv6_address[16] == 0 && signed_fields->ipv6_address[17] == 0;
+    const bool ipv4_port_zero = fields->ipv4_address[4] == 0 && fields->ipv4_address[5] == 0;
+    const bool ipv6_port_zero = fields->ipv6_address[16] == 0 && fields->ipv6_address[17] == 0;
 
-    return ( ( signed_fields->address_flags & ROCKETNET_ADDRESS_FLAG_IPV4 ) != 0 && ipv4_port_zero ) ||
-           ( ( signed_fields->address_flags & ROCKETNET_ADDRESS_FLAG_IPV6 ) != 0 && ipv6_port_zero );
+    return ( ( fields->address_flags & ROCKETNET_ADDRESS_FLAG_IPV4 ) != 0 && ipv4_port_zero ) ||
+           ( ( fields->address_flags & ROCKETNET_ADDRESS_FLAG_IPV6 ) != 0 && ipv6_port_zero );
 }
 
-#if ROCKETNET_DEV
+// t6.6 labels, from the t3 table: 8 ASCII bytes each, no terminator hashed
+ROCKETNET_STATIC_ASSERT( sizeof( ROCKETNET_SERVER_KEY_DERIVATION_LABEL ) == ROCKETNET_SERVER_KEY_LABEL_BYTES + 1, "the derivation label is 8 bytes" );
+ROCKETNET_STATIC_ASSERT( sizeof( ROCKETNET_SERVER_KEY_ID_LABEL ) == ROCKETNET_SERVER_KEY_LABEL_BYTES + 1, "the key id label is 8 bytes" );
 
-static int rocketnet_box_seal_with_ephemeral( uint8_t * c, const uint8_t * m, unsigned long long mlen,
-                                              const uint8_t * pk, const uint8_t * esk )
+void rocketnet_server_key_id( uint8_t * server_key_id, const uint8_t * server_key )
 {
-    // crypto_box_seal's construction with the ephemeral secret supplied rather than
-    // drawn: the test-only deterministic writer's seal, and nothing else's. Output
-    // is epk || crypto_box_easy(m), crypto_box_SEALBYTES longer than m. 0 on
-    // success, as libsodium returns.
+    // t6.6 rule 3: the first 8 bytes of unkeyed BLAKE2b-256 over "RKTNKYID" || server key
 
-    int result = -1;
-    uint8_t epk[crypto_box_PUBLICKEYBYTES];
-    uint8_t nonce[crypto_box_NONCEBYTES];
+    uint8_t hash[32];
     crypto_generichash_state state;
-
-    if ( crypto_scalarmult_base( epk, esk ) != 0 )
-    {
-        goto out;
-    }
-
-    if ( crypto_generichash_init( &state, NULL, 0, crypto_box_NONCEBYTES ) != 0 ||
-         crypto_generichash_update( &state, epk, crypto_box_PUBLICKEYBYTES ) != 0 ||
-         crypto_generichash_update( &state, pk, crypto_box_PUBLICKEYBYTES ) != 0 ||
-         crypto_generichash_final( &state, nonce, crypto_box_NONCEBYTES ) != 0 )
-    {
-        goto out;
-    }
-
-    if ( crypto_box_easy( c + crypto_box_PUBLICKEYBYTES, m, mlen, nonce, pk, esk ) != 0 )
-    {
-        goto out;
-    }
-
-    memcpy( c, epk, crypto_box_PUBLICKEYBYTES );
-    result = 0;
-
-out:
-    sodium_memzero( nonce, sizeof( nonce ) );
+    crypto_generichash_init( &state, NULL, 0, sizeof( hash ) );
+    crypto_generichash_update( &state, (const uint8_t *) ROCKETNET_SERVER_KEY_ID_LABEL, ROCKETNET_SERVER_KEY_LABEL_BYTES );
+    crypto_generichash_update( &state, server_key, ROCKETNET_TOKEN_SERVER_KEY_BYTES );
+    crypto_generichash_final( &state, hash, sizeof( hash ) );
+    memcpy( server_key_id, hash, ROCKETNET_SERVER_KEY_ID_BYTES );
     sodium_memzero( &state, sizeof( state ) );
-    return result;
 }
 
-#endif // #if ROCKETNET_DEV
+// The associated data of the seal: connect data bytes 0 to 71 (t6.2). The
+// trace check's plant (ROCKETNET_CONNECT_TOKEN_PLANT, built only into
+// tla_trace_plant_connect_token by tests/tla_trace_connect_token.cpp)
+// is the defect MCRNConnectTokenBrokenNoAD.cfg names: the writer seals and the
+// open opens with no associated data, so a public field rewritten after
+// minting still opens.
+#if defined( ROCKETNET_CONNECT_TOKEN_PLANT )
+#define ROCKETNET_TOKEN_SEAL_AD_BYTES 0
+#else  // #if defined( ROCKETNET_CONNECT_TOKEN_PLANT )
+#define ROCKETNET_TOKEN_SEAL_AD_BYTES ROCKETNET_TOKEN_AD_BYTES
+#endif // #if defined( ROCKETNET_CONNECT_TOKEN_PLANT )
 
-static int rocketnet_write_connect_token_sealed( const struct rocketnet_signed_connect_data_t * signed_fields,
-                                                 const struct rocketnet_connect_token_private_t * private_fields,
-                                                 const uint8_t * backend_secret_key,
-                                                 const uint8_t * ephemeral_secret_key,
-                                                 uint8_t * token )
+static int rocketnet_write_connect_token_with_nonce( const struct rocketnet_connect_data_t * fields,
+                                                     const struct rocketnet_connect_token_private_t * private_fields,
+                                                     const uint8_t * server_key,
+                                                     const uint8_t * token_nonce,
+                                                     uint8_t * token )
 {
-    // the one writer behind both entry points: ephemeral_secret_key NULL seals
-    // with crypto_box_seal's fresh ephemeral key (production); non-NULL seals
-    // with that key (the test-only vectors, ROCKETNET_DEV only)
+    // the one writer behind both entry points (proofs/tla/RNConnectToken.tla Mint): the
+    // connect data with the key id of server_key and the given nonce, then the
+    // private block sealed in place under server_key with bytes 0 to 71 as
+    // associated data, then the clear keys
 
     int result = 0;
-    uint8_t * p = NULL;
 
-    // the inner protocol id and expire are the signed ones, by construction
-
-    struct rocketnet_connect_token_private_t private_data = *private_fields;
-    private_data.protocol_id = signed_fields->protocol_id;
-    private_data.expire_timestamp = signed_fields->expire_timestamp;
+    struct rocketnet_connect_data_t connect_data = *fields;
+    rocketnet_server_key_id( connect_data.server_key_id, server_key );
+    memcpy( connect_data.token_nonce, token_nonce, ROCKETNET_TOKEN_NONCE_BYTES );
+    memset( connect_data.sealed_private_block, 0, sizeof( connect_data.sealed_private_block ) );
+    rocketnet_write_connect_data( &connect_data, token );
 
     uint8_t private_block[ROCKETNET_PRIVATE_BLOCK_BYTES];
-    rocketnet_write_connect_token_private( &private_data, private_block );
+    rocketnet_write_connect_token_private( private_fields, private_block );
 
-    struct rocketnet_signed_connect_data_t signed_data = *signed_fields;
-#if ROCKETNET_DEV
-    if ( ephemeral_secret_key == NULL )
-    {
-        if ( crypto_box_seal( signed_data.sealed_private_block, private_block, ROCKETNET_PRIVATE_BLOCK_BYTES, signed_data.server_public_key ) != 0 )
-        {
-            goto out;
-        }
-    }
-    else
-    {
-        if ( rocketnet_box_seal_with_ephemeral( signed_data.sealed_private_block, private_block, ROCKETNET_PRIVATE_BLOCK_BYTES,
-                                                signed_data.server_public_key, ephemeral_secret_key ) != 0 )
-        {
-            goto out;
-        }
-    }
-#else // #if ROCKETNET_DEV
-    (void) ephemeral_secret_key;
-
-    if ( crypto_box_seal( signed_data.sealed_private_block, private_block, ROCKETNET_PRIVATE_BLOCK_BYTES, signed_data.server_public_key ) != 0 )
-    {
-        goto out;
-    }
-#endif // #if ROCKETNET_DEV
-
-    p = token;
-    rocketnet_write_signed_connect_data( &signed_data, p );
-    p += ROCKETNET_SIGNED_CONNECT_DATA_BYTES;
-
-    uint8_t signature[ROCKETNET_SIGNATURE_BYTES];
-    if ( crypto_sign_detached( signature, NULL, token, ROCKETNET_SIGNED_CONNECT_DATA_BYTES, backend_secret_key ) != 0 )
+    unsigned long long sealed_bytes = 0;
+    if ( crypto_aead_xchacha20poly1305_ietf_encrypt( token + ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK, &sealed_bytes,
+                                                     private_block, ROCKETNET_PRIVATE_BLOCK_BYTES,
+                                                     token, ROCKETNET_TOKEN_SEAL_AD_BYTES,
+                                                     NULL, token_nonce, server_key ) != 0 ||
+         sealed_bytes != ROCKETNET_SEALED_BLOCK_BYTES )
     {
         goto out;
     }
 
-    rocketnet_write_bytes( &p, signature, ROCKETNET_SIGNATURE_BYTES );
-    rocketnet_write_bytes( &p, private_data.client_to_server_key, ROCKETNET_KEY_BYTES );
-    rocketnet_write_bytes( &p, private_data.server_to_client_key, ROCKETNET_KEY_BYTES );
-    rocketnet_write_zero_bytes( &p, ROCKETNET_CONNECT_TOKEN_BYTES - (int) ( p - token ) );
+    {
+        uint8_t * p = token + ROCKETNET_CONNECT_DATA_BYTES;
+        rocketnet_write_bytes( &p, private_fields->client_to_server_key, ROCKETNET_KEY_BYTES );
+        rocketnet_write_bytes( &p, private_fields->server_to_client_key, ROCKETNET_KEY_BYTES );
+        rocketnet_assert( p - token == ROCKETNET_CONNECT_TOKEN_BYTES );
+    }
 
     result = 1;
 
 out:
-    // the wipe runs on every path out, including the two goto out paths, and
-    // nothing outside this call observes either buffer
+    // the wipe runs on every path out, and nothing outside this call observes
+    // the staging
 
     sodium_memzero( private_block, sizeof( private_block ) );
-    sodium_memzero( &private_data, sizeof( private_data ) );
     return result;
 }
 
-int rocketnet_write_connect_token( const struct rocketnet_signed_connect_data_t * signed_fields,
+int rocketnet_write_connect_token( const struct rocketnet_connect_data_t * fields,
                                    const struct rocketnet_connect_token_private_t * private_fields,
-                                   const uint8_t * backend_secret_key,
+                                   const uint8_t * server_key,
                                    uint8_t * token )
 {
-    return rocketnet_write_connect_token_sealed( signed_fields, private_fields, backend_secret_key, NULL, token );
+    // t6.5 rule 3: a fresh nonce from a cryptographically secure source for every token
+
+    uint8_t token_nonce[ROCKETNET_TOKEN_NONCE_BYTES];
+    randombytes_buf( token_nonce, sizeof( token_nonce ) );
+    return rocketnet_write_connect_token_with_nonce( fields, private_fields, server_key, token_nonce, token );
 }
 
 #if ROCKETNET_DEV
 
-int rocketnet_write_connect_token_deterministic( const struct rocketnet_signed_connect_data_t * signed_fields,
+int rocketnet_write_connect_token_deterministic( const struct rocketnet_connect_data_t * fields,
                                                  const struct rocketnet_connect_token_private_t * private_fields,
-                                                 const uint8_t * backend_secret_key,
-                                                 const uint8_t * ephemeral_secret_key,
+                                                 const uint8_t * server_key,
+                                                 const uint8_t * token_nonce,
                                                  uint8_t * token )
 {
-    // TEST-ONLY: exists for standard/vectors/connect_token_v2.json; see the header
+    // TEST-ONLY: exists for standard/vectors/connect_token_v3.json; see the header
 
-    if ( ephemeral_secret_key == NULL )
+    if ( token_nonce == NULL )
     {
         return 0;
     }
 
-    return rocketnet_write_connect_token_sealed( signed_fields, private_fields, backend_secret_key, ephemeral_secret_key, token );
+    return rocketnet_write_connect_token_with_nonce( fields, private_fields, server_key, token_nonce, token );
 }
 
 #endif // #if ROCKETNET_DEV
 
-enum rocketnet_status_t rocketnet_generate_backend_keypair( uint8_t * public_key, uint8_t * secret_key )
+enum rocketnet_status_t rocketnet_generate_key( uint8_t * key )
 {
-    if ( !rocketnet_api_null_guard( public_key ) || !rocketnet_api_null_guard( secret_key ) )
+    if ( !rocketnet_api_null_guard( key ) )
     {
         return ROCKETNET_STATUS_INVALID_ARGUMENT;
     }
@@ -238,15 +243,20 @@ enum rocketnet_status_t rocketnet_generate_backend_keypair( uint8_t * public_key
         return ROCKETNET_STATUS_CRYPTO_INIT_FAILED;
     }
 
-    const int result = crypto_sign_keypair( public_key, secret_key );
+    randombytes_buf( key, ROCKETNET_SERVER_KEY_BYTES );
     rocketnet_crypto_release();
 
-    return result == 0 ? ROCKETNET_STATUS_OK : ROCKETNET_STATUS_CRYPTO_INIT_FAILED;
+    return ROCKETNET_STATUS_OK;
 }
 
-enum rocketnet_status_t rocketnet_generate_backend_keypair_from_seed( const uint8_t * seed, uint8_t * public_key, uint8_t * secret_key )
+enum rocketnet_status_t rocketnet_derive_server_key( const uint8_t * master_key, const uint8_t * server_id, int server_id_bytes, uint8_t * server_key )
 {
-    if ( !rocketnet_api_null_guard( seed ) || !rocketnet_api_null_guard( public_key ) || !rocketnet_api_null_guard( secret_key ) )
+    if ( !rocketnet_api_null_guard( master_key ) || !rocketnet_api_null_guard( server_id ) || !rocketnet_api_null_guard( server_key ) )
+    {
+        return ROCKETNET_STATUS_INVALID_ARGUMENT;
+    }
+
+    if ( server_id_bytes < 1 || server_id_bytes > ROCKETNET_SERVER_ID_MAX_BYTES )
     {
         return ROCKETNET_STATUS_INVALID_ARGUMENT;
     }
@@ -256,32 +266,26 @@ enum rocketnet_status_t rocketnet_generate_backend_keypair_from_seed( const uint
         return ROCKETNET_STATUS_CRYPTO_INIT_FAILED;
     }
 
-    const int result = crypto_sign_seed_keypair( public_key, secret_key, seed );
+    // t6.6 form 1: BLAKE2b-256 keyed by the master key over "RKTNSKEY" || server id
+
+    crypto_generichash_state state;
+    int result = crypto_generichash_init( &state, master_key, ROCKETNET_MASTER_KEY_BYTES, ROCKETNET_SERVER_KEY_BYTES );
+    result |= crypto_generichash_update( &state, (const uint8_t *) ROCKETNET_SERVER_KEY_DERIVATION_LABEL, ROCKETNET_SERVER_KEY_LABEL_BYTES );
+    result |= crypto_generichash_update( &state, server_id, (unsigned long long) server_id_bytes );
+    result |= crypto_generichash_final( &state, server_key, ROCKETNET_SERVER_KEY_BYTES );
+    sodium_memzero( &state, sizeof( state ) );
     rocketnet_crypto_release();
 
-    return result == 0 ? ROCKETNET_STATUS_OK : ROCKETNET_STATUS_CRYPTO_INIT_FAILED;
-}
-
-enum rocketnet_status_t rocketnet_generate_server_keypair( uint8_t * public_key, uint8_t * secret_key )
-{
-    if ( !rocketnet_api_null_guard( public_key ) || !rocketnet_api_null_guard( secret_key ) )
+    if ( result != 0 )
     {
-        return ROCKETNET_STATUS_INVALID_ARGUMENT;
-    }
-
-    if ( !rocketnet_crypto_acquire() )
-    {
+        sodium_memzero( server_key, ROCKETNET_SERVER_KEY_BYTES );
         return ROCKETNET_STATUS_CRYPTO_INIT_FAILED;
     }
 
-    const int result = crypto_box_keypair( public_key, secret_key );
-    rocketnet_crypto_release();
-
-    return result == 0 ? ROCKETNET_STATUS_OK : ROCKETNET_STATUS_CRYPTO_INIT_FAILED;
+    return ROCKETNET_STATUS_OK;
 }
 
-enum rocketnet_status_t rocketnet_write_production_connect_token( const uint8_t * backend_secret_key,
-                                                                  const uint8_t * server_public_key,
+enum rocketnet_status_t rocketnet_write_production_connect_token( const uint8_t * server_key,
                                                                   uint64_t protocol_id,
                                                                   const char * const * server_address_strings,
                                                                   int server_address_count,
@@ -293,8 +297,7 @@ enum rocketnet_status_t rocketnet_write_production_connect_token( const uint8_t 
                                                                   uint8_t * connect_token,
                                                                   size_t connect_token_bytes )
 {
-    if ( !rocketnet_api_null_guard( backend_secret_key ) ||
-         !rocketnet_api_null_guard( server_public_key ) ||
+    if ( !rocketnet_api_null_guard( server_key ) ||
          !rocketnet_api_null_guard( server_address_strings ) ||
          !rocketnet_api_null_guard( connect_token ) )
     {
@@ -324,14 +327,13 @@ enum rocketnet_status_t rocketnet_write_production_connect_token( const uint8_t 
         return ROCKETNET_STATUS_INVALID_ARGUMENT;
     }
 
-    struct rocketnet_signed_connect_data_t signed_fields;
-    memset( &signed_fields, 0, sizeof( signed_fields ) );
-    signed_fields.version = ROCKETNET_WIRE_VERSION;
-    signed_fields.protocol_id = protocol_id;
-    signed_fields.create_timestamp = create_timestamp;
-    signed_fields.expire_timestamp = expire_timestamp;
-    signed_fields.timeout_seconds = timeout_seconds;
-    memcpy( signed_fields.server_public_key, server_public_key, ROCKETNET_KEY_BYTES );
+    struct rocketnet_connect_data_t fields;
+    memset( &fields, 0, sizeof( fields ) );
+    fields.version = ROCKETNET_WIRE_VERSION;
+    fields.protocol_id = protocol_id;
+    fields.create_timestamp = create_timestamp;
+    fields.expire_timestamp = expire_timestamp;
+    fields.timeout_seconds = timeout_seconds;
 
     for ( int i = 0; i < server_address_count; i++ )
     {
@@ -357,25 +359,25 @@ enum rocketnet_status_t rocketnet_write_production_connect_token( const uint8_t 
         uint8_t * p;
         if ( address.type == ROCKETNET_ADDRESS_IPV4 )
         {
-            if ( signed_fields.address_flags & ROCKETNET_ADDRESS_FLAG_IPV4 )
+            if ( fields.address_flags & ROCKETNET_ADDRESS_FLAG_IPV4 )
             {
                 return ROCKETNET_STATUS_INVALID_ARGUMENT;
             }
 
-            signed_fields.address_flags |= ROCKETNET_ADDRESS_FLAG_IPV4;
-            p = signed_fields.ipv4_address;
+            fields.address_flags |= ROCKETNET_ADDRESS_FLAG_IPV4;
+            p = fields.ipv4_address;
             rocketnet_write_bytes( &p, address.data.ipv4, 4 );
             rocketnet_write_uint16( &p, address.port );
         }
         else if ( address.type == ROCKETNET_ADDRESS_IPV6 )
         {
-            if ( signed_fields.address_flags & ROCKETNET_ADDRESS_FLAG_IPV6 )
+            if ( fields.address_flags & ROCKETNET_ADDRESS_FLAG_IPV6 )
             {
                 return ROCKETNET_STATUS_INVALID_ARGUMENT;
             }
 
-            signed_fields.address_flags |= ROCKETNET_ADDRESS_FLAG_IPV6;
-            p = signed_fields.ipv6_address;
+            fields.address_flags |= ROCKETNET_ADDRESS_FLAG_IPV6;
+            p = fields.ipv6_address;
 
             for ( int j = 0; j < 8; j++ )
             {
@@ -406,8 +408,8 @@ enum rocketnet_status_t rocketnet_write_production_connect_token( const uint8_t 
         memcpy( private_fields.user_data, user_data, ROCKETNET_USER_DATA_BYTES );
     }
 
-    // crypto_box_seal draws its ephemeral keypair, so the hold covers it
-    const int result = rocketnet_write_connect_token( &signed_fields, &private_fields, backend_secret_key, connect_token );
+    // the writer draws the token nonce, so the hold covers it
+    const int result = rocketnet_write_connect_token( &fields, &private_fields, server_key, connect_token );
     rocketnet_crypto_release();
 
     sodium_memzero( &private_fields, sizeof( private_fields ) );
@@ -418,26 +420,16 @@ enum rocketnet_status_t rocketnet_write_production_connect_token( const uint8_t 
 void rocketnet_read_connect_token( struct rocketnet_connect_token_t * output, const uint8_t * token )
 {
     const uint8_t * p = token;
-    rocketnet_read_bytes( &p, output->signed_connect_data, ROCKETNET_SIGNED_CONNECT_DATA_BYTES );
-    rocketnet_read_bytes( &p, output->signature, ROCKETNET_SIGNATURE_BYTES );
+    rocketnet_read_bytes( &p, output->connect_data, ROCKETNET_CONNECT_DATA_BYTES );
     rocketnet_read_bytes( &p, output->client_to_server_key, ROCKETNET_KEY_BYTES );
     rocketnet_read_bytes( &p, output->server_to_client_key, ROCKETNET_KEY_BYTES );
 }
 
-int rocketnet_verify_signed_connect_data( const uint8_t * signed_connect_data,
-                                          const uint8_t * signature,
-                                          const uint8_t * backend_public_key )
-{
-    ROCKETNET_CRYPTO_TALLY( signature_verify );
-    return crypto_sign_verify_detached( signature, signed_connect_data, ROCKETNET_SIGNED_CONNECT_DATA_BYTES, backend_public_key ) == 0;
-}
-
 // The private block seam, compiled into the unit suite's hook library only
-// (ROCKETNET_DEV): rocketnet_open_connect_token_private
-// hands its private block staging to the hook as it enters (at_exit 0, so a
-// unit case can plant a canary in it) and on each of its three exits (at_exit
-// 1, so the case reads what the staging still holds)
-// (test_unit_secrets_wiped.cpp).
+// (ROCKETNET_DEV): rocketnet_open_connect_token hands its private block
+// staging to the hook as it enters (at_exit 0, so a unit case can plant a
+// canary in it) and on each of its exits (at_exit 1, so the case reads what
+// the staging still holds) (test_unit_secrets_wiped.cpp).
 #if ROCKETNET_DEV
 void ( *rocketnet_token_private_block_hook )( uint8_t * block, int bytes, int at_exit ) = NULL;
 #define ROCKETNET_TOKEN_PRIVATE_BLOCK_SEEN( block, bytes, at_exit ) do { if ( rocketnet_token_private_block_hook ) { rocketnet_token_private_block_hook( block, bytes, at_exit ); } } while ( 0 )
@@ -445,36 +437,31 @@ void ( *rocketnet_token_private_block_hook )( uint8_t * block, int bytes, int at
 #define ROCKETNET_TOKEN_PRIVATE_BLOCK_SEEN( block, bytes, at_exit ) do {} while ( 0 )
 #endif // #if ROCKETNET_DEV
 
-int rocketnet_open_connect_token_private( struct rocketnet_connect_token_private_t * output,
-                                          const uint8_t * signed_connect_data,
-                                          const uint8_t * server_public_key,
-                                          const uint8_t * server_secret_key )
+int rocketnet_open_connect_token( struct rocketnet_connect_token_private_t * output,
+                                  const uint8_t * connect_data,
+                                  const uint8_t * server_key )
 {
+    // t6.4 check 4 (proofs/tla/RNConnectToken.tla Admit, the Opens conjunct): the seal
+    // opens under this server's key, with the token nonce and bytes 0 to 71
+    // of the connect data as associated data. A token for another server, or
+    // one whose public bytes changed after minting, does not open.
+
     uint8_t private_block[ROCKETNET_PRIVATE_BLOCK_BYTES];
     ROCKETNET_TOKEN_PRIVATE_BLOCK_SEEN( private_block, (int) sizeof( private_block ), 0 );
 
-    ROCKETNET_CRYPTO_TALLY( seal_open );
+    ROCKETNET_CRYPTO_TALLY( token_open );
 
-    if ( crypto_box_seal_open( private_block,
-                               signed_connect_data + ROCKETNET_SIGNED_OFFSET_SEALED_BLOCK,
-                               ROCKETNET_SEALED_BLOCK_BYTES,
-                               server_public_key,
-                               server_secret_key ) != 0 )
+    unsigned long long opened_bytes = 0;
+    if ( crypto_aead_xchacha20poly1305_ietf_decrypt( private_block, &opened_bytes, NULL,
+                                                     connect_data + ROCKETNET_CONNECT_DATA_OFFSET_SEALED_BLOCK,
+                                                     ROCKETNET_SEALED_BLOCK_BYTES,
+                                                     connect_data, ROCKETNET_TOKEN_SEAL_AD_BYTES,
+                                                     connect_data + ROCKETNET_CONNECT_DATA_OFFSET_NONCE,
+                                                     server_key ) != 0 ||
+         opened_bytes != ROCKETNET_PRIVATE_BLOCK_BYTES )
     {
         // the refused exit wipes the staging as the open exit does
 
-        sodium_memzero( private_block, sizeof( private_block ) );
-        ROCKETNET_TOKEN_PRIVATE_BLOCK_SEEN( private_block, (int) sizeof( private_block ), 1 );
-        return 0;
-    }
-
-    // the block opened, but its zero pad (TRANSPORT.md t1 rule 3, t6.1) is not
-    // zero: refused before any field is read, with the staging wiped
-
-    const int pad_offset = 3 * 8 + 2 * ROCKETNET_KEY_BYTES + ROCKETNET_USER_DATA_BYTES;
-
-    if ( sodium_is_zero( private_block + pad_offset, (size_t) ( ROCKETNET_PRIVATE_BLOCK_BYTES - pad_offset ) ) == 0 )
-    {
         sodium_memzero( private_block, sizeof( private_block ) );
         ROCKETNET_TOKEN_PRIVATE_BLOCK_SEEN( private_block, (int) sizeof( private_block ), 1 );
         return 0;
@@ -487,58 +474,33 @@ int rocketnet_open_connect_token_private( struct rocketnet_connect_token_private
     return 1;
 }
 
-int rocketnet_connect_token_private_consistent( const struct rocketnet_connect_token_private_t * private_fields,
-                                                const uint8_t * signed_connect_data )
-{
-    const uint8_t * p = signed_connect_data + ROCKETNET_SIGNED_OFFSET_PROTOCOL_ID;
-    uint64_t signed_protocol_id = rocketnet_read_uint64( &p );
-
-    p = signed_connect_data + ROCKETNET_SIGNED_OFFSET_EXPIRE;
-    uint64_t signed_expire = rocketnet_read_uint64( &p );
-
-    return private_fields->protocol_id == signed_protocol_id && private_fields->expire_timestamp == signed_expire;
-}
-
-void rocketnet_connect_token_identifier( uint8_t * identifier, const uint8_t * signed_connect_data )
+void rocketnet_connect_token_identifier( uint8_t * identifier, const uint8_t * connect_data )
 {
     crypto_generichash( identifier, ROCKETNET_TOKEN_IDENTIFIER_BYTES,
-                        signed_connect_data, ROCKETNET_SIGNED_CONNECT_DATA_BYTES,
+                        connect_data, ROCKETNET_CONNECT_DATA_BYTES,
                         NULL, 0 );
 }
 
-// the published development keys, from the standard, byte for byte -- the
-// test suite asserts these equal the vector copies, so they cannot drift
+// the published development server key, from the standard (t19.2), byte for
+// byte, and its key id (the t6.server-key-id vector) -- the test suite
+// asserts the key equals the vector copy and the id is its id, so neither
+// can drift
 
-const uint8_t rocketnet_dev_backend_public_key[32] = {
-    0xb0, 0xab, 0x03, 0xb3, 0xe2, 0x6e, 0xf1, 0x7c, 0x72, 0xe3, 0xbd, 0x99,
-    0x29, 0xa5, 0xb4, 0xbf, 0x48, 0xbd, 0xba, 0x50, 0x57, 0x3f, 0x1b, 0x8d,
-    0x08, 0x4a, 0x08, 0xd8, 0x58, 0xbd, 0x24, 0x2c
+const uint8_t rocketnet_dev_server_key_id[ROCKETNET_SERVER_KEY_ID_BYTES] = {
+    0xe7, 0xfc, 0xff, 0xd4, 0x63, 0xbf, 0xf9, 0x25
 };
+
+bool rocketnet_server_key_id_is_dev( const uint8_t * server_key_id )
+{
+    return memcmp( server_key_id, rocketnet_dev_server_key_id, ROCKETNET_SERVER_KEY_ID_BYTES ) == 0;
+}
 
 #if ROCKETNET_DEV
-const uint8_t rocketnet_dev_backend_secret_key[64] = {
-    0x75, 0x29, 0x02, 0x15, 0xe1, 0xff, 0x4d, 0xf2, 0x09, 0x92, 0x57, 0x8a,
-    0x22, 0x3c, 0x7c, 0xd4, 0x63, 0xb9, 0xa2, 0x7c, 0xf8, 0x3a, 0xa7, 0x1c,
-    0x7a, 0x16, 0x93, 0x1c, 0x01, 0x9b, 0x7c, 0x30, 0xb0, 0xab, 0x03, 0xb3,
-    0xe2, 0x6e, 0xf1, 0x7c, 0x72, 0xe3, 0xbd, 0x99, 0x29, 0xa5, 0xb4, 0xbf,
-    0x48, 0xbd, 0xba, 0x50, 0x57, 0x3f, 0x1b, 0x8d, 0x08, 0x4a, 0x08, 0xd8,
-    0x58, 0xbd, 0x24, 0x2c
+const uint8_t rocketnet_dev_server_key[ROCKETNET_TOKEN_SERVER_KEY_BYTES] = {
+    0xd7, 0x80, 0x35, 0x84, 0xca, 0x62, 0x86, 0x1b, 0x1f, 0x23, 0x22, 0x1b,
+    0xc1, 0xc0, 0xac, 0xde, 0xb0, 0x48, 0x17, 0x51, 0x11, 0xea, 0x1b, 0xda,
+    0x15, 0x4f, 0x74, 0x8e, 0x65, 0x08, 0x4e, 0x80
 };
-#endif // #if ROCKETNET_DEV
-
-const uint8_t rocketnet_dev_server_public_key[32] = {
-    0x3d, 0x24, 0x90, 0x88, 0x9d, 0x37, 0x4c, 0x29, 0x6f, 0xab, 0x1d, 0x57,
-    0x70, 0xcb, 0x71, 0x47, 0x6a, 0x06, 0xf7, 0x4e, 0xf2, 0xf2, 0x54, 0x0c,
-    0xf2, 0x21, 0x5f, 0x76, 0x14, 0xf4, 0x80, 0x1c
-};
-
-#if ROCKETNET_DEV
-const uint8_t rocketnet_dev_server_secret_key[32] = {
-    0x6f, 0xfb, 0x8f, 0x73, 0x37, 0xec, 0x37, 0x76, 0x97, 0xf5, 0x68, 0xde,
-    0x31, 0x18, 0xd8, 0x39, 0x59, 0x56, 0x0b, 0x25, 0x92, 0x8d, 0x22, 0x70,
-    0x7b, 0xa2, 0x29, 0x75, 0x89, 0xd0, 0x8b, 0x97
-};
-
 
 // the development token: the production writer over the published development
 // keys, protocol id, lifetimes and one server address. A token naming port 0
@@ -563,7 +525,7 @@ enum rocketnet_status_t rocketnet_write_test_connect_token( const char * server_
 
     const char * const addresses[1] = { server_address_string };
 
-    return rocketnet_write_production_connect_token( rocketnet_dev_backend_secret_key, rocketnet_dev_server_public_key, ROCKETNET_DEV_PROTOCOL_ID,
+    return rocketnet_write_production_connect_token( rocketnet_dev_server_key, ROCKETNET_DEV_PROTOCOL_ID,
                                                      addresses, 1, client_id,
                                                      current_timestamp, current_timestamp + ROCKETNET_DEV_CONNECT_TOKEN_EXPIRE_SECONDS,
                                                      ROCKETNET_DEV_CONNECT_TOKEN_TIMEOUT_SECONDS, NULL,
@@ -572,7 +534,6 @@ enum rocketnet_status_t rocketnet_write_test_connect_token( const char * server_
 
 enum rocketnet_status_t rocketnet_create_dev_connect_token( const char * server_address_ipv4,
                                                             const char * server_address_ipv6,
-                                                            const uint8_t * server_public_key,
                                                             int expire_seconds,
                                                             int timeout_seconds,
                                                             uint64_t client_id,
@@ -581,20 +542,14 @@ enum rocketnet_status_t rocketnet_create_dev_connect_token( const char * server_
                                                             const uint8_t * user_data,
                                                             char * connect_token )
 {
-    // the public development token: rocketnet_create_connect_token with the
-    // published development backend key
-
-    if ( !rocketnet_api_null_guard( server_public_key ) )
-    {
-        return ROCKETNET_STATUS_INVALID_ARGUMENT;
-    }
+    // the public development token: rocketnet_create_connect_token under the
+    // published development server key
 
     struct rocketnet_connect_token_config_t config;
     rocketnet_connect_token_default_config( &config );
-    memcpy( config.backend_secret_key, rocketnet_dev_backend_secret_key, sizeof( config.backend_secret_key ) );
+    memcpy( config.server_key, rocketnet_dev_server_key, sizeof( config.server_key ) );
     config.server_address_ipv4 = server_address_ipv4;
     config.server_address_ipv6 = server_address_ipv6;
-    memcpy( config.server_public_key, server_public_key, sizeof( config.server_public_key ) );
     config.client_id = client_id;
     config.protocol_id = protocol_id;
     if ( user_data )

@@ -71,24 +71,21 @@ struct rocketnet_handshake_server_t
     struct rocketnet_address_t second_address;
 };
 
-static void rocketnet_handshake_fill_vector_fields( struct rocketnet_signed_connect_data_t * signed_fields,
+static void rocketnet_handshake_fill_vector_fields( struct rocketnet_connect_data_t * token_fields,
                                                     struct rocketnet_connect_token_private_t * private_fields )
 {
-    memset( signed_fields, 0, sizeof( *signed_fields ) );
-    signed_fields->version = ROCKETNET_WIRE_VERSION;
-    signed_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    signed_fields->create_timestamp = ROCKETNET_TEST_CREATE_TS;
-    signed_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
-    signed_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
-    signed_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
+    memset( token_fields, 0, sizeof( *token_fields ) );
+    token_fields->version = ROCKETNET_WIRE_VERSION;
+    token_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
+    token_fields->create_timestamp = ROCKETNET_TEST_CREATE_TS;
+    token_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
+    token_fields->timeout_seconds = ROCKETNET_TEST_TIMEOUT;
+    token_fields->address_flags = ROCKETNET_ADDRESS_FLAG_IPV4;
     const uint8_t server_address[6] = { 203, 0, 113, 10, 0x40, 0x9c };   // 203.0.113.10:40000
-    memcpy( signed_fields->ipv4_address, server_address, 6 );
-    memcpy( signed_fields->server_public_key, rocketnet_test_server_public_key, 32 );
+    memcpy( token_fields->ipv4_address, server_address, 6 );
 
     memset( private_fields, 0, sizeof( *private_fields ) );
     private_fields->client_id = ROCKETNET_TEST_CLIENT_ID;
-    private_fields->protocol_id = ROCKETNET_TEST_PROTOCOL_ID;
-    private_fields->expire_timestamp = ROCKETNET_TEST_EXPIRE_TS;
     memcpy( private_fields->client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields->server_to_client_key, rocketnet_test_token_s2c_key, 32 );
 }
@@ -96,14 +93,14 @@ static void rocketnet_handshake_fill_vector_fields( struct rocketnet_signed_conn
 static void rocketnet_handshake_mint_token( uint8_t * token_data, uint64_t client_id,
                                             uint64_t create, uint64_t expire, int32_t timeout )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    rocketnet_handshake_fill_vector_fields( &signed_fields, &private_fields );
-    signed_fields.create_timestamp = create;
-    signed_fields.expire_timestamp = expire;
-    signed_fields.timeout_seconds = timeout;
+    rocketnet_handshake_fill_vector_fields( &token_fields, &private_fields );
+    token_fields.create_timestamp = create;
+    token_fields.expire_timestamp = expire;
+    token_fields.timeout_seconds = timeout;
     private_fields.client_id = client_id;
-    rocketnet_unit_check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+    rocketnet_unit_check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 }
 
 static void rocketnet_handshake_server_setup( struct rocketnet_handshake_server_t * test )
@@ -115,9 +112,8 @@ static void rocketnet_handshake_server_setup( struct rocketnet_handshake_server_
 
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     memcpy( server->packet_filter, tag, ROCKETNET_FILTER_VALUE_BYTES );
-    memcpy( server->backend_public_key, rocketnet_test_backend_public_key, 32 );
-    memcpy( server->server_public_key, rocketnet_test_server_public_key, 32 );
-    memcpy( server->server_secret_key, rocketnet_test_server_secret_key, 32 );
+    memcpy( server->server_key, rocketnet_test_server_key, 32 );
+    memcpy( server->server_key_id, rocketnet_test_server_key_id, 8 );
     rocketnet_unit_check( rocketnet_address_parse( &server->advertised_ipv4, "203.0.113.10:40000" ) );
     memcpy( server->cookie_key, rocketnet_test_cookie_key, 32 );
     server->cookie_lifetime_seconds = 3;
@@ -169,13 +165,13 @@ static int rocketnet_handshake_process_at( struct rocketnet_handshake_server_t *
 
 static void rocketnet_handshake_build_request( uint8_t * request, uint64_t client_id, const uint8_t * salt )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    rocketnet_handshake_fill_vector_fields( &signed_fields, &private_fields );
+    rocketnet_handshake_fill_vector_fields( &token_fields, &private_fields );
     private_fields.client_id = client_id;
 
     uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
-    rocketnet_unit_check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+    rocketnet_unit_check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 
     struct rocketnet_connect_token_t token;
     rocketnet_read_connect_token( &token, token_data );
@@ -183,7 +179,7 @@ static void rocketnet_handshake_build_request( uint8_t * request, uint64_t clien
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, NULL, salt,
                                                rocketnet_test_client_eph_public,
-                                               token.signed_connect_data, token.signature );
+                                               token.connect_data );
 }
 
 // builds the same request around a freshly minted token with a chosen create
@@ -192,14 +188,14 @@ static void rocketnet_handshake_build_request( uint8_t * request, uint64_t clien
 static void rocketnet_handshake_build_request_with_create( uint8_t * request, uint64_t client_id,
                                                            const uint8_t * salt, uint64_t create )
 {
-    struct rocketnet_signed_connect_data_t signed_fields;
+    struct rocketnet_connect_data_t token_fields;
     struct rocketnet_connect_token_private_t private_fields;
-    rocketnet_handshake_fill_vector_fields( &signed_fields, &private_fields );
+    rocketnet_handshake_fill_vector_fields( &token_fields, &private_fields );
     private_fields.client_id = client_id;
-    signed_fields.create_timestamp = create;
+    token_fields.create_timestamp = create;
 
     uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
-    rocketnet_unit_check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+    rocketnet_unit_check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
 
     struct rocketnet_connect_token_t token;
     rocketnet_read_connect_token( &token, token_data );
@@ -207,7 +203,7 @@ static void rocketnet_handshake_build_request_with_create( uint8_t * request, ui
     const uint8_t tag[ROCKETNET_FILTER_VALUE_BYTES] = ROCKETNET_TEST_FILTER_VALUE;
     rocketnet_write_connection_request_packet( request, tag, NULL, salt,
                                                rocketnet_test_client_eph_public,
-                                               token.signed_connect_data, token.signature );
+                                               token.connect_data );
 }
 
 // the client's half of the handshake, from wire bytes alone: opens the
@@ -374,11 +370,11 @@ static void rocketnet_handshake_prepare_terminal( struct rocketnet_client_protoc
 
         case ROCKETNET_CLIENT_TRANSPORT_STATE_INVALID_CONNECT_TOKEN:
         {
-            struct rocketnet_signed_connect_data_t signed_fields;
+            struct rocketnet_connect_data_t token_fields;
             struct rocketnet_connect_token_private_t private_fields;
-            rocketnet_handshake_fill_vector_fields( &signed_fields, &private_fields );
-            signed_fields.address_flags = 0x05;
-            rocketnet_unit_check( rocketnet_write_connect_token( &signed_fields, &private_fields, rocketnet_test_backend_secret_key, token_data ) );
+            rocketnet_handshake_fill_vector_fields( &token_fields, &private_fields );
+            token_fields.address_flags = 0x05;
+            rocketnet_unit_check( rocketnet_write_connect_token( &token_fields, &private_fields, rocketnet_test_server_key, token_data ) );
             rocketnet_unit_check( !rocketnet_client_protocol_connect( client, token_data, 100.0, ROCKETNET_TEST_CREATE_TS ) );
             break;
         }
@@ -537,7 +533,7 @@ static void rocketnet_handshake_prepare_terminal( struct rocketnet_client_protoc
             const uint8_t small_order_point[ROCKETNET_KEY_BYTES] = { 0 };
             const int challenge_bytes = rocketnet_write_sealed_packet( packet, ROCKETNET_CONNECTION_CHALLENGE_PACKET, client->packet_filter, 1,
                                                                        session_nonce, small_order_point, ROCKETNET_KEY_BYTES,
-                                                                       client->signed_fields.protocol_id, client->connection_salt,
+                                                                       client->token_fields.protocol_id, client->connection_salt,
                                                                        client->client_ephemeral_public_key, handshake.handshake_server_to_client );
             rocketnet_unit_check( challenge_bytes == ROCKETNET_CONNECTION_CHALLENGE_WIRE_BYTES );
             rocketnet_client_protocol_process_packet( client, packet, challenge_bytes, time, payload, sizeof( payload ), &payload_bytes );
@@ -650,7 +646,7 @@ static int rocketnet_handshake_terminal_absorbs( struct rocketnet_client_protoco
     uint8_t keep_alive[ROCKETNET_RECEIVE_CEILING];
     const int keep_alive_bytes = rocketnet_write_sealed_packet( keep_alive, ROCKETNET_CONNECTION_KEEP_ALIVE_PACKET, client->packet_filter, 1,
                                                                 NULL, plaintext, (int) sizeof( plaintext ),
-                                                                client->signed_fields.protocol_id, client->connection_salt,
+                                                                client->token_fields.protocol_id, client->connection_salt,
                                                                 NULL, client->keys.session_server_to_client );
     if ( keep_alive_bytes <= 0 )
     {
@@ -1053,20 +1049,19 @@ static void test_token_create_skew_enforced_without_lifetime_cap()
 }
 
 // ---------------------------------------------------------------------------
-// The claim is written only after the signature verifies
+// The claim is written only after the sealed block opens
 // (sdk/rocketnet_server_protocol.cpp, rocketnet_used_token_history_claim_can_record
 // at the claim rung, rocketnet_used_token_history_claim_record after
-// rocketnet_verify_signed_connect_data; proofs/tla/ReceiveOrder.tla,
-// ClaimOnlyAfterSignature). A request whose signature fails touches nothing
+// rocketnet_open_connect_token; proofs/tla/ReceiveOrder.tla,
+// ClaimOnlyAfterOpen). A request whose seal does not open touches nothing
 // in the claim table, so it cannot disturb a live claim either: here the
 // first address holds a live claim on the token (written directly: only a
 // request that reaches its challenge keeps a claim, and such an address then
-// has a mapping that answers its requests before the claim rung), a
-// forged-signature request from that same address follows, and the captured
-// valid request from a second address must still be refused at the claim
-// rung, with no signature work. Before the split the forged request wrote the
-// claim and its failed signature released it, freeing the token for the
-// second address.
+// has a mapping that answers its requests before the claim rung), a forged
+// request (one byte of its sealed block changed) from that same address
+// follows and records no claim of its own, and the captured valid request
+// from a second address must still be refused at the claim rung, with no
+// open attempted.
 // ---------------------------------------------------------------------------
 
 #if ROCKETNET_DEV
@@ -1087,7 +1082,7 @@ static int rocketnet_handshake_request_past_cookie( struct rocketnet_handshake_s
                                            response, response_bytes, payload, &payload_bytes, &payload_client_index );
 }
 
-static void test_claim_written_only_after_signature_verifies()
+static void test_claim_written_only_after_the_token_opens()
 {
     struct rocketnet_handshake_server_t test;
     rocketnet_handshake_server_setup( &test );
@@ -1100,32 +1095,36 @@ static void test_claim_written_only_after_signature_verifies()
 
     // the first address holds a live claim on the token
 
-    const uint8_t * signed_data = request + ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES +
-                                  ROCKETNET_CONNECTION_SALT_BYTES + ROCKETNET_KEY_BYTES;
+    const uint8_t * connect_data = request + ROCKETNET_PREFILTER_BYTES + ROCKETNET_COOKIE_FIELD_BYTES +
+                                   ROCKETNET_CONNECTION_SALT_BYTES + ROCKETNET_KEY_BYTES;
     uint8_t identifier[ROCKETNET_TOKEN_IDENTIFIER_BYTES];
-    rocketnet_connect_token_identifier( identifier, signed_data );
+    rocketnet_connect_token_identifier( identifier, connect_data );
     rocketnet_unit_check( rocketnet_used_token_history_claim_record( test.server.used_token_history, identifier, &test.client_address,
                                                                      100.0 + test.server.handshake_deadline_seconds, 100.0 ) );
 
-    // the same request from the same address with its signature corrupted
+    // the same request from the same address with the last byte of its
+    // sealed block corrupted: the seal does not open, and no claim is written
 
     uint8_t forged[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
     memcpy( forged, request, sizeof( forged ) );
     forged[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES - 1] ^= 0x01;
 
-    const uint64_t bad_signatures = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY];
+    const uint64_t could_not_open = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK];
+    const int free_claims = rocketnet_used_token_history_claim_free_count( test.server.used_token_history );
     rocketnet_unit_check( rocketnet_handshake_request_past_cookie( &test, &test.client_address, forged, response, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
-    rocketnet_unit_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY] == bad_signatures + 1 );
+    rocketnet_unit_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_COULD_NOT_OPEN_SEALED_BLOCK] == could_not_open + 1 );
+    rocketnet_unit_check( rocketnet_used_token_history_claim_free_count( test.server.used_token_history ) == free_claims );
+    rocketnet_unit_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_SIGNATURE_DID_NOT_VERIFY] == 0 );
 
     // the captured valid request from a second address: the first address's
-    // claim still stands, so the claim rung refuses it before any signature
+    // claim still stands, so the claim rung refuses it before any open
 
     const uint64_t already_used = test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_ALREADY_USED];
     rocketnet_crypto_tally_reset();
     rocketnet_unit_check( rocketnet_handshake_request_past_cookie( &test, &test.second_address, request, response, &response_bytes ) == ROCKETNET_SERVER_PROCESS_IGNORED );
     rocketnet_unit_check( response_bytes == 0 );
     rocketnet_unit_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_ALREADY_USED] == already_used + 1 );
-    rocketnet_unit_check( rocketnet_crypto_tally_get().signature_verify == 0 );
+    rocketnet_unit_check( rocketnet_crypto_tally_get().token_open == 0 );
 
     rocketnet_handshake_server_teardown( &test );
 }
@@ -1342,7 +1341,7 @@ REGISTER_UNIT_TEST( test_client_token_lifetime_ends_states_one_and_two );
 REGISTER_UNIT_TEST( test_client_sending_response_outlives_the_token_lifetime );
 REGISTER_UNIT_TEST( test_client_ephemeral_erased_outside_handshake );
 #if ROCKETNET_DEV
-REGISTER_UNIT_TEST( test_claim_written_only_after_signature_verifies );
+REGISTER_UNIT_TEST( test_claim_written_only_after_the_token_opens );
 #endif // #if ROCKETNET_DEV
 REGISTER_UNIT_TEST( test_token_created_past_skew_is_refused );
 REGISTER_UNIT_TEST( test_token_created_within_skew_passes_the_rung );

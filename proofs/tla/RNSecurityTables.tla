@@ -47,7 +47,7 @@
 (* other address is the replaying attacker.                                *)
 (*                                                                         *)
 (* FloodSpec is the failed-signature budget under a forged-request flood   *)
-(* (rocketnet_signature_verify_budget_allow and _record_failure,           *)
+(* (rocketnet_token_verify_budget_allow and _record_failure,           *)
 (* sdk/rocketnet_server_protocol.cpp): forging sources, each past the      *)
 (* cookie gate at its own address, fail the verify until the window's     *)
 (* budget is spent and the source table is full, while one honest client *)
@@ -132,7 +132,7 @@ floodVars == <<failCount, failTable, honest, floodVerifies, fclock, windowStart,
 vars == <<tableVars, floodVars>>
 
 \* The failed-signature budget's small instance (sdk/rocketnet_server.h:
-\* ROCKETNET_SIGNATURE_VERIFY_FAILURE_BUDGET 90, _TABLE_SLOTS 64).  These
+\* ROCKETNET_TOKEN_VERIFY_FAILURE_BUDGET 90, _TABLE_SLOTS 64).  These
 \* are definitions, not constants, so the configurations of Spec need no
 \* new lines; a reversed witness overrides RefuseUnremembered with <-.
 \* The budget is spent before the table fills only if FailBudget > FailSlots,
@@ -142,7 +142,7 @@ FailSlots == 1
 Forgers == {"F1", "F2"}
 HonestAddr == "H"
 RefuseUnremembered == FALSE
-\* The window (ROCKETNET_SIGNATURE_VERIFY_FAILURE_WINDOW_SECONDS, 10) in
+\* The window (ROCKETNET_TOKEN_VERIFY_FAILURE_WINDOW_SECONDS, 10) in
 \* flood clock ticks, the flood clock's range, and the backwards rollover
 \* (a reversed witness overrides BackwardsRollover with <-).
 FailWindow == 2
@@ -500,7 +500,7 @@ ClaimsNext == (\E tk \in ClaimTokens, a \in Addrs : ClaimControlRecord(tk, a) \/
 ClaimsSpec == Init /\ [][ClaimsNext]_vars
 
 \* ---------------------------------------------------------------------------
-\* The flood.  rocketnet_signature_verify_budget_allow: while the window's
+\* The flood.  rocketnet_token_verify_budget_allow: while the window's
 \* failure count is under the budget everyone verifies; once it is spent a
 \* source with a recorded failure is refused.  With RefuseUnremembered (the
 \* code before 2026-10-20, `if ( empty_slot == -1 ) return 0;`) a source
@@ -512,7 +512,7 @@ ClaimsSpec == Init /\ [][ClaimsNext]_vars
 \* than one honest attempt runs (the handshake deadline, 5 s, is under the
 \* window, 10 s).
 \*
-\* rocketnet_signature_verify_budget_decay runs at the top of both calls:
+\* rocketnet_token_verify_budget_decay runs at the top of both calls:
 \* the window rolls over, clearing the count and the table, when the clock
 \* has passed it or, with BackwardsRollover, stepped back before its start.
 \* CountNow and TableNow are the budget as the call sees it after the decay.
@@ -528,7 +528,7 @@ FailAllow(a) ==
        /\ ~(RefuseUnremembered /\ Cardinality(TableNow) >= FailSlots)
 
 \* a forged request from f: past the work budget and the failure gate, the
-\* verify fails and rocketnet_signature_verify_budget_record_failure runs:
+\* verify fails and rocketnet_token_verify_budget_record_failure runs:
 \* the count rises (held at FailBudget here; the code only compares it
 \* against the budget), and the source is remembered while a slot is free.
 Forge(f) ==
@@ -601,7 +601,7 @@ FloodSpecWeakHonest == Init /\ [][FloodNext]_vars
 \* COULD_NOT_OPEN_SEALED_BLOCK, SEALED_MISMATCH, SMALL_ORDER_KEY) from
 \* Charger: it spends one unit of the work budget, as every verify does,
 \* and with ChargePastVerify records a failure as Forge does
-\* (rocketnet_signature_verify_budget_record_failure).  Without the charge
+\* (rocketnet_token_verify_budget_record_failure).  Without the charge
 \* the source is never refused before the verify, however often it fails.
 ChargedRefusal ==
     /\ floodVerifies < VerifyBudget

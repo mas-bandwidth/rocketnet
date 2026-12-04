@@ -15,19 +15,26 @@ namespace RocketNet.Backend
         [JsonPropertyName( "addresses" )]
         public string[] Addresses { get; set; } = Array.Empty<string>();
 
+        // a key the server's host drew itself (docs/KEYS.md flow 2);
+        // development mode only. Omitted, the backend derives the key from
+        // the server's id
+        [JsonPropertyName( "server_key" )]
+        public string? ServerKey { get; set; }
+
+        // the connect token v2 registration's X25519 public key: refused, never ignored
         [JsonPropertyName( "public_key" )]
-        public string PublicKey { get; set; } = "";
+        public string? PublicKey { get; set; }
     }
 
     internal sealed class RegisteredServer
     {
         public string[] Addresses { get; }
-        public byte[] PublicKey { get; }
+        public byte[] Key { get; }
 
-        public RegisteredServer( string[] addresses, byte[] publicKey )
+        public RegisteredServer( string[] addresses, byte[] key )
         {
             Addresses = addresses;
-            PublicKey = publicKey;
+            Key = key;
         }
     }
 
@@ -35,18 +42,23 @@ namespace RocketNet.Backend
     {
         readonly object mutex = new object();
         readonly Dictionary<string, RegisteredServer> servers = new Dictionary<string, RegisteredServer>();
+        readonly BackendConfig config;
         readonly Func<int, int> choose;
 
-        public ServerRegistry( Func<int, int> choose )
+        public ServerRegistry( BackendConfig config, Func<int, int> choose )
         {
+            this.config = config;
             this.choose = choose;
         }
 
-        public void Register( string id, string[] addresses, string publicKeyText )
+        // registers server id at its addresses, with its key from
+        // config.ServerKey: derived from the id, or the key its host
+        // registered. Throws ArgumentException
+        public void Register( string id, string[] addresses, string? serverKeyText = null, string? publicKeyText = null )
         {
-            if ( string.IsNullOrEmpty( id ) || id.Length > 128 )
+            if ( !string.IsNullOrEmpty( publicKeyText ) )
             {
-                throw new ArgumentException( "server id is empty or longer than 128 characters" );
+                throw new ArgumentException( "public_key is the connect token v2 registration, refused since v1.4.0: a server holds a symmetric server key, derived by the backend from the server id" );
             }
             if ( addresses == null )
             {
@@ -59,13 +71,12 @@ namespace RocketNet.Backend
                     throw new ArgumentException( "addresses contains an empty address" );
                 }
             }
-            ConnectToken.WriteServerAddresses( new SignedConnectData(), addresses );
-            byte[] publicKey = ( string.IsNullOrEmpty( publicKeyText ) ? null : BackendConfig.Base64( publicKeyText, ConnectToken.KeyBytes ) )
-                ?? throw new ArgumentException( "public_key is not the base64 of a 32 byte server public key" );
-            RegisteredServer server = new RegisteredServer( addresses.ToArray(), publicKey );
+            ConnectToken.WriteServerAddresses( new ConnectData(), addresses );
+            byte[] key = config.ServerKey( id ?? "", serverKeyText );
+            RegisteredServer server = new RegisteredServer( addresses.ToArray(), key );
             lock ( mutex )
             {
-                servers[id] = server;
+                servers[id!] = server;
             }
         }
 
@@ -88,7 +99,7 @@ namespace RocketNet.Backend
                 }
                 string id = servers.Keys.Order( StringComparer.Ordinal ).ElementAt( index );
                 RegisteredServer server = servers[id];
-                return ( id, new RegisteredServer( server.Addresses.ToArray(), server.PublicKey.ToArray() ) );
+                return ( id, new RegisteredServer( server.Addresses.ToArray(), server.Key.ToArray() ) );
             }
         }
 
