@@ -130,11 +130,12 @@ case "$framework_url" in
         # git ls-remote --get-url applies the url.*.insteadOf rewrites and
         # touches no network: through the deploy key, the URL comes back as
         # the play's alias (git@deploy-key-<owner>-<repo>:...)
-        via=$( git ls-remote --get-url "$framework_url" 2>/dev/null ) || via=
+        via=$( git ls-remote --get-url "$framework_url" 2> "$log_dir/get-url.log" ) || via=
         case "$via" in
             git@deploy-key-*) ;;
             *)
                 echo "framework_vendor_main: FAIL -- no deploy key for $framework_url on this runner ($( hostname 2>/dev/null || echo '?' ) as $( id -un 2>/dev/null || echo '?' )): git does not rewrite it to a deploy-key alias (it stays '${via:-$framework_url}')"
+                sed 's/^/  git: /' "$log_dir/get-url.log"
                 echo "  the fleet installs one with its deploy-keys play, for the login the runner runs as:"
                 echo "  nova-fleet github-runners -- -l <machine> --tags deploy-keys -e '{\"github_runner_user\": \"<login>\", \"github_runner_deploy_keys\": [{\"url\": \"$framework_url\", \"secret\": \"GITHUB_DEPLOY_KEY_FRAMEWORK_<MACHINE>\"}]}'"
                 verdict fail no-deploy-key
