@@ -17,7 +17,9 @@
 #      scripts/revendor_rocketnet.sh at rocketnet main, which also checks the
 #      copy. Its last line is the verdict: framework vendor: pass|fail ...
 #   2. The framework builds the way its own CI builds it on that OS: cmake and
-#      make in game/ on Linux, scripts/build_windows.ps1 on Windows. Release.
+#      make from the framework's root into build/ on Linux (its tree moved
+#      out of game/ into source/ and libraries/), scripts/build_windows.ps1
+#      on Windows. Release.
 #   3. The framework's unit tests (dist/test).
 #   4. The framework's smoke test, scripts/smoke_test.sh (.ps1 on Windows): a
 #      real dedicated server on 127.0.0.1 and a real client that connects,
@@ -29,16 +31,17 @@
 # re-vendor script refuses a commit that is not on main.
 #
 # THE DEPLOY KEY. The framework is private and in another organisation, so
-# GITHUB_TOKEN cannot read it, and no token secret is used. The runners the
-# source job can take ([self-hosted, Linux, X64, fleet, long]: hetzner1-1 and
-# intel-1, login ghrunner) each hold a READ-ONLY deploy key for
+# GITHUB_TOKEN cannot read it, and no token secret is used. The hosts whose
+# runners the source job can take ([self-hosted, Linux, X64, fleet, bench]:
+# hetzner1, hetzner2, intel and vision, login ghrunner; not `long`, whose two
+# runners sit under ten-hour nightlies) each hold a READ-ONLY deploy key for
 # robotgamedevelopers/framework, one repository per key, installed by the
 # fleet's deploy-keys play (nova-fleet github-runners --tags deploy-keys),
 # which sends exactly the framework's https URL through the key. A runner
 # without it is refused by name before any network ("no deploy key ...",
 # naming the play). The Windows leg runs as NETWORK SERVICE on captain, where
 # the play places no deploy key, and Linux org runners hold none either: the
-# bundle reaches them instead, so the key stays on the two hosts that clone.
+# bundle reaches them instead, so the key stays on the hosts that clone.
 # github.token reads rocketnet main for the re-vendor script's own fetch.
 #
 # The toolchain: the framework's code generators build with go, which the
@@ -72,7 +75,7 @@ jobs:
   source:
     name: framework source through the fleet's deploy key
     # the runners that hold the framework's deploy key (header)
-    runs-on: [self-hosted, Linux, X64, fleet, long]
+    runs-on: [self-hosted, Linux, X64, fleet, bench]
     timeout-minutes: 60
     concurrency:
       group: nightly-framework-source-${{ github.event_name }}-${{ github.ref }}
@@ -155,9 +158,9 @@ jobs:
         id: build
         run: |
           set -euo pipefail
-          cd "$FRAMEWORK/game"
-          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON .
-          make -j"$(nproc)"
+          cd "$FRAMEWORK"
+          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON -S . -B build
+          make -C build -j"$(nproc)"
 
       - name: Framework unit tests
         run: |

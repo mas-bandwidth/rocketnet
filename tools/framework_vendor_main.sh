@@ -10,7 +10,7 @@
 #       clone robotgamedevelopers/framework at main into <directory>, fetch
 #       rocketnet main, and run the framework's scripts/revendor_rocketnet.sh
 #       at that commit, which archives sdk/, sodium/, the XDP program and the
-#       cmake recipes into game/ThirdParty/rocketnet/, rewrites its VENDOR.md
+#       cmake recipes into libraries/rocketnet/, rewrites its VENDOR.md
 #       and checks the copy with scripts/check_vendored_rocketnet.sh
 #
 #   tools/framework_vendor_main.sh --bundle main "$RUNNER_TEMP/framework.bundle"
@@ -32,7 +32,7 @@
 #     changed=<files> reason=<word>
 #
 # previous is the rocketnet commit the framework had vendored; changed is how
-# many files under game/ThirdParty/rocketnet/ the re-vendor touched (0 when
+# many files under libraries/rocketnet/ the re-vendor touched (0 when
 # the framework already pins rocketnet main). A --bundle run's verdict has
 # reason=bundled and changed=-.
 #
@@ -188,7 +188,7 @@ if [ $bundle_mode -eq 1 ]; then
     exit 0
 fi
 
-manifest="$framework_dir/game/ThirdParty/rocketnet/VENDOR.md"
+manifest="$framework_dir/libraries/rocketnet/VENDOR.md"
 if [ -f "$manifest" ]; then
     previous=$( sed -nE 's/^\| commit \| \*\*([0-9a-f]{40})\*\* \|$/\1/p' "$manifest" )
     [ -n "$previous" ] || previous=-
@@ -250,9 +250,9 @@ if [ $revendor_status -ne 0 ]; then
     exit 1
 fi
 
-changed=$( git -C "$framework_dir" status --porcelain -- game/ThirdParty/rocketnet | grep -vc ' game/ThirdParty/rocketnet/VENDOR.md$' )
-echo "framework_vendor_main: files under game/ThirdParty/rocketnet changed by the re-vendor (VENDOR.md aside):"
-git -C "$framework_dir" status --porcelain -- game/ThirdParty/rocketnet | sed 's/^/  /'
+changed=$( git -C "$framework_dir" status --porcelain -- libraries/rocketnet | grep -vc ' libraries/rocketnet/VENDOR.md$' )
+echo "framework_vendor_main: files under libraries/rocketnet changed by the re-vendor (VENDOR.md aside):"
+git -C "$framework_dir" status --porcelain -- libraries/rocketnet | sed 's/^/  /'
 
 rm -rf "$log_dir"
 verdict pass vendored
