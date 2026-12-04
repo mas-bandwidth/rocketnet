@@ -20,7 +20,7 @@ In ESBMC 8.5.0 (`64-bit x86_64 linux`, Z3 v4.13.3):
    - Returns `true` when `n == 0`, and `false` when `p == NULL` or `obj == 0`.
    - Rejects unallocated/freed dynamic objects (`__ESBMC_is_dynamic[obj] && !__ESBMC_alloc[obj]`).
    - Rejects negative pointer offsets (`off = __ESBMC_POINTER_OFFSET(p) < 0`).
-   - Reads `sz = __ESBMC_is_dynamic[obj] ? __ESBMC_alloc_size[obj] : __ESBMC_get_object_size(p)`, resolving dynamic heap allocations via `__ESBMC_alloc_size[obj]` and stack/static buffers via `__ESBMC_get_object_size(p)`.
+   - Resolves dynamic heap allocations via `sz = __ESBMC_alloc_size[obj]`, and every non-dynamic object (stack or static array, scalar, struct) via the builtin `__ESBMC_r_ok(p, n)`, exact on those at any offset. (Until 2026-12-04 non-dynamic objects read `__ESBMC_get_object_size(p)`, which resolves arrays only: on a scalar or struct it is not the object's size, so the shim refused connect token v3's `&opened_bytes` out-parameter in `harness_open_connect_token`, and the `harness_message_reader` W 4097..`1 << 20` partition ran Bitwuzla out of memory at 51.6 GB on hetzner1; with the builtin it proves in 10 s at 368 MB peak.)
    - Checks `uoff <= sz && n <= sz - uoff` so neither `sz - uoff` nor `uoff + n` can wrap or overflow `size_t`.
 
 ---

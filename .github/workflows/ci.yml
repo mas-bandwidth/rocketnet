@@ -4568,6 +4568,18 @@ jobs:
           python3 tools/check_counter_contract.py --self-test
           python3 tools/check_counter_contract.py
 
+      # tools/check_cbmc_bounds.py exits 1 when a bound the CBMC records under
+      # proofs/cbmc state for an SDK constant differs from the SDK's value. It
+      # runs nightly in cbmc.yml too; here, so a commit that changes a constant
+      # (connect token v3 moved two) is red on that commit, not the next night.
+      # Under a second: one small probe compile. --self-test takes its true and
+      # stale values from the SDK headers and requires the stale ones refused.
+      - name: Check the stated proof bounds against the SDK
+        if: ${{ !cancelled() }}
+        run: |
+          python3 tools/check_cbmc_bounds.py --self-test
+          python3 tools/check_cbmc_bounds.py
+
       # Every check has a planted violation (tools/planted_violations.tsv): every job of every
       # per-commit and scheduled workflow has a row, every row names a real step and carries
       # that step's own command. The plants themselves run nightly (planted-violations.yml);
