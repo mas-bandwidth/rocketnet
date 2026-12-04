@@ -301,6 +301,49 @@ both links also duplicate and reorder, and in `S-firstkind`, `S-delay` and the t
 findings runs delay by a tick, so an old packet arriving late and a replayed packet are
 in every safety run. The liveness runs use a FIFO link (the fairness section says why).
 
+### The S runs at a size that finishes (2026-12-04)
+
+The weekly `tlc-debt.yml` run of 2026-11-28 stopped `SNone` at its 96 h
+deadline (2,176 million distinct states, 196 million on the queue) and
+`SArbitrary` at it too (1,466 million, 240 million on the queue and growing);
+on 2026-11-01 the same host passed them in 14 h and 87 h. Their constants had
+not changed: the early send (`cEarly`, `cEarlySends`, `ClientEarlySend`) and
+the connect clock in states 1 and 2 grew every S run three to five times.
+The seven S cases now run through `MCClientConnectionSym.tla`, whose header
+argues both reductions: nonces and session ids are model values under
+`Symmetry`, and `DeadView` merges states that differ only in variables no
+guard or checked property reads before they are overwritten. Both keep the
+safety the S runs check, and neither may be used for a liveness run. Two
+cases also changed size, and say what they give up in their headers:
+`SNone` runs at `MaxDelay` 0 (latency stays in `SDelay` and, with others and
+disconnects, `SFirstkind`), and `SArbitrary` runs with `Disconnects` FALSE
+(two attempts under arbitrary loss, the second after a timeout or a denial;
+disconnects and the server crash stay in the deterministic patterns).
+`ReachSNone` and `ReachSArbitrary` follow their case's constants.
+
+Measured on amd-2, 2 workers, beside other load (the 2026-11-28 weekly time on
+vision in brackets):
+
+| Case | distinct states | seconds |
+| --- | --- | --- |
+| `SNone` | 5,942,542 | 981 (stopped at 345,600) |
+| `SFirst` | 4,770,672 | 749 (22,291, 192 million distinct) |
+| `SAlternate` | 2,109,466 | 293 (4,701, 43.1 million) |
+| `SBurst` | 2,791,586 | 392 (7,671) |
+| `SArbitrary` | over 4.86 million at 1,200 s, queue level near 670,000 | not finished in 1,200 s (stopped at 345,600) |
+| `SFirstkind` | over 6.5 million at 1,200 s, queue level near 780,000 | not finished in 1,200 s (7,849) |
+| `SDelay` | over 6.58 million at 1,200 s, queue falling (243,000) | not finished in 1,200 s (7,782) |
+
+The reversed witnesses that break a property the S runs check
+(`BrokenCommitEarly` on `CommitsOnAnswer`, `BrokenEarlyAnyCookie` on
+`EarlySendPerAdvance`, `BrokenEarlyPayload` on `PayloadOnlyWhenConnected`)
+were run at every S size through the same module, and all ten at the `SNone`
+and `SArbitrary` sizes. At the `SNone` size every one goes red except
+`BrokenRetryKeepsAttempt`, which needs a second attempt (it runs at the
+`SArbitrary` size), and `BrokenDeadlineInResponse`, whose `Timeout` 2 fires
+before the `Deadline` 4 in state 3; through the same module at its own
+constants it goes red (`NoConnectClockAfterResponse`, 208 distinct states).
+
 ## What TLC found
 
 Every counterexample below was replayed by hand through the functions it names before
