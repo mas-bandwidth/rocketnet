@@ -2931,10 +2931,18 @@ void rocketnet_test_posix_send_burst()
 
     static struct rocketnet_platform_send_t sends[POSIX_BURST_PACKETS];
     uint64_t drops = 0;
+    uint64_t kernel_lost = 0;
     const char * pump = NULL;
 
     for ( uint32_t sender_index = 0; sender_index < POSIX_BURST_SENDERS; sender_index++ )
     {
+        // the kernel's own count of what it lost of this sender's burst, read
+        // while the sender is still open (tests/kernel_drops.h: on macOS this
+        // process's sent-not-received backed by lo0's drops, on Linux this
+        // process's sockets' drops): loopback does not promise delivery
+        static struct rocketnet_loss_gate_t gate;
+        rocketnet_loss_gate_begin( &gate, "posix_send_burst" );
+
         rocketnet_address_t sender_bind;
         rocketnet_address_parse( &sender_bind, "127.0.0.1" );
 
@@ -2960,17 +2968,21 @@ void rocketnet_test_posix_send_burst()
         rocketnet_platform_socket_send_packets( sender, sends, POSIX_BURST_PACKETS );
         drops += rocketnet_platform_socket_send_failures( sender );
         posix_check( strcmp( rocketnet_platform_socket_pump( sender ), pump ) == 0 );
-        rocketnet_platform_socket_destroy( sender );
 
         // the receiver catches up between senders: receive-queue overflow is
         // loss the send path cannot see, and this case prices the send path
 
-        const uint64_t expected = (uint64_t) ( sender_index + 1 ) * POSIX_BURST_PACKETS - drops;
+        const uint64_t expected = (uint64_t) ( sender_index + 1 ) * POSIX_BURST_PACKETS - drops - kernel_lost;
         const double catch_up = rocketnet_platform_time() + 2.0;
         while ( drain.received < expected && rocketnet_platform_time() < catch_up )
         {
             rocketnet_platform_sleep( 0.0005 );
         }
+        if ( drain.received < expected )
+        {
+            kernel_lost += rocketnet_loss_gate_drops( &gate );
+        }
+        rocketnet_platform_socket_destroy( sender );
     }
 
     rocketnet_platform_sleep( 0.05 );
@@ -2996,13 +3008,17 @@ void rocketnet_test_posix_send_burst()
 
     const uint64_t sent = (uint64_t) POSIX_BURST_SENDERS * POSIX_BURST_PACKETS;
 
-    printf( "  burst: pump %s send_buffer %d sent %llu received %llu counted_drops %llu duplicates %llu: %s\n",
+    printf( "  burst: pump %s send_buffer %d sent %llu received %llu counted_drops %llu duplicates %llu kernel_lost %llu: %s\n",
             pump, send_buffer, (unsigned long long) sent, (unsigned long long) drain.received.load(),
-            (unsigned long long) drops, (unsigned long long) drain.duplicates,
+            (unsigned long long) drops, (unsigned long long) drain.duplicates, (unsigned long long) kernel_lost,
             drops > 0 ? "the kernel refused sends (ENOBUFS or EAGAIN)" : "no send was refused at this load" );
     fflush( stdout );
 
-    posix_check( drain.received + drops == sent );
+    // every datagram arrived, was counted refused, or the kernel counted it
+    // lost on the way; one the library sent that none of these account for
+    // was lost in the send path, uncounted
+    posix_check( drain.received + drops <= sent );
+    posix_check( sent - drain.received - drops <= kernel_lost );
 
     rocketnet_platform_socket_destroy( server );
 }
