@@ -152,15 +152,82 @@ def stub_worker(status):
         def __init__(self, index, args, files):
             pass
 
-        def build(self):
+        def build(self, targets=None):
             return 0, 0.0, ""
 
-        def test(self, timeout):
+        def test(self, timeout, binary="test"):
             return 0, 1.0, ""
 
-        def mutant(self, mutant, timeout):
+        def remember_unmutated(self):
+            pass
+
+        def mutant(self, mutant, timeouts):
+            if set(timeouts) != {name for name, _, _ in run_mutants.JUDGES}:
+                raise AssertionError(f"a mutant was given timeouts for {sorted(timeouts)}, not every judge")
             mutant["status"] = status
     return Stub
+
+
+class WorkerJudgeTests(unittest.TestCase):
+    """Worker.mutant's judging with the build and the suites stubbed: no compiler, no suite."""
+
+    def worker(self, tree, unit_changes, exits):
+        w = object.__new__(run_mutants.Worker)
+        w.dir = Path(tree)
+        w.calls = []
+        binaries = [b for _, _, b in run_mutants.JUDGES]
+        w.unmutated = {b: "same" for b in binaries}
+        state = {"built": []}
+
+        def build(targets=None):
+            state["built"].append(targets)
+            return 0, 0.0, ""
+
+        def fingerprint(names):
+            changed = "changed" if unit_changes else "same"
+            return {n: (changed if n == "test" else "same") for n in names}
+
+        def test(timeout, binary="test"):
+            w.calls.append(binary)
+            return exits.get(binary, 0), 1.0, f"{binary} output"
+        w.build, w.fingerprint, w.test = build, fingerprint, test
+        w.state = state
+        return w
+
+    def judge(self, unit_changes, exits):
+        source = (run_mutants.ROOT / SMALL).read_text()
+        m = dict(run_mutants.generate(SMALL, source)[0])
+        timeouts = {name: 10.0 for name, _, _ in run_mutants.JUDGES}
+        with tempfile.TemporaryDirectory() as tree:
+            (Path(tree) / SMALL).parent.mkdir(parents=True)
+            w = self.worker(tree, unit_changes, exits)
+            w.mutant(m, timeouts)
+            self.assertEqual((Path(tree) / SMALL).read_text(), source, "the mutated source was not restored")
+        return m, w
+
+    def test_a_mutant_the_build_does_not_change_is_compiled_out_and_runs_no_suite(self):
+        m, w = self.judge(False, {})
+        self.assertEqual(m["status"], "compiled_out")
+        self.assertEqual(w.calls, [])
+
+    def test_the_unit_suite_kills_first_and_nothing_else_runs(self):
+        m, w = self.judge(True, {"test": 1})
+        self.assertEqual((m["status"], m["killed_by"]), ("detected", "unit"))
+        self.assertEqual(w.calls, ["test"])
+
+    def test_a_mutant_only_the_functional_tier_kills_is_detected(self):
+        m, w = self.judge(True, {"functional": 1})
+        self.assertEqual((m["status"], m["killed_by"]), ("detected", "functional"))
+        self.assertEqual(w.calls, [b for _, _, b in run_mutants.JUDGES])
+
+    def test_a_functional_timeout_is_timed_out(self):
+        m, _ = self.judge(True, {"functional": None})
+        self.assertEqual((m["status"], m["killed_by"]), ("timed_out", "functional"))
+
+    def test_every_judge_passing_is_a_survivor(self):
+        m, w = self.judge(True, {})
+        self.assertEqual((m["status"], m["killed_by"]), ("survived", None))
+        self.assertEqual(w.calls, [b for _, _, b in run_mutants.JUDGES])
 
 
 class JudgementTests(unittest.TestCase):

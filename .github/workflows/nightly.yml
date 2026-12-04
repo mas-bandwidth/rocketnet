@@ -1059,6 +1059,16 @@ jobs:
   # (a hash of file, line text, column, operator and replacement, never the
   # line number) is K modulo 90, with K the UTC day number modulo 90.
   #
+  # Each mutant is judged by the suites that can kill it (JUDGES in the
+  # tool): ./bin/test, then, only for a mutant the unit suite lets through,
+  # test_lifecycle, test_transport, test_wide_fill and ./bin/functional (the
+  # transport cases on real sockets, test_transport_control and test_xdp).
+  # Until 2026-12-04 ./bin/test was the only judge, and the transport,
+  # platform and driver sources, reached by the functional tier, survived by
+  # construction. A mutant whose judge binaries are byte for byte the
+  # unmutated ones (a rocketnet_assert argument under NDEBUG, another
+  # platform's region) is compiled_out: listed, not judged, never failing.
+  #
   # --platform linux leaves out the sources the Linux build does not compile
   # (the WINDOWS and APPLE lists of cmake/RocketnetSources.cmake: iocp and rio
   # today, and headers only they include); they are printed. The rule is a
@@ -1088,7 +1098,12 @@ jobs:
   # artifact retention in days, so the slice records of one whole cycle are
   # always there to audit. workflow_dispatch with mutation_full runs the
   # whole list in one run under the same baseline rule (every file but test
-  # code and the Windows sources), about 99 hours with 4 workers. --self-test
+  # code and the Windows sources), about 99 hours with 4 workers. Those times
+  # are the unit judge's alone: on 2026-12-04 slice 1 held 573 of 48147
+  # mutants and took 3 hours here; each mutant the unit suite lets through now
+  # also runs ./bin/functional (182 s unmutated on space, loaded), so a slice
+  # takes longer by that per such mutant over the workers, and mutation_full
+  # no longer fits the 120-hour limit with 4 workers. --self-test
   # does not build; this step is the campaign,
   # which is why it is not on the per-commit gate. The tool is exec'd so a
   # cancelled step's signal reaches it; it then kills every test process it
