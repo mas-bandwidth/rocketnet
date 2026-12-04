@@ -286,7 +286,7 @@ for t in "${TARGETS[@]}"; do
     else
         failed=1
         echo "FAIL $t: no clean finish; log $log"
-        grep -m 5 -E 'ERROR: (AddressSanitizer|LeakSanitizer|libFuzzer)|runtime error:|SUMMARY:' "$log" || [ $? -eq 1 ]
+        grep -m 5 -E 'fuzz oracle failed:|ERROR: (AddressSanitizer|LeakSanitizer|libFuzzer)|runtime error:|SUMMARY:' "$log" || [ $? -eq 1 ]
         if [ -n "$reproducers" ]; then
             while IFS= read -r r; do echo "  REPRODUCER $t $r"; done <<<"$reproducers"
         fi
