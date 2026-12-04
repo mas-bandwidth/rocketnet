@@ -707,15 +707,16 @@ static bool receive_latency_run( const struct receive_latency_row_t * row, int a
 
     const std::vector<double> & updates = row->direction == RECEIVE_LATENCY_SERVER ? server_update : client_update;
     // a late (or, where loss counts late, lost) message is stalled when a
-    // probe stall overlaps its due window: from its send to the first update
-    // after it, the one that should have returned it
+    // probe stall overlaps its due window: from a frame before its send (the
+    // backlog a stall leaves: the sender's catch-up and the receiver's banked
+    // reads) to the first update after it, the one that should have returned it
     auto stalled = [&]( double sent ) -> bool
     {
         const int due = receive_latency_first_after( updates, sent );
         const double due_time = due < (int) updates.size() ? updates[(size_t) due] : sent + 1.0 / rate;
         for ( const struct receive_latency_stall_t & stall : stalls )
         {
-            if ( stall.begin < due_time && stall.end > sent )
+            if ( stall.begin < due_time && stall.end > sent - 1.0 / rate )
             {
                 return true;
             }
