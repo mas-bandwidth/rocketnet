@@ -13,15 +13,32 @@
 
 #if defined( __linux__ )
 
+#include <errno.h>
 #include <sys/prctl.h>
+
+#include "huge_pages_off.h"
 
 #define check rocketnet_unit_check
 
 static void test_suite_process_has_huge_pages_off()
 {
+    errno = 0;
+    const int thp_disable = prctl( PR_GET_THP_DISABLE, 0, 0, 0, 0 );
+    const int get_errno = errno;
+
+    if ( rocketnet_test_thp_disable_unsupported() )
+    {
+        // main saw EINVAL from PR_SET_THP_DISABLE (qemu user-mode, or a kernel
+        // without transparent huge pages). The read must be refused the same
+        // way, or a kernel that has the call would pass here without being off
+        printf( "PR_SET_THP_DISABLE is not supported here (main saw EINVAL); PR_GET_THP_DISABLE returned %d, errno %d: the suite runs with the system's huge page setting\n", thp_disable, get_errno );
+        check( thp_disable == -1 );
+        check( get_errno == EINVAL );
+        return;
+    }
+
     // 1 is the full disable; the "except advised" form reads 3 on a kernel
     // that has it, and glibc advises, so only 1 keeps the plan on base pages
-    const int thp_disable = prctl( PR_GET_THP_DISABLE, 0, 0, 0, 0 );
     if ( thp_disable != 1 )
     {
         printf( "PR_GET_THP_DISABLE read %d in this case process: the suite's main did not take it off transparent huge pages (tests/huge_pages_off.h)\n", thp_disable );

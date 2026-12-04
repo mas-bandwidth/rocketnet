@@ -489,8 +489,10 @@ every block it maps), a server's sparsely touched plan is resident in 2 MiB
 pages: the Debug unit case `test_server_stats_current_every_update` (a
 1000-slot server and its clients in one process) peaked at 18,108 MiB, against
 584 MiB on base pages, on an AWS c7g.4xlarge. The unit and functional suites
-therefore run their own processes off huge pages (`tests/huge_pages_off.h`);
-the library does not. In a single-host loopback A/B on an AWS c7g.8xlarge
+therefore run their own processes off huge pages (`tests/huge_pages_off.h`;
+where the kernel or qemu user-mode refuses `PR_SET_THP_DISABLE` with EINVAL,
+there is nothing to turn off, the suite says so on stderr and runs with the
+system's setting, and any other refusal fails the run); the library does not. In a single-host loopback A/B on an AWS c7g.8xlarge
 (Graviton3, 1000 players at peak, the space frame shape), huge pages took
 0.470 ms of the main thread a frame at p99 against 0.518 ms on base pages (9%
 less, six interleaved pairs, every pair), and 90.2 core-ms of the game threads
