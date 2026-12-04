@@ -75,7 +75,7 @@ runs:
           echo "CCACHE-REFUSED on $RUNNER_NAME: the runner's environment sets $(echo $unexpected); only CCACHE_DIR and CCACHE_MAXSIZE belong to the runner"
           exit 1
         fi
-        dir="${CCACHE_DIR:-$HOME/.cache/rocketnet-ccache}"
+        dir="${CCACHE_DIR:-${RUNNER_TOOL_CACHE:-$HOME/.cache}/rocketnet-ccache}"
         size="${CCACHE_MAXSIZE:-5G}"
         case "$(uname -s)" in
           Darwin) check='%compiler% -v' ;;
