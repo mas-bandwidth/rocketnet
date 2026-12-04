@@ -1,6 +1,6 @@
-# The nightly real load: 1000 real clients against one real server, once per
-# server transport, over the LAN. Each cell is one run of scripts/lan-proof
-# (docs/LAN-PROOF.md): the server alone on its machine pinned to the cell's
+# The real load, on demand (the name is kept): 1000 real clients against one
+# real server, once per server transport, over the LAN. Each cell is one run
+# of scripts/lan-proof (docs/LAN-PROOF.md): the server alone on its machine pinned to the cell's
 # transport, the clients in shards of at most 250 on other machines, all
 # traffic across the switch, the proof load of docs/LOAD_SPLIT.md, and the
 # merger (tools/check_split_load.py --load proof) on the collected logs.
@@ -15,17 +15,20 @@
 #   iocp       Windows, Linux clients; the server holds the Windows bench's
 #   rio        exclusive CI lock for its whole life, as lan-proof does
 #
-# Which cells run when (docs/LAN-PROOF.md, "Nightly and on-demand cells"):
-# the schedule runs gso and io_uring only, the cells the fleet's own
-# machines carry every night (a 10 GbE Linux server and three Linux client
-# machines on one LAN). xdp, iocp and rio run on demand only: workflow_dispatch
-# with the cells named in its `cells` input, on a night their inventory is
-# present. The owned LAN has no xdp test port that is not a machine's only
-# uplink, and the Windows server's CI lock went with v1 on 2026-11-07, so a
-# nightly row of those three would be OWED every night, never measured. A
-# cell the night does not run is printed as "not scheduled" and is never a
-# row, never a pass. Every cell that runs is reported by the Report step, and
-# the Report step is blocking.
+# On demand only, no schedule (docs/LAN-PROOF.md, "When the cells run"):
+# workflow_dispatch with the cells named in its `cells` input. As built, the
+# runner drives every machine by ssh, and the fleet's ssh trust is control
+# node only: a machine-to-machine login is refused by design (the fleet's
+# ssh-names play checks it), and a CI job that could ssh into benches would
+# walk out of the runner sandbox. So no runner can carry a cell, and a
+# scheduled night would be OWED every night, never measured: 30 of 30 runs
+# were. The proof is run on demand from the control node with scripts/lan-proof
+# (its remote half is scripts/lan-proof-remote). A cell this dispatch does not
+# name is printed "not run" and is never a row, never a pass. Every cell it
+# names is reported by the Report step, which is blocking: a named cell with no
+# inventory fails by name. The rebuild as coordinated runner jobs (no ssh) is
+# docs/roadmap.sexp real-load-runner-jobs; it is scheduled only once shown
+# green, and red when planted.
 #
 # The machines come from files the fleet deploys on the runner, never from
 # this repository: an inventory in scripts/lan-proof.inventory.example's form
@@ -39,21 +42,18 @@
 # upper bounds and maximum from split_server_call; p999 when the harness
 # prints it), connects, disconnects, messages each way and the merger's
 # unreliable_lost. The rows go to the job summary and the artifact. A cell
-# fails the night when fewer than every client connected, on any disconnect or
+# fails the run when fewer than every client connected, on any disconnect or
 # timeout, when the proof cell is not PASS, or when the run left no server
 # receipt. The call times are reported, never gated.
 #
-# It has never run green: every run from its first (2026-10-28, on its
-# branch) to 2026-12-04 (run 47256412153, on main) failed every cell with
-# "lan-proof: OWED: this runner has no inventory ...": the fleet files were
-# never deployed. Until the gso and io_uring inventory is, those two cells
-# stay red by name every night.
+# It never ran green: every run from its first (2026-10-28, on its branch)
+# to 2026-12-04 (run 47256412153, its last scheduled night on main) failed
+# every cell with "lan-proof: OWED: this runner has no inventory ...". Its
+# cron (03:00 UTC) was taken off on 2026-12-04 for the reason above.
 
 name: nightly-real-load
 
 on:
-  schedule:
-    - cron: "0 3 * * *"
   workflow_dispatch:
     inputs:
       cells:
@@ -81,9 +81,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', github.ref_name)) || fromJSON(vars.ROCKETNET_NIGHTLY_REFS || '["main"]') }}
-    # keyed by the event as well as the ref: a dispatch never cancels or
-    # displaces the scheduled night, and the night never cancels a dispatch
+        ref: ${{ fromJSON(format('["{0}"]', github.ref_name)) }}
+    # one dispatch per ref at a time; a second queues and is never cancelled
     # (lan-proof itself refuses a cell whose machines are busy)
     concurrency:
       group: nightly-real-load-${{ github.event_name }}-${{ matrix.ref }}
@@ -91,9 +90,7 @@ jobs:
     env:
       DURATION: "300"
       CLIENTS: "1000"
-      # the cells the schedule runs; the rest run on demand (header)
-      NIGHTLY_CELLS: "gso io_uring"
-      EVENT: ${{ github.event_name }}
+      # the cells this dispatch names (header: on demand only)
       REQUESTED_CELLS: ${{ inputs.cells }}
     steps:
 
@@ -109,25 +106,21 @@ jobs:
       - name: Run the cells
         run: |
           set -euo pipefail
-          # a refused or failed cell does not end the loop: every cell runs,
-          # and the Report step fails the night naming each one
+          # a refused or failed cell does not end the loop: every named cell
+          # runs, and the Report step fails the run naming each one
           fleet="$HOME/nova-bench/real-load"
           head=$(git rev-parse HEAD)
           base="$RUNNER_TEMP/real-load"
           rm -rf "$base"
           mkdir -p "$base"
           echo "$head" > "$base/head.txt"
-          # the schedule runs NIGHTLY_CELLS; a dispatch runs the cells it names
-          if [ "$EVENT" = "workflow_dispatch" ]; then
-            wanted="$REQUESTED_CELLS"
-          else
-            wanted="$NIGHTLY_CELLS"
-          fi
+          # the dispatch names its cells
+          wanted="$REQUESTED_CELLS"
           cells=""
           for cell in xdp gso io_uring iocp rio; do
             case " $wanted " in
               *" $cell "*) cells="$cells $cell" ;;
-              *) echo "real_load: cell=$cell not run on this $EVENT run (nightly: $NIGHTLY_CELLS; the rest on demand, docs/LAN-PROOF.md)" ;;
+              *) echo "real_load: cell=$cell not run: this dispatch did not name it (docs/LAN-PROOF.md)" ;;
             esac
           done
           for cell in $wanted; do
@@ -137,7 +130,7 @@ jobs:
             esac
           done
           if [ -z "$cells" ]; then
-            echo "real_load: no cell to run on this $EVENT run (cells: '$wanted')"
+            echo "real_load: no cell to run named by this dispatch (cells: '$wanted')"
             exit 1
           fi
           echo "$cells" > "$base/cells.txt"
