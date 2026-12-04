@@ -25,6 +25,12 @@
 
 #if defined( __linux__ )
 #include <sys/mman.h>
+#if defined( __has_feature )
+#if __has_feature( memory_sanitizer )
+#include <sanitizer/msan_interface.h>
+#define ROCKETNET_DEFAULT_MAP_MSAN 1
+#endif // #if __has_feature( memory_sanitizer )
+#endif // #if defined( __has_feature )
 #endif // #if defined( __linux__ )
 
 // -------------------------------------------------
@@ -408,7 +414,7 @@ void rocketnet_spam( const char * format, ... )
 // transparent huge pages, where there is nothing to keep off. An allocator
 // the application installs is its own and is left as it is (docs/MEMORY.md).
 #if defined( __linux__ )
-#define ROCKETNET_DEFAULT_MAP_BYTES ( 128u * 1024u )
+#define ROCKETNET_DEFAULT_MAP_BYTES ( (size_t) 128 * 1024 )
 #define ROCKETNET_DEFAULT_PREFIX_BYTES 16u
 
 void * rocketnet_default_malloc_function( void * context, size_t bytes )
@@ -429,6 +435,13 @@ void * rocketnet_default_malloc_function( void * context, size_t bytes )
             return NULL;
         }
         (void) madvise( map, total, MADV_NOHUGEPAGE ); // a hint; see above
+#if defined( ROCKETNET_DEFAULT_MAP_MSAN )
+        // MemorySanitizer takes a fresh mapping as initialized (the kernel
+        // zero-fills it); malloc's blocks it takes as uninitialized. Poison
+        // the mapping so an uninitialized read of a large block is reported
+        // as it was when every block came from malloc.
+        __msan_allocated_memory( map, total );
+#endif // #if defined( ROCKETNET_DEFAULT_MAP_MSAN )
         start = (uint8_t *) map;
         mapped = (uint64_t) total;
     }
