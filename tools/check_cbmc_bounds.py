@@ -122,13 +122,24 @@ def check(files):
 
 
 def self_test():
+    # the true values come from the SDK headers themselves and the stale ones
+    # are one past them, so a changed constant (connect token v3 moved both)
+    # cannot leave the self-test asserting an old value as true
+    payload, connect_data = evaluate(["ROCKETNET_RECEIVE_PAYLOAD_BYTES", "ROCKETNET_CONNECT_DATA_BYTES"])
+    if payload is None or connect_data is None:
+        print("FAIL: the SDK headers do not define ROCKETNET_RECEIVE_PAYLOAD_BYTES and ROCKETNET_CONNECT_DATA_BYTES",
+              file=sys.stderr)
+        return False
     with tempfile.TemporaryDirectory(prefix="cbmc_bounds_self_test_") as directory:
         planted = Path(directory) / "planted.md"
-        for text in ("payload 0..`ROCKETNET_RECEIVE_PAYLOAD_BYTES` (1439)\n",
-                     "`bytes` in `[0, 1439]` (`ROCKETNET_RECEIVE_PAYLOAD_BYTES`)\n"):
+        for text, want in ((f"payload 0..`ROCKETNET_RECEIVE_PAYLOAD_BYTES` ({payload})\n", True),
+                           (f"`bytes` in `[0, {payload}]` (`ROCKETNET_RECEIVE_PAYLOAD_BYTES`)\n", True),
+                           (f"payload 0..`ROCKETNET_RECEIVE_PAYLOAD_BYTES` ({payload + 1})\n", False),
+                           (f"`bytes` in `[0, {payload + 1}]` (`ROCKETNET_RECEIVE_PAYLOAD_BYTES`)\n", False)):
             planted.write_text(text, encoding="utf-8")
-            if check([planted]):
-                print(f"FAIL: a stale statement passed the check: {text.strip()}", file=sys.stderr)
+            if check([planted]) != want:
+                print(f"FAIL: a {'true' if want else 'stale'} statement was {'refused' if want else 'passed'}: {text.strip()}",
+                      file=sys.stderr)
                 return False
         tree = Path(directory) / "tree" / "sub"
         tree.mkdir(parents=True)
@@ -143,8 +154,8 @@ def self_test():
         cpp_tree = Path(directory) / "cpp_tree" / "harness"
         cpp_tree.mkdir(parents=True)
         harness = cpp_tree / "planted.cpp"
-        for text, want in (("/* exactly ROCKETNET_CONNECT_DATA_BYTES (384) signed bytes */\n", True),
-                           ("/* exactly ROCKETNET_CONNECT_DATA_BYTES (385) signed bytes */\n", False)):
+        for text, want in ((f"/* exactly ROCKETNET_CONNECT_DATA_BYTES ({connect_data}) signed bytes */\n", True),
+                           (f"/* exactly ROCKETNET_CONNECT_DATA_BYTES ({connect_data + 1}) signed bytes */\n", False)):
             harness.write_text(text, encoding="utf-8")
             files = collect(cpp_tree.parent)
             if harness not in files:
@@ -159,7 +170,7 @@ def self_test():
         if check([empty]):
             print("FAIL: a tree with no statements passed the check", file=sys.stderr)
             return False
-    print("OK self-test: stale statements in both forms, a stale C++ harness comment and an empty tree are refused; .md, .c, .cpp and .h are read")
+    print(f"OK self-test (SDK: RECEIVE_PAYLOAD_BYTES {payload}, CONNECT_DATA_BYTES {connect_data}): true statements in both forms pass, stale statements in both forms, a stale C++ harness comment and an empty tree are refused; .md, .c, .cpp and .h are read")
     return True
 
 
