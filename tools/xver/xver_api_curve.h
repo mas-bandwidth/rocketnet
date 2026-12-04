@@ -11,8 +11,10 @@
     ROCKETNET_SERVER_PUBLIC_KEY_BYTES (and not ROCKETNET_SERVER_KEY_BYTES).
 */
 
-#ifndef XVER_API_CURVE_H
-#define XVER_API_CURVE_H
+#pragma once
+
+#ifndef ROCKETNET_TOOLS_XVER_XVER_API_CURVE_H
+#define ROCKETNET_TOOLS_XVER_XVER_API_CURVE_H
 
 #define XVER_API_NAME "curve"
 
@@ -41,6 +43,24 @@ static void xver_api_server_key_hex( struct rocketnet_server_t * server, char * 
     out[2 * ROCKETNET_SERVER_PUBLIC_KEY_BYTES] = '\0';
 }
 
+// the value of one hex digit, or -1
+static int xver_api_hex_digit( char c )
+{
+    if ( c >= '0' && c <= '9' )
+    {
+        return c - '0';
+    }
+    if ( c >= 'a' && c <= 'f' )
+    {
+        return c - 'a' + 10;
+    }
+    if ( c >= 'A' && c <= 'F' )
+    {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
 // mint a development connect token for address. key_hex is the server's
 // "SRV key" value; "-" is a server of the symmetric API (v1.4.0 and later),
 // which has no public key and cannot open this token: the token is sealed to
@@ -62,15 +82,16 @@ static enum rocketnet_status_t xver_api_dev_token( const char * address, const c
         }
         for ( int i = 0; i < ROCKETNET_SERVER_PUBLIC_KEY_BYTES; i++ )
         {
-            unsigned value = 0;
-            if ( sscanf( key_hex + 2 * i, "%2x", &value ) != 1 )
+            const int high = xver_api_hex_digit( key_hex[2 * i] );
+            const int low = xver_api_hex_digit( key_hex[2 * i + 1] );
+            if ( high < 0 || low < 0 )
             {
                 return ROCKETNET_STATUS_INVALID_ARGUMENT;
             }
-            key[i] = (uint8_t) value;
+            key[i] = (uint8_t) ( high * 16 + low );
         }
     }
     return rocketnet_create_dev_connect_token( address, NULL, key, 300, timeout_seconds, client_id, protocol_id, (uint64_t) time( NULL ), NULL, token );
 }
 
-#endif // #ifndef XVER_API_CURVE_H
+#endif // ROCKETNET_TOOLS_XVER_XVER_API_CURVE_H

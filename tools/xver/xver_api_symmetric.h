@@ -10,8 +10,10 @@
     ROCKETNET_SERVER_KEY_BYTES.
 */
 
-#ifndef XVER_API_SYMMETRIC_H
-#define XVER_API_SYMMETRIC_H
+#pragma once
+
+#ifndef ROCKETNET_TOOLS_XVER_XVER_API_SYMMETRIC_H
+#define ROCKETNET_TOOLS_XVER_XVER_API_SYMMETRIC_H
 
 #define XVER_API_NAME "symmetric"
 
@@ -44,4 +46,4 @@ static enum rocketnet_status_t xver_api_dev_token( const char * address, const c
     return rocketnet_create_dev_connect_token( address, NULL, 300, timeout_seconds, client_id, protocol_id, (uint64_t) time( NULL ), NULL, token );
 }
 
-#endif // #ifndef XVER_API_SYMMETRIC_H
+#endif // ROCKETNET_TOOLS_XVER_XVER_API_SYMMETRIC_H
