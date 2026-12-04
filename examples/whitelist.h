@@ -249,7 +249,7 @@ static inline rn_cli_socket_t rn_cli_http_connect( const char * address, int64_t
 
 #ifdef _WIN32
     u_long non_blocking = 1;
-    const int set_non_blocking = ioctlsocket( s, FIONBIO, &non_blocking ) == 0;
+    const int set_non_blocking = ioctlsocket( s, (long) FIONBIO, &non_blocking ) == 0;
     const int connect_result = set_non_blocking ? connect( s, found->ai_addr, (int) found->ai_addrlen ) : -1;
     const int in_progress = connect_result != 0 && WSAGetLastError() == WSAEWOULDBLOCK;
 #else // #ifdef _WIN32

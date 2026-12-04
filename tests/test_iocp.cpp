@@ -438,8 +438,11 @@ static void test_create_cleanup()
     DWORD handle_baseline;
     CHECK( GetProcessHandleCount( GetCurrentProcess(), &handle_baseline ) );
 
-    // every refused allocation is named with the size the allocator was asked
-    // for; the transport's own storage is one of them
+    // every refused allocation is named with the size the SDK asked
+    // rocketnet_malloc for: the size the allocator was asked for, less the
+    // header and alignment slack rocketnet_malloc adds to every block
+    // (rocketnet_allocation_overhead, larger where red zones are on); the
+    // transport's own storage is one of them
     bool named_the_transport = false;
     for ( int i = 0; i < count; ++i )
     {
@@ -450,13 +453,14 @@ static void test_create_cleanup()
             create_log_scope scope;
             transport = rocketnet_server_iocp_create( NULL, &bind, 2, ROCKETNET_DEFAULT_MAX_CLIENTS );
             fail_allocation = -1;
+            CHECK( failed_allocation_bytes.load() > rocketnet_allocation_overhead() );
+            const unsigned long long refused = (unsigned long long) ( failed_allocation_bytes.load() - rocketnet_allocation_overhead() );
             char named[96];
-            snprintf( named, sizeof( named ), ": could not allocate %llu bytes for ", (unsigned long long) failed_allocation_bytes.load() );
+            snprintf( named, sizeof( named ), ": could not allocate %llu bytes for ", refused );
             CHECK( create_log_has( named ) );
             std::lock_guard<std::mutex> lock( create_log_mutex );
             char line[128];
-            snprintf( line, sizeof( line ), "iocp transport create: could not allocate %llu bytes for the transport\n",
-                      (unsigned long long) failed_allocation_bytes.load() );
+            snprintf( line, sizeof( line ), "iocp transport create: could not allocate %llu bytes for the transport\n", refused );
             named_the_transport = named_the_transport || create_log.find( line ) != std::string::npos;
         }
         CHECK( !transport );
@@ -4489,7 +4493,14 @@ int main( int argc, char ** argv )
 
     for ( int i = 1; i < argc; ++i )
     {
+        // the create cleanup case runs first in a whole run; by name it is
+        // the per-commit Windows case (ci.yml, happy path / windows)
         bool found = false;
+        if ( strcmp( argv[i], "test_iocp_transport_create_cleanup" ) == 0 )
+        {
+            test_create_cleanup();
+            found = true;
+        }
         for ( const fault_case_t & c : fault_cases )
         {
             if ( strcmp( argv[i], c.name ) == 0 )

@@ -2667,6 +2667,19 @@ jobs:
           "$RUNNER_TEMP/happy_path.test$exe" "${test_timeout[@]}"
           "$RUNNER_TEMP/happy_path$exe"
 
+      # The whole test_iocp run is nightly. Its create cleanup case (every
+      # allocation of an IOCP create refused in turn, each refusal named in
+      # the error line with its size, nothing leaked) is red per commit too:
+      # the whole tree is already built here and the case takes about 2 s
+      # (measured on captain, 2026-12-04). It went red in every nightly
+      # Windows cell from 2026-11-26 to 2026-12-04 unseen per commit.
+      - name: IOCP create cleanup (Windows, real sockets)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./bin/Release/test_iocp.exe test_iocp_transport_create_cleanup
+
       - name: Enforce combined unit and functional timing
         shell: bash
         env:
