@@ -156,12 +156,34 @@ for t in "${TARGETS[@]}"; do build_targets+=(--target "fuzz_replay_$t"); done
 $SLOT cmake --build "$BUILD" "${build_targets[@]}" --parallel "$JOBS" >"$OUT/build.log" 2>&1
 
 mkdir -p "$OUT/raw"
+
+# replay every file under a corpus directory through a target's replay
+# driver, its profiles named <target>-<kind>-*; the output is kept, so a
+# failure names its oracle and the first input that fails alone
+replay_corpus()
+{
+    local t="$1" bin="$2" kind="$3" dir="$4" what="$5"
+    local replay_log="$OUT/$t-$kind-$(basename "$dir").log"
+    if ! find "$dir" -type f -print0 | LLVM_PROFILE_FILE="$OUT/raw/$t-$kind-%p%c.profraw" xargs -0 $SLOT "$bin" >"$replay_log" 2>&1; then
+        echo "fuzz_coverage: $t failed replaying $what in $dir; log $replay_log" >&2
+        grep -m 5 -E 'fuzz oracle failed:|ERROR: |runtime error:|SUMMARY:' "$replay_log" >&2 || [ $? -eq 1 ]
+        local input
+        while IFS= read -r -d '' input; do
+            if ! LLVM_PROFILE_FILE="$OUT/reproducer-%p.profraw" $SLOT "$bin" "$input" >/dev/null 2>&1; then
+                echo "  REPRODUCER $t $input" >&2
+                break
+            fi
+        done < <(find "$dir" -type f -print0 | sort -z)
+        exit 1
+    fi
+}
+
 for t in "${TARGETS[@]}"; do
     bin="bin/fuzz_replay_$t"
     seeds="$(seeds_for "$t")"
     if [ -d "$seeds" ] && [ -n "$(ls -A "$seeds")" ]; then
         echo "running $t over $seeds"
-        LLVM_PROFILE_FILE="$OUT/raw/$t-corpus-%p%c.profraw" $SLOT "$bin" "$seeds"/* >/dev/null 2>&1
+        replay_corpus "$t" "$bin" corpus "$seeds" "the committed corpus"
     fi
     if [ -n "${FUZZ_COV_CORPORA:-}" ]; then
         # the campaign corpora: directories named corpus-<os>-<target>-<ref>
@@ -174,26 +196,17 @@ for t in "${TARGETS[@]}"; do
             n="$(find "$dir" -type f | wc -l | tr -d ' ')"
             campaign=$((campaign + n))
             [ "$n" -gt 0 ] || continue
-            # the replay's own output is kept, so a failure names its oracle
-            # and the first input that fails alone
-            replay_log="$OUT/$t-campaign-$(basename "$dir").log"
-            if ! find "$dir" -type f -print0 | LLVM_PROFILE_FILE="$OUT/raw/$t-campaign-%p%c.profraw" xargs -0 $SLOT "$bin" >"$replay_log" 2>&1; then
-                echo "fuzz_coverage: $t failed replaying the campaign corpus in $dir; log $replay_log" >&2
-                grep -m 5 -E 'fuzz oracle failed:|ERROR: |runtime error:|SUMMARY:' "$replay_log" >&2 || [ $? -eq 1 ]
-                while IFS= read -r -d '' input; do
-                    if ! LLVM_PROFILE_FILE="$OUT/reproducer-%p.profraw" $SLOT "$bin" "$input" >/dev/null 2>&1; then
-                        echo "  REPRODUCER $t $input" >&2
-                        break
-                    fi
-                done < <(find "$dir" -type f -print0 | sort -z)
-                exit 1
-            fi
+            replay_corpus "$t" "$bin" campaign "$dir" "the campaign corpus"
         done
         echo "replayed $t over $campaign campaign inputs from $FUZZ_COV_CORPORA"
     fi
     if [ "$ITERS" -gt 0 ]; then
         echo "running $t over $ITERS random inputs"
-        LLVM_PROFILE_FILE="$OUT/raw/$t-random-%p%c.profraw" FUZZ_ITERS="$ITERS" $SLOT "$bin" >/dev/null 2>&1
+        if ! LLVM_PROFILE_FILE="$OUT/raw/$t-random-%p%c.profraw" FUZZ_ITERS="$ITERS" $SLOT "$bin" >"$OUT/$t-random.log" 2>&1; then
+            echo "fuzz_coverage: $t failed on random inputs (FUZZ_ITERS=$ITERS); log $OUT/$t-random.log" >&2
+            grep -m 5 -E 'fuzz oracle failed:|ERROR: |runtime error:|SUMMARY:' "$OUT/$t-random.log" >&2 || [ $? -eq 1 ]
+            exit 1
+        fi
     fi
     $LLVM_PROFDATA merge "$OUT"/raw/"$t"-*.profraw -o "$OUT/$t.profdata"
 done
