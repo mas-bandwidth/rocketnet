@@ -18224,6 +18224,28 @@ void rocketnet_functional_log_ring_dump()
     fflush( stdout );
 }
 
+// whether a captured line holds the text (a case that retries a create the OS
+// refused reads the refusal's error line), and the capture emptied after it
+bool rocketnet_functional_log_ring_has( const char * text )
+{
+    std::lock_guard<std::mutex> guard( rocketnet_test_log_lock );
+    const int lines = rocketnet_test_log_ring_lines < ROCKETNET_FUNCTIONAL_LOG_RING_LINES ? rocketnet_test_log_ring_lines : ROCKETNET_FUNCTIONAL_LOG_RING_LINES;
+    const int first = rocketnet_test_log_ring_lines - lines;
+    for ( int i = 0; i < lines; i++ )
+    {
+        if ( strstr( rocketnet_test_log_ring[( first + i ) % ROCKETNET_FUNCTIONAL_LOG_RING_LINES], text ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void rocketnet_functional_log_ring_clear()
+{
+    rocketnet_test_log_ring_clear();
+}
+
 // A failed library assert in a case: the library's default logs through the
 // installed log function, which a case may replace with one that keeps only
 // what it counts, and the suite's own capture holds error lines for a failed
