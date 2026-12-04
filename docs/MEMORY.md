@@ -482,16 +482,21 @@ with `OUT_OF_MEMORY`, and a start whose transport cannot be allocated fails.
 Count the plan of every server and client in the process against the commit
 limit, not against free RAM ([WINDOWS.md](WINDOWS.md#limits-for-1000-clients)).
 
-On Linux the touched pages are base pages, not transparent huge pages. A
-server touches its plan sparsely, so a 2 MiB huge page for each touch would
-make it resident many times over: a 1000-slot server and its clients in one
-process peaked at 18 GiB where base pages hold under 600 MiB, on Ubuntu 26.04
-arm64, whose glibc asks for huge pages for every block malloc maps. The
-default allocator therefore maps each block of 128 KiB or more itself and
-marks it `MADV_NOHUGEPAGE` before touching it. An allocator you install with
-`rocketnet_init` is yours and is used as it is: if it is glibc's malloc on such
-a host, run the process with `GLIBC_TUNABLES=glibc.malloc.hugetlb=0`, or have
-it keep large blocks off huge pages as the default allocator does.
+Transparent huge pages on Linux. The library allocates through malloc (or the
+allocator you install) and leaves the page size to it. Where malloc asks for
+transparent huge pages (Ubuntu 26.04's glibc on arm64 does, for its heap and
+every block it maps), a server's sparsely touched plan is resident in 2 MiB
+pages: the Debug unit case `test_server_stats_current_every_update` (a
+1000-slot server and its clients in one process) peaked at 18,108 MiB, against
+584 MiB on base pages, on an AWS c7g.4xlarge. The unit and functional suites
+therefore run their own processes off huge pages (`tests/huge_pages_off.h`);
+the library does not. In a single-host loopback A/B on an AWS c7g.8xlarge
+(Graviton3, 1000 players at peak, the space frame shape, six interleaved
+pairs), huge pages took 0.470 ms of the main thread a frame at p99 against
+0.518 ms on base pages (9% less, every pair), and 90.2 core-ms of the game
+threads a frame against 91.4 (1.4% less, every pair), for a peak resident set
+of 7,293 MiB against 745 MiB. The deployer chooses: to run on base pages, start
+the process with `GLIBC_TUNABLES=glibc.malloc.hugetlb=0`.
 
 Multiply the total stacks by the host's default stack reserve. Use the probe
 below for byte totals from the exact build and configured geometry; allocator
