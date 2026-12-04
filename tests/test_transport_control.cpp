@@ -12,6 +12,13 @@
 #include "rocketnet_connect_token.h"
 #include "loopback_hub.h"
 
+#if defined( __has_feature )
+#if __has_feature( memory_sanitizer )
+#include <sanitizer/msan_interface.h>
+#define CONTROL_MSAN 1
+#endif // #if __has_feature( memory_sanitizer )
+#endif // #if defined( __has_feature )
+
 // check_passed is not const: MSVC 14.29 and older warn C4127 on a constant condition
 #define CHECK( x ) do { bool check_passed = !!(x); if ( !check_passed ) { fprintf(stderr, "control check failed: %s (%s:%d)\n", #x, __FILE__, __LINE__); exit(1); } } while (0)
 
@@ -2069,7 +2076,21 @@ static void test_client_connection_reset_writes_only_what_it_owns()
 
     CHECK( client->payload_ring[0].num_packets == 0 );
 
-    const uint8_t * after = (const uint8_t *) client;
+    // Construction leaves the buffer members' bytes and the tail padding
+    // unwritten by design (rocketnet_client_transport_construct), so the
+    // byte compare reads bytes that hold no value and MemorySanitizer reports
+    // it. The compare runs on two copies and only the copies are unpoisoned:
+    // the live transport keeps its shadow, so a library read of a byte
+    // nothing wrote is still reported where it happens, and a reset that
+    // writes any byte it does not own still fails the compare.
+
+    uint8_t * after = (uint8_t *) malloc( bytes );
+    CHECK( after != NULL );
+    memcpy( after, (const void *) client, bytes );
+#if defined( CONTROL_MSAN )
+    __msan_unpoison( before, bytes );
+    __msan_unpoison( after, bytes );
+#endif // #if defined( CONTROL_MSAN )
     size_t changed = 0;
     for ( size_t offset = 0; offset < bytes; offset++ )
     {
@@ -2112,6 +2133,7 @@ static void test_client_connection_reset_writes_only_what_it_owns()
         client->payload_ring[ring].num_packets = 0;
     }
 
+    free( after );
     free( before );
     rn_native_client_transport_stop_and_destroy( client );
     delete fake;
