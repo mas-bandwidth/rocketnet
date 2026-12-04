@@ -37,6 +37,10 @@
     A rule that holds datagrams back an update makes at least the second
     message of each frame late (half of all, and nearly all in practice); a
     loaded runner that stalls a thread for a fifth of a frame makes a few late.
+    A probe thread beside the measurement records the host's stalls; the bound
+    holds on the messages no stall touched, and an attempt over it only through
+    stalled ones is VOID and runs again (RECEIVE_LATENCY_ATTEMPTS; every attempt
+    VOID fails the case as VOID).
     It also requires every message to arrive. A client row in a DEV build also
     requires that the clients' update opened no session packet on its own
     thread (rocketnet_crypto_tally): once connected, the I/O thread opens
@@ -94,6 +98,21 @@ const char * rocketnet_xdp_veth_host( bool ipv6, bool far );
 #define RECEIVE_LATENCY_CLIENT_PHASE 0.75
 #define RECEIVE_LATENCY_LATE_PERCENT 10
 #define RECEIVE_LATENCY_PROTOCOL_ID 0x524c4154454e4359ULL
+
+// the host-stall probe beside the measurement: a thread that sleeps
+// RECEIVE_LATENCY_PROBE_SLEEP at a time and records every wake that came
+// RECEIVE_LATENCY_STALL_FRACTION of a frame or more past its due (the
+// slack a message sent at the later phase has before the next update is
+// 0.45 of a frame). An enforced row that is over the late bound only because
+// of messages whose due window such a stall overlapped measured the host,
+// not the transport: the attempt is VOID and runs again, at most
+// RECEIVE_LATENCY_ATTEMPTS times, and a case whose every attempt was VOID
+// fails as VOID. Late messages the host did not stall are held to the same
+// bound in every attempt, so a transport that holds datagrams back fails at
+// once (Glenn's rule: a wall-clock check needs a host that can honour it)
+#define RECEIVE_LATENCY_PROBE_SLEEP 0.001
+#define RECEIVE_LATENCY_STALL_FRACTION 0.2
+#define RECEIVE_LATENCY_ATTEMPTS 3
 
 uint64_t rocketnet_functional_token_timestamp( uint64_t token_epoch_unix_seconds, double time );
 
@@ -208,7 +227,7 @@ static double receive_latency_wait_until( double due )
     return now;
 }
 
-static bool receive_latency_send( struct rocketnet_client_t * client, uint32_t sequence )
+static bool receive_latency_send( struct rocketnet_client_t * client, uint32_t sequence, double * sent_at )
 {
     struct receive_latency_payload_t payload;
     memset( &payload, 0, sizeof( payload ) );
@@ -223,6 +242,7 @@ static bool receive_latency_send( struct rocketnet_client_t * client, uint32_t s
         return false;
     }
     payload.send_time = rocketnet_time();
+    *sent_at = payload.send_time;
     memcpy( data, &payload, sizeof( payload ) );
     if ( !rocketnet_client_finish_message( client, (int) sizeof( payload ) ) )
     {
@@ -266,7 +286,10 @@ static bool receive_latency_io_uring_unbuilt( const struct receive_latency_row_t
     return strcmp( row->server_transport, "io_uring" ) == 0 && !rocketnet_transport_definition( ROCKETNET_TRANSPORT_IO_URING )->backend;
 }
 
-static void receive_latency_run( const struct receive_latency_row_t * row )
+// one attempt: false when it was VOID (the host stalled it), true when it
+// measured the row within the bound or had nothing to measure; a measured
+// failure ends the process through receive_latency_check
+static bool receive_latency_run( const struct receive_latency_row_t * row, int attempt )
 {
     const char * name = row->name;
 
@@ -365,7 +388,7 @@ static void receive_latency_run( const struct receive_latency_row_t * row )
         }
 #endif // #if ROCKETNET_PLATFORM == ROCKETNET_PLATFORM_LINUX && ROCKETNET_XDP
         receive_latency_check( unbuilt_io_uring, name, "the server was granted another transport than the row measures" );
-        return;
+        return true;
     }
 
     char server_address[ROCKETNET_MAX_ADDRESS_STRING_BYTES];
@@ -457,6 +480,9 @@ static void receive_latency_run( const struct receive_latency_row_t * row )
     const int total = frames * RECEIVE_LATENCY_PHASES * RECEIVE_LATENCY_CLIENTS;
     std::vector<double> send_time( (size_t) total, 0.0 );
     std::vector<int> received_at( (size_t) total, -1 );
+    // each message's send time as its sender took it, whether or not it
+    // arrived (written by the sending thread, read after the join)
+    std::vector<double> sent_at( (size_t) total, 0.0 );
     // both sides update frames + 2 times, the last two after the last send;
     // in a client row the clients go on until two of their updates have begun
     // after the server's last send, at most frames updates more
@@ -488,6 +514,31 @@ static void receive_latency_run( const struct receive_latency_row_t * row )
 
     const double start = rocketnet_time() + 0.1;
 
+    // the host-stall probe, from before the first update to after the last:
+    // each wake RECEIVE_LATENCY_STALL_FRACTION of a frame or more past its due
+    // is a stall, [the sleep's start, the wake]
+    struct receive_latency_stall_t
+    {
+        double begin;
+        double end;
+    };
+    std::vector<struct receive_latency_stall_t> stalls;
+    std::atomic<bool> probe_stop( false );
+    const double stall_seconds = RECEIVE_LATENCY_STALL_FRACTION / rate;
+    std::thread probe_thread( [&]()
+                              {
+        double before = rocketnet_time();
+        while ( !probe_stop.load() )
+        {
+            rocketnet_sleep( RECEIVE_LATENCY_PROBE_SLEEP );
+            const double after = rocketnet_time();
+            if ( after - before - RECEIVE_LATENCY_PROBE_SLEEP >= stall_seconds )
+            {
+                stalls.push_back( { before, after } );
+            }
+            before = after;
+        } } );
+
     std::thread client_thread( [&]()
                                {
         if ( row->direction == RECEIVE_LATENCY_SERVER )
@@ -516,7 +567,8 @@ static void receive_latency_run( const struct receive_latency_row_t * row )
                         }
                         for ( int c = 0; c < RECEIVE_LATENCY_CLIENTS; c++ )
                         {
-                            receive_latency_check( receive_latency_send( clients[c], receive_latency_sequence( f, phase, c ) ), name, "client send refused" );
+                            const uint32_t sequence = receive_latency_sequence( f, phase, c );
+                            receive_latency_check( receive_latency_send( clients[c], sequence, &sent_at[sequence] ), name, "client send refused" );
                         }
                     }
                     sent_frame = f;
@@ -628,6 +680,7 @@ static void receive_latency_run( const struct receive_latency_row_t * row )
                     memset( &payload, 0, sizeof( payload ) );
                     payload.sequence = receive_latency_sequence( k, phase, c );
                     payload.send_time = rocketnet_time();
+                    sent_at[payload.sequence] = payload.send_time;
                     uint8_t * data = rocketnet_server_start_message( server, (uint64_t) slot[c], 0, ROCKETNET_RELIABILITY_UNRELIABLE, (int) sizeof( payload ) );
                     receive_latency_check( data != NULL, name, "server send refused" );
                     memcpy( data, &payload, sizeof( payload ) );
@@ -646,13 +699,34 @@ static void receive_latency_run( const struct receive_latency_row_t * row )
 
     stop.store( true );
     client_thread.join();
+    probe_stop.store( true );
+    probe_thread.join();
 
     // count: a message is late when the update that returned it is not the
     // first to begin after its send
 
     const std::vector<double> & updates = row->direction == RECEIVE_LATENCY_SERVER ? server_update : client_update;
+    // a late (or, where loss counts late, lost) message is stalled when a
+    // probe stall overlaps its due window: from its send to the first update
+    // after it, the one that should have returned it
+    auto stalled = [&]( double sent ) -> bool
+    {
+        const int due = receive_latency_first_after( updates, sent );
+        const double due_time = due < (int) updates.size() ? updates[(size_t) due] : sent + 1.0 / rate;
+        for ( const struct receive_latency_stall_t & stall : stalls )
+        {
+            if ( stall.begin < due_time && stall.end > sent )
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+
     int late = 0;
     int lost = 0;
+    int late_stalled = 0;
+    int lost_stalled = 0;
     double sum = 0.0;
     double worst = 0.0;
     for ( int s = 0; s < total; s++ )
@@ -660,10 +734,12 @@ static void receive_latency_run( const struct receive_latency_row_t * row )
         if ( received_at[(size_t) s] < 0 )
         {
             lost++;
+            lost_stalled += stalled( sent_at[(size_t) s] ) ? 1 : 0;
             continue;
         }
         const int due = receive_latency_first_after( updates, send_time[(size_t) s] );
         late += received_at[(size_t) s] > due ? 1 : 0;
+        late_stalled += received_at[(size_t) s] > due && stalled( send_time[(size_t) s] ) ? 1 : 0;
         const double wait = ( updates[(size_t) received_at[(size_t) s]] - send_time[(size_t) s] ) * rate;
         sum += wait;
         worst = wait > worst ? wait : worst;
@@ -675,6 +751,15 @@ static void receive_latency_run( const struct receive_latency_row_t * row )
     snprintf( line, sizeof( line ), "receive latency %s: %d messages, %d late, %d lost, wait mean %.1f ms max %.1f ms at %.0f Hz (mean %.3f max %.3f updates)\n",
               name, total, late, lost, mean * 1000.0 / rate, worst * 1000.0 / rate, rate, mean, worst );
     printf( "%s", line );
+    double longest_stall = 0.0;
+    for ( const struct receive_latency_stall_t & stall : stalls )
+    {
+        longest_stall = stall.end - stall.begin > longest_stall ? stall.end - stall.begin : longest_stall;
+    }
+    char host_line[256];
+    snprintf( host_line, sizeof( host_line ), "receive latency %s: attempt %d: host stalls of %.1f ms or more: %d, longest %.1f ms; %d late and %d lost inside one\n",
+              name, attempt, stall_seconds * 1000.0, (int) stalls.size(), longest_stall * 1000.0, late_stalled, lost_stalled );
+    printf( "%s", host_line );
     if ( row->direction == RECEIVE_LATENCY_CLIENT )
     {
         printf( "receive latency %s: update opened %llu raw-fallback payloads, %llu after the I/O thread opened one\n", name,
@@ -691,6 +776,7 @@ static void receive_latency_run( const struct receive_latency_row_t * row )
         if ( file )
         {
             fputs( line, file );
+            fputs( host_line, file );
             fclose( file );
         }
     }
@@ -711,21 +797,35 @@ static void receive_latency_run( const struct receive_latency_row_t * row )
     // the portable client's delay under load is reported, not enforced
     // (Glenn, 2026-11-13: "we don't care about delay if we are under load for
     // portable client")
+    bool void_attempt = false;
     if ( row->delay_enforced )
     {
         int counted_late = late;
+        int counted_stalled = late_stalled;
         if ( row->loss_counts_late )
         {
             counted_late += lost;
+            counted_stalled += lost_stalled;
         }
         else
         {
             receive_latency_check( lost == 0, name, "a message never arrived" );
         }
-        char too_late[160];
-        snprintf( too_late, sizeof( too_late ), "more messages than the bound waited an extra %.1f ms at %.0f Hz (one update)%s", 1000.0 / rate, rate,
-                  row->loss_counts_late ? " or never arrived" : "" );
-        receive_latency_check( counted_late * 100 <= total * RECEIVE_LATENCY_LATE_PERCENT, name, too_late );
+        char too_late[200];
+        snprintf( too_late, sizeof( too_late ), "more messages than the bound waited an extra %.1f ms at %.0f Hz (one update)%s, with no host stall in their due window",
+                  1000.0 / rate, rate, row->loss_counts_late ? " or never arrived" : "" );
+        // the bound holds on the messages the host did not stall, in every
+        // attempt; over it only through stalled messages, the attempt is VOID
+        receive_latency_check( ( counted_late - counted_stalled ) * 100 <= total * RECEIVE_LATENCY_LATE_PERCENT, name, too_late );
+        if ( counted_late * 100 > total * RECEIVE_LATENCY_LATE_PERCENT )
+        {
+            printf( "receive latency %s: VOID attempt %d of %d: %d of the %d late%s messages waited through a host stall of %.1f ms or more beside them; "
+                    "the %d the host did not stall are within the bound. This attempt measured the host, not the transport\n",
+                    name, attempt, RECEIVE_LATENCY_ATTEMPTS, counted_stalled, counted_late, row->loss_counts_late ? " or lost" : "", stall_seconds * 1000.0,
+                    counted_late - counted_stalled );
+            fflush( stdout );
+            void_attempt = true;
+        }
     }
     else if ( strcmp( row->name, "client_portable" ) == 0 )
     {
@@ -751,6 +851,7 @@ static void receive_latency_run( const struct receive_latency_row_t * row )
         }
     }
 #endif // #if ROCKETNET_DEV
+    return !void_attempt;
 }
 
 static void receive_latency_run_named( const char * row_name )
@@ -759,7 +860,14 @@ static void receive_latency_run_named( const char * row_name )
     {
         if ( strcmp( receive_latency_rows[i].name, row_name ) == 0 )
         {
-            receive_latency_run( &receive_latency_rows[i] );
+            for ( int attempt = 1; attempt <= RECEIVE_LATENCY_ATTEMPTS; attempt++ )
+            {
+                if ( receive_latency_run( &receive_latency_rows[i], attempt ) )
+                {
+                    return;
+                }
+            }
+            receive_latency_check( false, row_name, "VOID: the host stalled every attempt past the bound, so the transport's latency was never measured on this host" );
             return;
         }
     }
