@@ -11,7 +11,9 @@
 #   windows / <toolset>     every MSVC toolset of Visual Studio 18 2026 on
 #                           the fleet Windows runner, x64 Release: v141 (MSVC
 #                           14.16), v142 (14.29), v143 (14.44), v145 at 14.51
-#                           (the default) and at 14.52. Each leg proves from
+#                           (the default) and at 14.52 (14.52.37025, the
+#                           newest MSVC the runner's VS 2026 18.11 carries,
+#                           its preview toolset). Each leg proves from
 #                           CMake's compiler record that the compiler it names
 #                           is the one that built (tools/check_toolchain_build.py
 #                           compiler). A toolset the runner lacks fails its
@@ -83,7 +85,7 @@ jobs:
           - { name: v142 MSVC 14.29 (VS 2019), id: v142, cmake: "v142", msvc: "14.29" }
           - { name: v143 MSVC 14.44 (VS 2022), id: v143, cmake: "v143", msvc: "14.44" }
           - { name: v145 MSVC 14.51 (VS 2026 default), id: v145-1451, cmake: "v145,version=14.51.36231", msvc: "14.51" }
-          - { name: v145 MSVC 14.52 (newest), id: v145-1452, cmake: "v145,version=14.52.36815", msvc: "14.52" }
+          - { name: v145 MSVC 14.52 (newest), id: v145-1452, cmake: "v145,version=14.52.37025", msvc: "14.52" }
     # keyed by the event as well as the ref: a dispatch never cancels or
     # displaces the scheduled night, and the night never cancels a dispatch
     concurrency:

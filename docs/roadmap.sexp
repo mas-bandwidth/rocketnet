@@ -948,11 +948,6 @@
    :text "DST caps messages at 16384 bytes (tests/dst_checks.h) and draws sizes from 14 to 16384 (rocketnet_dst_draw_size in tests/dst_harness.h), so it reaches about 15 fragments and never the 57-fragment default, the 64-fragment ceiling, or the resend bitmap words past them. 16384 is an input to the budget slack derivation (dst_checks.h, dst_harness.h), so raising it means deriving that slack again, not changing one constant."
    :date "2026-11-13" :origin "Tests review TA030 (P12)")
 
-  (item "nightly-runner-setup-gaps" :group "review-v1-2" :area "fleet"
-   :title "Nightly jobs red on runner setup, not code"
-   :text "Scheduled jobs that fail before testing anything: nightly-toolchains v143 and v145 (runs-on [self-hosted, Windows, X64, rocketnet-windows] matches runners without the toolset: MSB8020, or MSVC 14.52 not installed); nightly-ubuntu-lts-vms 24.04 (gpg-agent fails in the cloud image verify step). Settled 2026-12-04: nightly-framework clones the framework through the fleet's read-only deploy key, the appverif legs read the Application Verifier settings the fleet provisions per image name, and nightly-real-load is on demand only (item real-load-runner-jobs). Smallest fix for the rest: the toolsets on the runners the label picks and the gpg setup, each through the fleet's own tooling."
-   :date "2026-11-14" :origin "Nightly triage 2026-11-14")
-
   (item "fuzz-execs-floor-loaded-hosts" :group "review-v1-2" :area "tests"
    :title "Nightly fuzz macOS falls under its executions floor"
    :text "FUZZ-EXECS-FLOOR on mini-m5-1 and mini-m5-2 at a1a426851: client 4408 of 6003, server 4430 of 9000 per second; the Windows legs failed the same way at earlier shas; green on 11-12. GUESS: a floor measured on idle hosts and read on shared ones, not a regression. Settled by one run on an idle host. Fix then: a floor per host class, or a void on host load as the frame budget does."
