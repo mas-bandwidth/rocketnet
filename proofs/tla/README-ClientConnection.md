@@ -313,13 +313,8 @@ The seven S cases now run through `MCClientConnectionSym.tla`, whose header
 argues both reductions: nonces and session ids are model values under
 `Symmetry`, and `DeadView` merges states that differ only in variables no
 guard or checked property reads before they are overwritten. Both keep the
-safety the S runs check, and neither may be used for a liveness run. Two
-cases also changed size, and say what they give up in their headers:
-`SNone` runs at `MaxDelay` 0 (latency stays in `SDelay` and, with others and
-disconnects, `SFirstkind`), and `SArbitrary` runs with `Disconnects` FALSE
-(two attempts under arbitrary loss, the second after a timeout or a denial;
-disconnects and the server crash stay in the deterministic patterns).
-`ReachSNone` and `ReachSArbitrary` follow their case's constants.
+safety the S runs check, and neither may be used for a liveness run. No
+constant changed: every S case checks what it checked before.
 
 Measured on amd-2, 2 workers, beside other load (the 2026-11-28 weekly time on
 vision in brackets):

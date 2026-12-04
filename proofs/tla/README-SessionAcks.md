@@ -210,7 +210,7 @@ instance that exercises the clear. The two bitmap witnesses use the same instanc
 | Cfg | Spec | Instance | Expected |
 |---|---|---|---|
 | `MCSessionAcks.cfg` | `SpecSafety` | four sequences, `SentRing` 4, burns on, both links `"arbitrary"`, `Capacity` 2, reordering on, duplication off | pass |
-| `MCSessionAcksLive.cfg` | `Spec` | the gate instance at three sequences (four took 12.3 h weekly), with `OpenedSurfacesOrLaps` | pass (139,852 distinct states, 16 min at one worker); over the 110 s budget, `bench` debt |
+| `MCSessionAcksLive.cfg` | `Spec` | the gate instance, with `OpenedSurfacesOrLaps` | pass; over the 110 s budget, `bench` debt |
 | `MCSessionAcksLiveSmall.cfg` | `Spec` | two sequences, `Capacity` 1, duplication and reordering off | pass |
 | `MCSessionAcksLiveDup.cfg` | `Spec` | one sequence, burns off, data link `"none"`, ack link `"arbitrary"` with duplication, reordering off; `OpenedSurfacesOrLaps` only | pass |
 | `MCSessionAcksLiveLap.cfg` | `Spec` | three sequences, `SentRing` 2, `Window` 2, `MaxRanges` 1, burns off, both links `"arbitrary"`, `Capacity` 1, duplication and reordering off | pass |
