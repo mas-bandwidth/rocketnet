@@ -544,8 +544,9 @@ def setup_script(setup):
     return "".join(APPLY_STEP_FILES if line == STEP_BREAK else line + "\n" for line in setup.split("\n"))
 
 
-# a line that names a failure: a compiler's or a tool's error, a fatal, a TOOL-MISSING
-ERROR_LINE = re.compile(r"\b(error|fatal|failed|TOOL-MISSING)\b", re.I)
+# a line that names a failure: a compiler's or a tool's error, a fatal, a FAIL, a TOOL-MISSING; a
+# counter named like one (an ACTS line's Error=34) is not
+ERROR_LINE = re.compile(r"\b(error|fatal|failed|fail|TOOL-MISSING)\b(?!=)", re.I)
 
 
 def failure_detail(output):
@@ -866,10 +867,11 @@ def self_test(out=say):
         code_b, lines_b = go([good, lazy, matrixed, uncovered, broken_row], "--only", "w/stepbreak")
         expect("a step break hands GITHUB_ENV to the next setup step (RED)",
                has(lines_b, "PLANT-RED w/stepbreak") and code_b == 0, lines_b)
-        # a setup whose error is followed by more output: the BROKEN line names the error line
+        # a setup whose error is followed by more output: the BROKEN line names the error line, and a
+        # counter named Error= before it is not taken for one
         noisy = ["w/noisy", "w.yml", "matrixed", "Check ${{ matrix.part }}", "linux", "-",
                  "write:a.txt:BAD\\n",
-                 "echo 'x.h(252,50): error : planted signedness'\\nfor n in 1 2 3 4; do echo built $n; done\\nexit 1",
+                 "echo 'ACTS Call=5 Error=3'\\necho 'x.h(252,50): error : planted signedness'\\nfor n in 1 2 3 4; do echo built $n; done\\nexit 1",
                  "sh check.sh a.txt", r"check: BAD found in a\.txt"]
         code_n, lines_n = go([good, lazy, matrixed, uncovered, noisy], "--only", "w/noisy")
         expect("a BROKEN setup names its first error line, not only its tail",
