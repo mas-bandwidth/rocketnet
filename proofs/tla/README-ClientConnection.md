@@ -321,11 +321,11 @@ vision in brackets):
 
 | Case | distinct states | seconds |
 | --- | --- | --- |
-| `SNone` | 5,942,542 | 981 (stopped at 345,600) |
+| `SNone` | over 8.05 million at 1,200 s, queue growing (2.66 million) | not measured to the end (stopped at 345,600) |
 | `SFirst` | 4,770,672 | 749 (22,291, 192 million distinct) |
 | `SAlternate` | 2,109,466 | 293 (4,701, 43.1 million) |
 | `SBurst` | 2,791,586 | 392 (7,671) |
-| `SArbitrary` | over 4.86 million at 1,200 s, queue level near 670,000 | not finished in 1,200 s (stopped at 345,600) |
+| `SArbitrary` | over 4.88 million at 1,200 s, queue growing (1.70 million) | not measured to the end (stopped at 345,600) |
 | `SFirstkind` | over 6.5 million at 1,200 s, queue level near 780,000 | not finished in 1,200 s (7,849) |
 | `SDelay` | over 6.58 million at 1,200 s, queue falling (243,000) | not finished in 1,200 s (7,782) |
 
