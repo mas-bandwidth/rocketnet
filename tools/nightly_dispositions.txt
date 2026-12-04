@@ -42,8 +42,8 @@
 # because the fleet's ssh trust is control node only and no runner can drive
 # the LAN proof's machines (docs/LAN-PROOF.md). The appverif row left with its
 # fix (the legs read Application Verifier settings the fleet provisions per
-# image name; nothing writes the registry in a run), and the nightly-framework
-# row names what is left there: the framework's own move to connect token v3.
-nightly-framework.yml	framework on rocketnet main	rowan	2026-12-04	the framework's main is not on connect token v3 yet (robotgamedevelopers/framework pull request 126 moves it): run 47372115417 clones the framework through the fleet's read-only deploy key and vendors rocketnet main, then the framework's own build fails on the key API
+# image name; nothing writes the registry in a run). The nightly-framework
+# row left when the framework moved to connect token v3 (its pull request 126,
+# merged 2026-12-04).
 nightly-soak.yml	soak (main / windows)	glenn	2026-11-14	test_secrets_wiped_destroy_writes_only_keys waited 1800 s for the commit lock on aws-win-ci-1; the other slot was running nightly.yml windows / Release ASan of main@a1a426851 (08:43Z on), whose 1000-client cases held the lock about 2 hours each (fixed by b1434430c): a slow holder, not starvation (the day's "could not open" reds on aws-win-ci-3 were cross-account, fixed by fix/v1.1.x/commit-lock-cross-account); that job now keeps the per-case watchdog; roadmap windows-commit-lock-slot-starvation
 nightly.yml	linux / mutation	glenn	2026-11-14	194 new survivors in the daily slice against tools/mutation/survivors.tsv; roadmap mutation-slice-survivors
