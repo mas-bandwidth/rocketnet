@@ -52,6 +52,10 @@
 #include "rocketnet_driver.h"
 #include "rocketnet_client_io.h"
 
+#if defined( __APPLE__ )
+#include "rocketnet_msgx_socket_table.h"
+#endif // #if defined( __APPLE__ )
+
 // The interrupt matcher matches fixture lines. Transport creates live in tests/functional/.
 
 #if ROCKETNET_XDP
@@ -15497,6 +15501,7 @@ void rocketnet_test_server_host_memory_estimate_bounds_the_plan()
             { 1, 1065536ull, 1065536ull },
             { 1000, 66536000ull, 90536000ull },
             { ROCKETNET_MAX_CLIENTS, 1000000ull + max_clients * 65536ull, max_shared_receive + max_clients * 65536ull },
+            { ROCKETNET_MSGX_TABLE_MAX_SLOTS + 1, 0, 0 },
         };
 
         for ( const struct rocketnet_msgx_estimate_case_t & c : cases )
@@ -15509,9 +15514,12 @@ void rocketnet_test_server_host_memory_estimate_bounds_the_plan()
 
             // a row above the build's ROCKETNET_MAX_CLIENTS (the 1000 row in a
             // MAX_CLIENTS=512 build) is no plan: the estimate refuses it and
-            // reports zero, as for any max_clients past the build's bound
+            // reports zero, as for any max_clients past the build's bound. So
+            // is a row above msgx's socket table (ROCKETNET_MSGX_TABLE_MAX_SLOTS,
+            // docs/MACOS.md: msgx refuses it and such a server falls to
+            // portable), the ROCKETNET_MAX_CLIENTS row in a MAX_CLIENTS=32768 build
 
-            if ( c.max_clients > ROCKETNET_MAX_CLIENTS )
+            if ( c.max_clients > ROCKETNET_MAX_CLIENTS || c.max_clients > ROCKETNET_MSGX_TABLE_MAX_SLOTS )
             {
                 rocketnet_check( !rocketnet_server_transport_host_memory_estimate( &config, "msgx", &estimate ) );
                 rocketnet_check( estimate.total_bytes == 0 );

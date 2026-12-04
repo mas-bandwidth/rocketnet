@@ -1687,6 +1687,8 @@ static void posix_wait_for_send_refusal( rocketnet_platform_socket_t * socket, i
     posix_check( rocketnet_platform_socket_send_failures_remaining_for_testing( socket ) < armed );
 }
 
+#define POSIX_SEAM_RESUME_UPDATES 5000
+
 static void posix_transport_send_seam_cell( int ipv6, const char * server_transport_io, const char * server_pump )
 {
     struct posix_pair_t pair;
@@ -1818,6 +1820,8 @@ static void posix_transport_send_seam_cell( int ipv6, const char * server_transp
 
         // the next update's traffic goes: eight tagged payloads arrive whole
 
+        struct rocketnet_loss_gate_t gate;
+        rocketnet_loss_gate_begin( &gate, "posix_transport_send_seam" );
         for ( int i = 0; i < 8; i++ )
         {
             struct rocketnet_packet_context_t context;
@@ -1832,9 +1836,16 @@ static void posix_transport_send_seam_cell( int ipv6, const char * server_transp
         posix_check( rocketnet_platform_socket_send_failures( pair.server_socket ) - failures_before == dropped );
         posix_check( rocketnet_platform_socket_send_replay_failures( pair.server_socket ) - replay_failures_before == replay_dropped );
 
+        // Loopback does not promise delivery (tests/kernel_drops.h): each
+        // payload arrives whole, once and in order, and one missing at the
+        // end is lost only when the kernel counted it. The wait is counted in
+        // updates, never in wall time, so a descheduled runner cannot end it
+        // early (2026-12-03, studio nightly start, tsan msgx~portable: EAGAIN
+        // arrived short of 8; mini-m5 under background QoS, 2026-12-04, 1 of 10)
+
         int arrived = 0;
-        const double deadline = rocketnet_platform_time() + 5.0;
-        while ( arrived < 8 && rocketnet_platform_time() < deadline )
+        int next = 0;
+        for ( int pass = 0; next < 8 && pass < POSIX_SEAM_RESUME_UPDATES; pass++ )
         {
             posix_pair_update( &pair );
 
@@ -1844,23 +1855,33 @@ static void posix_transport_send_seam_cell( int ipv6, const char * server_transp
                 int payload_bytes = 0;
                 uint8_t * payload = rocketnet_client_transport_payload( pair.client, k, &payload_bytes );
                 posix_check( payload_bytes == 16 );
-                posix_check( payload[0] == (uint8_t) ( tag + arrived ) );
+                const int index = (int) (uint8_t) ( payload[0] - (uint8_t) tag );
+                posix_check( index >= next && index < 8 );
                 posix_check( payload[1] == 0x5a );
+                next = index + 1;
                 arrived++;
             }
 
             rocketnet_platform_sleep( 0.001 );
         }
 
-        posix_check( arrived == 8 );
+        if ( arrived < 8 )
+        {
+            const uint64_t kernel_lost = rocketnet_loss_gate_drops( &gate );
+            printf( "  seam %s %s server=%s: resumed %d/8 after %d updates, the kernel counted %llu lost\n", errors[e] == ENOBUFS ? "ENOBUFS" : "EAGAIN",
+                    ipv6 ? "ipv6" : "ipv4", server_transport_io, arrived, POSIX_SEAM_RESUME_UPDATES, (unsigned long long) kernel_lost );
+            fflush( stdout );
+            posix_check( arrived > 0 );
+            posix_check( (uint64_t) ( 8 - arrived ) <= kernel_lost );
+        }
         tag += 8;
         posix_pair_check_connected( &pair );
 
-        printf( "  seam %s %s server=%s: %s, dropped and counted %llu, replay refusals %llu, transport SEND_FAILED +%llu, pump %s, resumed 8/8\n",
+        printf( "  seam %s %s server=%s: %s, dropped and counted %llu, replay refusals %llu, transport SEND_FAILED +%llu, pump %s, resumed %d/8\n",
                 errors[e] == ENOBUFS ? "ENOBUFS" : "EAGAIN", ipv6 ? "ipv6" : "ipv4", server_transport_io,
                 retains ? "held 8/8 delivered once" : "terminal refusal",
                 (unsigned long long) dropped, (unsigned long long) replay_dropped, (unsigned long long) ( transport_failed - transport_failed_before ),
-                rocketnet_platform_socket_pump( pair.server_socket ) );
+                rocketnet_platform_socket_pump( pair.server_socket ), arrived );
         fflush( stdout );
     }
 
@@ -2931,10 +2952,18 @@ void rocketnet_test_posix_send_burst()
 
     static struct rocketnet_platform_send_t sends[POSIX_BURST_PACKETS];
     uint64_t drops = 0;
+    uint64_t kernel_lost = 0;
     const char * pump = NULL;
 
     for ( uint32_t sender_index = 0; sender_index < POSIX_BURST_SENDERS; sender_index++ )
     {
+        // the kernel's own count of what it lost of this sender's burst, read
+        // while the sender is still open (tests/kernel_drops.h: on macOS this
+        // process's sent-not-received backed by lo0's drops, on Linux this
+        // process's sockets' drops): loopback does not promise delivery
+        static struct rocketnet_loss_gate_t gate;
+        rocketnet_loss_gate_begin( &gate, "posix_send_burst" );
+
         rocketnet_address_t sender_bind;
         rocketnet_address_parse( &sender_bind, "127.0.0.1" );
 
@@ -2960,17 +2989,21 @@ void rocketnet_test_posix_send_burst()
         rocketnet_platform_socket_send_packets( sender, sends, POSIX_BURST_PACKETS );
         drops += rocketnet_platform_socket_send_failures( sender );
         posix_check( strcmp( rocketnet_platform_socket_pump( sender ), pump ) == 0 );
-        rocketnet_platform_socket_destroy( sender );
 
         // the receiver catches up between senders: receive-queue overflow is
         // loss the send path cannot see, and this case prices the send path
 
-        const uint64_t expected = (uint64_t) ( sender_index + 1 ) * POSIX_BURST_PACKETS - drops;
+        const uint64_t expected = (uint64_t) ( sender_index + 1 ) * POSIX_BURST_PACKETS - drops - kernel_lost;
         const double catch_up = rocketnet_platform_time() + 2.0;
         while ( drain.received < expected && rocketnet_platform_time() < catch_up )
         {
             rocketnet_platform_sleep( 0.0005 );
         }
+        if ( drain.received < expected )
+        {
+            kernel_lost += rocketnet_loss_gate_drops( &gate );
+        }
+        rocketnet_platform_socket_destroy( sender );
     }
 
     rocketnet_platform_sleep( 0.05 );
@@ -2996,13 +3029,17 @@ void rocketnet_test_posix_send_burst()
 
     const uint64_t sent = (uint64_t) POSIX_BURST_SENDERS * POSIX_BURST_PACKETS;
 
-    printf( "  burst: pump %s send_buffer %d sent %llu received %llu counted_drops %llu duplicates %llu: %s\n",
+    printf( "  burst: pump %s send_buffer %d sent %llu received %llu counted_drops %llu duplicates %llu kernel_lost %llu: %s\n",
             pump, send_buffer, (unsigned long long) sent, (unsigned long long) drain.received.load(),
-            (unsigned long long) drops, (unsigned long long) drain.duplicates,
+            (unsigned long long) drops, (unsigned long long) drain.duplicates, (unsigned long long) kernel_lost,
             drops > 0 ? "the kernel refused sends (ENOBUFS or EAGAIN)" : "no send was refused at this load" );
     fflush( stdout );
 
-    posix_check( drain.received + drops == sent );
+    // every datagram arrived, was counted refused, or the kernel counted it
+    // lost on the way; one the library sent that none of these account for
+    // was lost in the send path, uncounted
+    posix_check( drain.received + drops <= sent );
+    posix_check( sent - drain.received - drops <= kernel_lost );
 
     rocketnet_platform_socket_destroy( server );
 }
