@@ -64,8 +64,8 @@ counts as far as it was measured.
 
 | platform | server transport | status | reason | record it would come from |
 | --- | --- | --- | --- | --- |
-| Windows | iocp | NOT MADE | the Windows server machine has no inbound firewall rule for the proof's UDP port 40000 yet, so the clients cannot reach the server | docs/runs/lan-1000-proof-windows.md (not yet written) |
-| Windows | rio | NOT MADE | the same firewall rule on the Windows server machine | docs/runs/lan-1000-proof-windows.md (not yet written) |
+| Windows | iocp | NOT MADE | first blocked by the Windows server machine's missing inbound firewall rule for UDP port 40000 (the rule is present as of 2026-12-04); not yet run since. An on-demand cell ([LAN-PROOF.md](../LAN-PROOF.md#nightly-and-on-demand-cells)) | docs/runs/lan-1000-proof-windows.md (not yet written) |
+| Windows | rio | NOT MADE | as iocp | docs/runs/lan-1000-proof-windows.md (not yet written) |
 | Linux | portable | NOT MADE | void: the proof covers native server transports only (ruling of 2026-10-24) | none |
 | macOS | portable | NOT MADE | void: the proof covers native server transports only (ruling of 2026-10-24) | none |
 | Windows | portable | NOT MADE | void: the proof covers native server transports only (ruling of 2026-10-24) | none |

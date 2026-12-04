@@ -151,12 +151,16 @@ cmd_build()
 
 cmd_build_inner()
 {
-    local commit=$1 os bin
+    local commit=$1 os bin reserve
     os=$( host_os )
     case "$os" in
         linux|macos)
             build_checkout "$commit"
-            "$HOME/bin/benchslot" -- bash -c 'cd "$1" && mkdir -p build && cd build &&
+            # the build takes one slot of the machine's nova-reserve (the
+            # fleet's slot tool; v1's benchslot was retired 2026-11-07)
+            reserve=$( command -v nova-reserve 2>/dev/null ) || reserve="$HOME/.local/bin/nova-reserve"
+            [ -x "$reserve" ] || fail "build: no nova-reserve on this host (PATH or ~/.local/bin)"
+            "$reserve" run --why "lan-proof build $commit" -- bash -c 'cd "$1" && mkdir -p build && cd build &&
                 cmake -DCMAKE_BUILD_TYPE=Release .. >/dev/null &&
                 nice make -j4 --no-print-directory load_split' bash "$( checkout_dir "$commit" )" ||
                 fail "build: Release build failed"

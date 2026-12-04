@@ -26,6 +26,7 @@ TSan, TLC, CBMC, MemorySanitizer and the rest of the nightly tier) runs on
 | [Documentation](../.github/workflows/docs.yml) | Links, compiled examples, tutorial excerpts and generated API reference |
 | [Release checks](../.github/workflows/release-check.yml) | Version consistency and declaration of unreleased wire changes |
 | [MemorySanitizer](../.github/workflows/msan.yml) | Instrumented portable unit-suite results; nightly, not a per-commit check |
+| [Real load over the LAN](../.github/workflows/nightly-real-load.yml) | 1000 clients against one server across the LAN at the proof load, one cell per server transport: gso and io_uring nightly; xdp, iocp and rio on demand only ([which and why](LAN-PROOF.md#nightly-and-on-demand-cells)) |
 
 ### CI hosts
 

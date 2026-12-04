@@ -19,8 +19,39 @@ Remote build steps, and the selftest's build fixtures, require `timeout` or
 `gtimeout` with `--kill-after` support. A macOS host may need that tool installed
 separately; its absence fails the build fixture rather than establishing a
 passing LAN selftest. Live hosts also need the per-platform build tools and
-the bench-lock utilities used by the script. Inventory access and provisioned
+the bench-lock utilities used by the script: on Linux and macOS the build runs
+in one slot of `nova-reserve run` (on the PATH or in `~/.local/bin`); a Windows
+host runs every command inside `winlock`. Inventory access and provisioned
 test interfaces are prerequisites, not work performed by a dry run.
+
+## Nightly and on-demand cells
+
+`.github/workflows/nightly-real-load.yml` runs the cells from a runner, with
+the inventory the fleet deploys on that runner (its header names the files).
+A cell is scheduled nightly only where the fleet's own machines can carry it
+every night; the others run on demand, and a night never reports them.
+
+| cell | when | machines |
+| --- | --- | --- |
+| gso, io_uring | nightly, 03:00 UTC | a Linux server with a 10 GbE port on the LAN, three Linux client machines on the same LAN (at most 250 clients per shard, no client machine past half its threads) |
+| xdp | on demand | a Linux server with an AF_XDP-capable test port that is not its only uplink; the owned LAN has none (each 10 GbE Linux server's second port has no link), and the bare-metal `--xdp-uplink` mode would take the server's only LAN link every night |
+| iocp, rio | on demand | a Windows server under an exclusive `winlock` that keeps CI off it for the cell; `winlock` was retired with the v1 fleet on 2026-11-07 and the Windows cells have never been made |
+
+An on-demand run is a `workflow_dispatch` of `nightly-real-load` on the head
+being qualified, with its `cells` input naming the cells, on a day their
+inventory and machines are present. Its job summary and `real-load-<run id>`
+artifact are the record; a cell with no inventory there fails by name
+(`lan-proof: OWED ...`) and is never a pass.
+
+Where load evidence for a release comes from: the nightly gso and io_uring
+rows, and for xdp, iocp and rio the on-demand run named in the release notes.
+These rows are the LAN proof load (every client connected, every stream
+delivered, timings reported). They are not the rate rows of
+[PERFORMANCE.md](PERFORMANCE.md) (1000 players at 60 Hz near 10 GbE line
+rate, 900.3k of 958.6k packets a second), which were measured on machines
+rented for the purpose and returned; a release that cites rate rows cites
+that measurement, by its machines and commit, and nothing scheduled here
+stands in for it.
 
 A live run, for example the bounded Linux gso cell:
 

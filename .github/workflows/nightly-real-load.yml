@@ -15,6 +15,18 @@
 #   iocp       Windows, Linux clients; the server holds the Windows bench's
 #   rio        exclusive CI lock for its whole life, as lan-proof does
 #
+# Which cells run when (docs/LAN-PROOF.md, "Nightly and on-demand cells"):
+# the schedule runs gso and io_uring only, the cells the fleet's own
+# machines carry every night (a 10 GbE Linux server and three Linux client
+# machines on one LAN). xdp, iocp and rio run on demand only: workflow_dispatch
+# with the cells named in its `cells` input, on a night their inventory is
+# present. The owned LAN has no xdp test port that is not a machine's only
+# uplink, and the Windows server's CI lock went with v1 on 2026-11-07, so a
+# nightly row of those three would be OWED every night, never measured. A
+# cell the night does not run is printed as "not scheduled" and is never a
+# row, never a pass. Every cell that runs is reported by the Report step, and
+# the Report step is blocking.
+#
 # The machines come from files the fleet deploys on the runner, never from
 # this repository: an inventory in scripts/lan-proof.inventory.example's form
 # per group, in ~/nova-bench/real-load/ on the runner (inventory-xdp.tsv,
@@ -31,10 +43,11 @@
 # timeout, when the proof cell is not PASS, or when the run left no server
 # receipt. The call times are reported, never gated.
 #
-# Its last runs, from its branch (2026-10-31, run 41221699834): every cell red
-# "lan-proof: OWED: this runner has no inventory ..." -- the fleet files were
-# never deployed. Brought to main 2026-11-12 from branch nightly/real-load,
-# where its cron never fired; it stays red by name until they are.
+# It has never run green: every run from its first (2026-10-28, on its
+# branch) to 2026-12-04 (run 47256412153, on main) failed every cell with
+# "lan-proof: OWED: this runner has no inventory ...": the fleet files were
+# never deployed. Until the gso and io_uring inventory is, those two cells
+# stay red by name every night.
 
 name: nightly-real-load
 
@@ -42,6 +55,11 @@ on:
   schedule:
     - cron: "0 3 * * *"
   workflow_dispatch:
+    inputs:
+      cells:
+        description: "Cells to run, space separated, from: xdp gso io_uring iocp rio"
+        required: false
+        default: "xdp gso io_uring iocp rio"
 
 permissions:
   contents: read
@@ -73,6 +91,10 @@ jobs:
     env:
       DURATION: "300"
       CLIENTS: "1000"
+      # the cells the schedule runs; the rest run on demand (header)
+      NIGHTLY_CELLS: "gso io_uring"
+      EVENT: ${{ github.event_name }}
+      REQUESTED_CELLS: ${{ inputs.cells }}
     steps:
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -95,8 +117,32 @@ jobs:
           rm -rf "$base"
           mkdir -p "$base"
           echo "$head" > "$base/head.txt"
-          index=0
+          # the schedule runs NIGHTLY_CELLS; a dispatch runs the cells it names
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            wanted="$REQUESTED_CELLS"
+          else
+            wanted="$NIGHTLY_CELLS"
+          fi
+          cells=""
           for cell in xdp gso io_uring iocp rio; do
+            case " $wanted " in
+              *" $cell "*) cells="$cells $cell" ;;
+              *) echo "real_load: cell=$cell not run on this $EVENT run (nightly: $NIGHTLY_CELLS; the rest on demand, docs/LAN-PROOF.md)" ;;
+            esac
+          done
+          for cell in $wanted; do
+            case "$cell" in
+              xdp|gso|io_uring|iocp|rio) ;;
+              *) echo "real_load: unknown cell '$cell' (cells: xdp gso io_uring iocp rio)"; exit 1 ;;
+            esac
+          done
+          if [ -z "$cells" ]; then
+            echo "real_load: no cell to run on this $EVENT run (cells: '$wanted')"
+            exit 1
+          fi
+          echo "$cells" > "$base/cells.txt"
+          index=0
+          for cell in $cells; do
             dir="$base/$cell"
             mkdir -p "$dir"
             case "$cell" in
@@ -151,11 +197,19 @@ jobs:
           set -euo pipefail
           base="$RUNNER_TEMP/real-load"
           if [ -f "$base/head.txt" ]; then head=$(cat "$base/head.txt"); else head=$(git rev-parse HEAD); fi
+          # every cell this run chose is reported; no list means the Run step
+          # never chose its cells, and that is red
+          if [ ! -s "$base/cells.txt" ]; then
+            echo "real_load: no cell list in $base/cells.txt: the Run step did not choose its cells"
+            exit 1
+          fi
+          reported=()
+          for cell in $(cat "$base/cells.txt"); do
+            reported+=("$cell=$base/$cell")
+          done
           status=0
           python3 tools/real_load_report.py --out "$base/report" --head "$head" \
-            --date "$(date -u +%Y-%m-%dT%H:%MZ)" \
-            xdp="$base/xdp" gso="$base/gso" io_uring="$base/io_uring" \
-            iocp="$base/iocp" rio="$base/rio" || status=$?
+            --date "$(date -u +%Y-%m-%dT%H:%MZ)" "${reported[@]}" || status=$?
           if [ -f "$base/report/real-load.md" ]; then cat "$base/report/real-load.md" >> "$GITHUB_STEP_SUMMARY"; fi
           exit "$status"
 
