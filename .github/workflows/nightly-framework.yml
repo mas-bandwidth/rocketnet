@@ -76,10 +76,9 @@ jobs:
     name: framework source through the fleet's deploy key
     # the runners that hold the framework's deploy key (header)
     runs-on: [self-hosted, Linux, X64, fleet, bench]
+    # a clone of a few minutes into its own runner temp: no group, so it never
+    # waits on another run's source job (the legs keep theirs)
     timeout-minutes: 60
-    concurrency:
-      group: nightly-framework-source-${{ github.event_name }}-${{ github.ref }}
-      cancel-in-progress: false
     steps:
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
