@@ -86,7 +86,7 @@ on:
   workflow_dispatch:
     inputs:
       mutation_full:
-        description: "linux / mutation: the whole mutant list of every file but test code and the Windows sources in one run instead of the day's slice, under the same baseline rule (tools/mutation/survivors.tsv; about 99 hours with 4 workers, inside the job's 120-hour limit)"
+        description: "linux / mutation: the whole mutant list of every file but test code and the Windows sources instead of the day's slice, as 12 shard jobs (--slice K/12) under the same baseline rule (tools/mutation/survivors.tsv; about 30 hours a shard with 4 workers, inside the job's 120-hour limit)"
         type: boolean
         default: false
       mutation_workers:
@@ -1090,20 +1090,22 @@ jobs:
   # (run_mutants.py --check-baseline), and --rejudge re-judges a night's
   # results.json against an edited list.
   #
-  # Over every SDK source at 45eb05364 less test code and the Windows sources
-  # (37617 mutants) a slice holds 357 to 494, mean 418: 52 to 72 minutes, mean 61,
-  # at the measured rate, plus the four workers' first build; the 90 slices
-  # cover the whole list every 90 nights, and the 91-day window keeps a
-  # changed file in the list for all 90 of them. 90 is also the repository's
-  # artifact retention in days, so the slice records of one whole cycle are
-  # always there to audit. workflow_dispatch with mutation_full runs the
-  # whole list in one run under the same baseline rule (every file but test
-  # code and the Windows sources), about 99 hours with 4 workers. Those times
-  # are the unit judge's alone: on 2026-12-04 slice 1 held 573 of 48147
-  # mutants and took 3 hours here; each mutant the unit suite lets through now
-  # also runs ./bin/functional (182 s unmutated on space, loaded), so a slice
-  # takes longer by that per such mutant over the workers, and mutation_full
-  # no longer fits the 120-hour limit with 4 workers. --self-test
+  # The 90 slices cover the whole list every 90 nights, and the 91-day window
+  # keeps a changed file in the list for all 90 of them. 90 is also the
+  # repository's artifact retention in days, so the slice records of one
+  # whole cycle are always there to audit. Time, measured 2026-12-04: the
+  # list was 48147 mutants and slice 1 held 573; with ./bin/test the only
+  # judge it took 3 hours here (4 workers, 18.8 s of wall a mutant). With
+  # every judge, about 22% of mutants also run the later judges
+  # (./bin/functional, 182 s unmutated) and 8% are compiled_out and run
+  # none. On space (16 cores) 927 mutants of slices 1 and 2 took 200
+  # minutes with 8 workers, about 26 s of wall a mutant at 4 workers: a
+  # night's slice of about 573 is about 4 hours. workflow_dispatch with
+  # mutation_full runs the whole list under the same baseline rule (every
+  # file but test code and the Windows sources) as 12 shard jobs, shard K
+  # running --slice K/12, about 4000 mutants and 29 hours a shard, inside
+  # this job's 120-hour limit; one job for the whole list would take about
+  # 350 hours. --self-test
   # does not build; this step is the campaign,
   # which is why it is not on the per-commit gate. The tool is exec'd so a
   # cancelled step's signal reaches it; it then kills every test process it
@@ -1120,8 +1122,11 @@ jobs:
       fail-fast: false
       matrix:
         ref: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', github.ref_name)) || fromJSON(vars.ROCKETNET_NIGHTLY_REFS || '["main"]') }}
+        # mutation_full: 12 shard jobs, shard K running --slice K/12; the
+        # night's slice is one job
+        shard: ${{ inputs.mutation_full && fromJSON('[0,1,2,3,4,5,6,7,8,9,10,11]') || fromJSON('[0]') }}
     concurrency:
-      group: nightly-mutation-${{ github.event_name }}-${{ matrix.ref }}
+      group: nightly-mutation-${{ github.event_name }}-${{ matrix.ref }}-${{ matrix.shard }}
       cancel-in-progress: true
     steps:
 
@@ -1136,14 +1141,16 @@ jobs:
           MUTATION_FULL: ${{ inputs.mutation_full && '1' || '0' }}
           MUTATION_WORKERS: ${{ inputs.mutation_workers || '4' }}
           MUTATION_REF: ${{ matrix.ref }}
+          MUTATION_SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
           slices=90
+          shards=12
           case "$MUTATION_WORKERS" in ''|*[!0-9]*|0) echo "mutation_workers must be a positive integer, not '$MUTATION_WORKERS'" >&2; exit 1 ;; esac
           day=$(( $(date -u +%s) / 86400 ))
           if [[ "$MUTATION_FULL" == 1 ]]; then
-            slice_args=()
-            slice="full (workflow_dispatch mutation_full: every slice, 0..$((slices - 1)) of $slices)"
+            slice_args=(--slice "$MUTATION_SHARD/$shards")
+            slice="full shard $MUTATION_SHARD/$shards (workflow_dispatch mutation_full: the $shards shards together are every mutant)"
           else
             slice_args=(--slice "$((day % slices))/$slices")
             slice="$((day % slices))/$slices"
