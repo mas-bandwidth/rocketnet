@@ -7,19 +7,22 @@
     __CPROVER_r_ok, __CPROVER_w_ok, __CPROVER_havoc_slice, and nondet_*
     generators) onto ESBMC 8.5+.
 
-    Why rocketnet_esbmc_r_ok uses __ESBMC_alloc_size and __ESBMC_get_object_size:
-    1. ESBMC 8.5 does not define a builtin __ESBMC_r_ok(void *, unsigned long);
-       declaring it as an external symbol leaves it unimplemented, so ESBMC
-       models its return value as an unconstrained nondeterministic boolean
-       that can be false on valid in-bounds slices.
-    2. ESBMC 8.5's C library __CPROVER_r_ok calls __ESBMC_get_object_size(p),
-       which resolves static/stack array sizes but lowers to sizeof(void *) (8)
-       on symbolic-size heap allocations from malloc(n). Dynamic object bounds
-       are tracked in __ESBMC_alloc_size[__ESBMC_POINTER_OBJECT(p)].
-    Checking uoff <= sz && n <= sz - uoff against __ESBMC_alloc_size[obj] for
-    dynamic objects and __ESBMC_get_object_size(p) for non-dynamic objects is
-    sound for both symbolic-size heap buffers and stack buffers without
-    unsigned wrap/overflow.
+    Why rocketnet_esbmc_r_ok splits dynamic and non-dynamic objects:
+    1. ESBMC 8.5's builtin __ESBMC_r_ok(void *, unsigned long) is wrong on a
+       symbolic-size malloc(n) in C++17 mode (it compares n against the
+       allocation's unrenamed SSA size; esbmc_r_ok/results.md), and its C
+       library __CPROVER_r_ok calls __ESBMC_get_object_size(p), which lowers to
+       sizeof(void *) (8) on such allocations. Dynamic object bounds are
+       tracked in __ESBMC_alloc_size[__ESBMC_POINTER_OBJECT(p)], so dynamic
+       objects are checked against that: uoff <= sz && n <= sz - uoff, with no
+       unsigned wrap.
+    2. __ESBMC_get_object_size(p) resolves array objects only: on a scalar or
+       struct object (a local unsigned long long an out-parameter points at)
+       it returns 0, so every slice of it read as out of bounds (connect token
+       v3's open passes &opened_bytes). The builtin __ESBMC_r_ok is exact on
+       every non-dynamic object (scalar, struct, array, at any offset), so
+       non-dynamic objects use it. esbmc_r_ok/repro_r_ok_symbolic.c holds
+       both cases and their refusals.
 */
 
 #pragma once
@@ -48,7 +51,7 @@ __attribute__( ( annotate( "__ESBMC_inf_size" ) ) ) extern bool __ESBMC_is_dynam
 __attribute__( ( annotate( "__ESBMC_inf_size" ) ) ) extern size_t __ESBMC_alloc_size[1];
 size_t __ESBMC_POINTER_OBJECT( const void * );
 long __ESBMC_POINTER_OFFSET( const void * );
-size_t __ESBMC_get_object_size( const void * );
+bool __ESBMC_r_ok( void *, unsigned long );
 
 int rocketnet_esbmc_nondet_int( void );
 unsigned int rocketnet_esbmc_nondet_uint( void );
@@ -92,9 +95,11 @@ static inline bool rocketnet_esbmc_r_ok( const void * p, size_t n )
     {
         return false;
     }
-    size_t sz = __ESBMC_is_dynamic[obj]
-                    ? __ESBMC_alloc_size[obj]
-                    : __ESBMC_get_object_size( p );
+    if ( !__ESBMC_is_dynamic[obj] )
+    {
+        return __ESBMC_r_ok( (void *) p, n );
+    }
+    size_t sz = __ESBMC_alloc_size[obj];
 
     size_t uoff = (size_t) off;
     return uoff <= sz && n <= sz - uoff;

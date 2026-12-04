@@ -19,10 +19,13 @@
 #                          so the release CRT (/MD), as nightly-windows-sanitizers.yml.
 #     debug-appverif       MSVC Debug under Application Verifier
 #                          (tools/windows/appverif_run.py, every functional
-#                          case once per pair). Its first step proves the
-#                          runner's account may write Image File Execution
-#                          Options in HKLM; the leg is red with
-#                          APPVERIF-REFUSED when it cannot.
+#                          case once per pair), as the ordinary runner
+#                          (NETWORK SERVICE): the fleet sets the verifier
+#                          once, as administrator, for the image name the
+#                          run uses (rocketnet_functional_appverif.exe).
+#                          Its first step proves those settings are there;
+#                          the leg is red with APPVERIF-UNPROVISIONED,
+#                          naming the fleet play, when they are not.
 #     production           ROCKETNET_DEV=OFF: functional_production per pair.
 #     minsizerel, relwithdebinfo
 #                          the other two optimized build types: unit and
@@ -239,25 +242,14 @@ jobs:
 
       - uses: ./.github/actions/ccache
 
-      - name: Application Verifier can be enabled by this runner's account
+      - name: Application Verifier settings are there for this leg's image names
         if: matrix.kind == 'appverif'
         run: |
           set -euo pipefail
-          # APPVERIF names the program for a fixture run; the runner's is the SDK's
-          av=${APPVERIF:-/c/Windows/System32/appverif.exe}
-          if [ ! -x "$av" ]; then echo "APPVERIF-MISSING $av on $RUNNER_NAME: install Application Verifier for x64"; exit 1; fi
-          probe="rocketnet_appverif_probe_$$.exe"
-          if out=$("$av" -enable Heaps -for "$probe" 2>&1); then rc=0; else rc=$?; fi
-          # take the probe's settings back whatever the enable did; a failure
-          # here is printed, and a refused enable is the verdict below
-          if ! "$av" -disable '*' -for "$probe" > /dev/null 2>&1; then echo "appverif -disable for $probe did not succeed"; fi
-          if ! "$av" -delete settings -for "$probe" > /dev/null 2>&1; then echo "appverif -delete settings for $probe did not succeed"; fi
-          if [ "$rc" != 0 ]; then
-            echo "APPVERIF-REFUSED on $RUNNER_NAME as $(whoami): appverif -enable exit $rc: $(printf '%s' "$out" | tr -d '\r' | tr '\n' ' ')"
-            echo "Application Verifier writes Image File Execution Options in HKLM; this runner's account may not."
-            exit 1
-          fi
-          echo "APPVERIF-OK on $RUNNER_NAME as $(whoami)"
+          # read only: the fleet made these image names' settings as
+          # administrator (nova-fleet windows-runners); this runner's account
+          # (NETWORK SERVICE) runs them verified and writes no HKLM key
+          python tools/windows/appverif_run.py --check functional
 
       # upstream's prebuilt MSVC libsodium, the one Windows consumers of a
       # system libsodium link; its SHA-256 is the digest GitHub records for

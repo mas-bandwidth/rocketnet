@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Tests for the image name tools/windows/appverif_run.py verifies, and for
-the removal of that image's registry key after the run (RemoveImageKeyTest).
+"""Tests for the image name tools/windows/appverif_run.py verifies, the
+settings it proves before a run, and the run's own log folder.
 
-Application Verifier settings and logs are keyed by image name, machine-wide:
-while a run has functional.exe under verification, every functional.exe on the
-host (a CI leg, another worker's build) is verified too, its logs land beside
-the run's, and its own -delete logs removes the run's. The run therefore
-verifies a copy of the executable under a name no other process uses.
+Application Verifier settings are keyed by image name, machine-wide, and only
+an administrator may write them; the fleet makes them once for fixed names
+(rocketnet_<stem>_appverif.exe) and the runners, as NETWORK SERVICE, run copies
+under those names. The executable under its own name stays unverified.
 """
 
 import contextlib
@@ -33,108 +32,122 @@ class VerifiedImagePathTest(unittest.TestCase):
         self.exe = Path("C:/build/bin/Debug/functional.exe")
 
     def test_copy_sits_beside_the_executable(self):
-        copy = self.appverif_run.verified_image_path(self.exe, "1234")
+        copy = self.appverif_run.verified_image_path(self.exe)
         self.assertEqual(copy.parent, self.exe.parent)
         self.assertEqual(copy.suffix, ".exe")
 
     def test_copy_name_is_not_the_executable_name(self):
-        copy = self.appverif_run.verified_image_path(self.exe, "1234")
+        copy = self.appverif_run.verified_image_path(self.exe)
         self.assertNotEqual(copy.name.lower(), self.exe.name.lower())
-        self.assertTrue(copy.stem.startswith(self.exe.stem))
 
-    def test_two_runs_verify_different_image_names(self):
-        first = self.appverif_run.verified_image_path(self.exe, "1234")
-        second = self.appverif_run.verified_image_path(self.exe, "5678")
-        self.assertNotEqual(first.name.lower(), second.name.lower())
+    def test_copy_name_is_the_fixed_name_the_fleet_verifies(self):
+        # the fleet play is given these four names (PROVISIONING_PLAY)
+        self.assertEqual(self.appverif_run.VERIFIED_STEMS, ("functional", "test", "test_iocp", "test_lifecycle"))
+        for stem in self.appverif_run.VERIFIED_STEMS:
+            self.assertIn(f'"rocketnet_{stem}_appverif.exe"', self.appverif_run.PROVISIONING_PLAY)
+            copy = self.appverif_run.verified_image_path(Path(f"C:/b/bin/Debug/{stem}.exe"))
+            self.assertEqual(copy.name, f"rocketnet_{stem}_appverif.exe")
 
+    def test_two_runs_verify_the_same_image_name(self):
+        first = self.appverif_run.verified_image_path(self.exe)
+        second = self.appverif_run.verified_image_path(Path("D:/other/functional.exe"))
+        self.assertEqual(first.name, second.name)
 
-class FakeKeys:
-    """An HKLM stand-in: key paths (case-insensitive, as the registry's) to
-    their values. delete refuses a key with subkeys, as DeleteKeyEx does."""
-
-    def __init__(self, paths, refuse=()):
-        self.keys = {path.lower(): path for path in paths}
-        self.refuse = {path.lower() for path in refuse}
-
-    def exists(self, path):
-        return path.lower() in self.keys
-
-    def subkeys(self, path):
-        prefix = path.lower() + "\\"
-        return sorted(
-            {
-                self.keys[key][len(prefix):].split("\\", 1)[0]
-                for key in self.keys
-                if key.startswith(prefix)
-            }
-        )
-
-    def delete(self, path):
-        key = path.lower()
-        if key in self.refuse:
-            raise PermissionError(5, "Access is denied")
-        if self.subkeys(path):
-            raise OSError(5, "key has subkeys")
-        del self.keys[key]
+    def test_only_a_plain_stem_is_named(self):
+        for stem in ("", "a b", "..\\x", "a.exe", "a/b"):
+            with self.assertRaises(ValueError, msg=stem):
+                self.appverif_run.verified_image_name(stem)
 
 
-class RemoveImageKeyTest(unittest.TestCase):
-    """appverif -disable and -delete settings leave the verified copy's IFEO
-    key behind, empty; the run deletes it, and only it, on every exit path."""
+QUERY_ALL = """
+Application Verifier 10.0.26100 (x64)
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+
+Settings for rocketnet_test_appverif.exe:
+
+Test [Heaps] enabled.
+    Full = true
+Test [Handles] enabled.
+    Traces = 4096 (0x1000)
+Test [Locks] enabled.
+Test [Memory] enabled.
+    ExecWritePage = false
+Test [TLS] enabled.
+Test [Exceptions] not enabled.
+Test [Threadpool] enabled.
+    AsyncCheck = 0 (0x0)
+Test [Leak] enabled.
+    ExcludeDlls = 
+Test [Networking] not enabled.
+"""
+
+QUERY_NONE = """
+Application Verifier 10.0.26100 (x64)
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+"""
+
+
+class ProvisionedTest(unittest.TestCase):
+    """A run, and the legs' first step, refuse an image name whose settings the
+    fleet has not made, naming what is missing and the play that makes it."""
 
     def setUp(self):
         self.appverif_run = load_appverif_run()
-        self.ifeo = self.appverif_run.IFEO_KEY
-        self.image = "functional_appverif_4242.exe"
-        self.image_key = f"{self.ifeo}\\{self.image}"
-        self.neighbours = [
-            self.ifeo,
-            f"{self.ifeo}\\functional.exe",
-            f"{self.ifeo}\\functional_appverif_42.exe",
-            f"{self.ifeo}\\{{ApplicationVerifierGlobalSettings}}",
-        ]
 
-    def test_empty_key_left_by_appverif_is_deleted(self):
-        keys = FakeKeys(self.neighbours + [self.image_key])
-        self.assertTrue(self.appverif_run.remove_image_key(keys, self.image))
-        self.assertFalse(keys.exists(self.image_key))
-        for path in self.neighbours:
-            self.assertTrue(keys.exists(path), path)
+    def test_query_lists_the_enabled_layers_only(self):
+        self.assertEqual(
+            sorted(self.appverif_run.enabled_layers_of(QUERY_ALL)),
+            sorted(self.appverif_run.BASICS_LAYERS),
+        )
+        self.assertEqual(self.appverif_run.enabled_layers_of(QUERY_NONE), [])
 
-    def test_key_with_layer_subkeys_is_deleted_whole(self):
-        # a failed -disable leaves the layer subkeys too
-        layers = [
-            f"{self.image_key}\\Handles-{{9760941A}}",
-            f"{self.image_key}\\Heaps-{{4D056CEB}}",
-            f"{self.image_key}\\Heaps-{{4D056CEB}}\\nested",
-        ]
-        keys = FakeKeys(self.neighbours + [self.image_key] + layers)
-        self.assertTrue(self.appverif_run.remove_image_key(keys, self.image))
-        for path in [self.image_key] + layers:
-            self.assertFalse(keys.exists(path), path)
-        for path in self.neighbours:
-            self.assertTrue(keys.exists(path), path)
+    def test_every_basics_layer_and_logtofile_is_provisioned(self):
+        layers = self.appverif_run.enabled_layers_of(QUERY_ALL)
+        self.assertEqual(self.appverif_run.provisioned_problems(layers, True), [])
 
-    def test_absent_key_is_removed(self):
-        keys = FakeKeys(self.neighbours)
-        self.assertTrue(self.appverif_run.remove_image_key(keys, self.image))
+    def test_an_image_with_no_settings_is_refused(self):
+        problems = self.appverif_run.provisioned_problems([], True)
+        self.assertEqual(len(problems), 1)
+        for layer in self.appverif_run.BASICS_LAYERS:
+            self.assertIn(layer, problems[0])
 
-    def test_key_that_cannot_be_deleted_is_reported(self):
-        keys = FakeKeys(self.neighbours + [self.image_key], refuse=[self.image_key])
-        self.assertFalse(self.appverif_run.remove_image_key(keys, self.image))
+    def test_one_missing_layer_is_refused(self):
+        layers = [l for l in self.appverif_run.enabled_layers_of(QUERY_ALL) if l != "Leak"]
+        self.assertEqual(self.appverif_run.provisioned_problems(layers, True), ["layers not enabled: Leak"])
 
-    def test_only_a_verified_copy_name_is_accepted(self):
-        keys = FakeKeys(self.neighbours)
-        for name in ("functional.exe", "{ApplicationVerifierGlobalSettings}", "", "x_appverif_.exe",
-                     "a_appverif_1.exe\\..\\functional.exe", "a\\b_appverif_1.exe"):
-            with self.assertRaises(ValueError, msg=name):
-                self.appverif_run.remove_image_key(keys, name)
-        for path in self.neighbours:
-            self.assertTrue(keys.exists(path), path)
+    def test_logtofile_off_or_unreadable_is_refused(self):
+        layers = list(self.appverif_run.BASICS_LAYERS)
+        self.assertEqual(self.appverif_run.provisioned_problems(layers, False), ["LogToFile is off"])
+        self.assertEqual(self.appverif_run.provisioned_problems(layers, None), ["LogToFile is unreadable"])
 
-    def test_the_name_the_run_verifies_is_accepted(self):
-        copy = self.appverif_run.verified_image_path(Path("C:/b/bin/Debug/test_iocp.exe"), "31337")
-        self.assertTrue(self.appverif_run.image_key_path(copy.name).endswith("\\test_iocp_appverif_31337.exe"))
+    def test_refusal_names_the_play(self):
+        line = self.appverif_run.unprovisioned_line("rocketnet_test_appverif.exe", ["LogToFile is off"])
+        self.assertTrue(line.startswith("APPVERIF-UNPROVISIONED on "))
+        self.assertIn("nova-fleet windows-runners", line)
+        self.assertIn("rocketnet_test_appverif.exe", line)
+
+
+class RunEnvironmentTest(unittest.TestCase):
+    """The verifier logs to %USERPROFILE%\\AppVerifierLogs of the process: each
+    run gives its processes a USERPROFILE of its own, and nothing else changes."""
+
+    def setUp(self):
+        self.appverif_run = load_appverif_run()
+
+    def test_userprofile_is_the_runs_own(self):
+        env = self.appverif_run.private_profile_env(Path("C:/w/_temp/appverif_run_1/profile"))
+        self.assertEqual(env["USERPROFILE"], str(Path("C:/w/_temp/appverif_run_1/profile")))
+        for key, value in env.items():
+            if key != "USERPROFILE":
+                self.assertEqual(value, __import__("os").environ[key], key)
+
+    def test_a_verifier_stop_is_named(self):
+        self.assertEqual(self.appverif_run.describe_exit(-1073740767), "0xC0000421 STATUS_VERIFIER_STOP")
+        self.assertEqual(self.appverif_run.describe_exit(0xC0000421), "0xC0000421 STATUS_VERIFIER_STOP")
+        self.assertEqual(self.appverif_run.describe_exit(0xC0000005), "0xC0000005")
+        self.assertEqual(self.appverif_run.describe_exit(1), "1")
 
 
 class ReportTest(unittest.TestCase):

@@ -231,13 +231,13 @@ case "$1" in
         ;;
 esac
 EOF
-cat > "$tmp/home/bin/benchslot" <<'EOF'
+cat > "$fake/nova-reserve" <<'EOF'
 #!/bin/sh
-echo "$*" > "$FAKE_LOG/benchslot.args"
+echo "$*" > "$FAKE_LOG/nova-reserve.args"
 for last in "$@"; do :; done
 mkdir -p "$last/bin" && : > "$last/bin/load_split" && chmod +x "$last/bin/load_split"
 EOF
-chmod +x "$fake"/* "$tmp/home/bin/benchslot"
+chmod +x "$fake"/*
 mkdir -p "$tmp/log"
 fakes()
 {
@@ -284,8 +284,10 @@ fakes env LAN_PROOF_OS=windows "$remote" hostinfo "Ethernet 4;x" >/dev/null 2>&1
 out=$( fakes env LAN_PROOF_OS=macos "$remote" build $fake_commit ) || say "macos build exited $?"
 [ "$( printf '%s\n' "$out" | tail -n 1 )" = "$fake_commit" ] || say "macos build did not end with the head"
 printf '%s\n' "$out" | grep -qx "bin=$tmp/base/$fake_commit/bin/load_split" || say "macos build named no load_split"
-grep -q 'cmake -DCMAKE_BUILD_TYPE=Release' "$tmp/log/benchslot.args" && grep -q 'make -j4' "$tmp/log/benchslot.args" ||
-    say "macos build did not run the Release make build under the bench slot"
+grep -q '^run --why lan-proof build '"$fake_commit"' -- bash -c ' "$tmp/log/nova-reserve.args" &&
+    grep -q 'cmake -DCMAKE_BUILD_TYPE=Release' "$tmp/log/nova-reserve.args" &&
+    grep -q 'make -j4' "$tmp/log/nova-reserve.args" ||
+    say "macos build did not run the Release make build in a nova-reserve slot"
 
 out=$( fakes env LAN_PROOF_OS=windows "$remote" build $fake_commit ) || say "windows build exited $?"
 [ "$( printf '%s\n' "$out" | tail -n 1 )" = "$fake_commit" ] || say "windows build did not end with the head"

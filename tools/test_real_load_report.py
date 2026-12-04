@@ -114,6 +114,21 @@ class RealLoadReportTest(unittest.TestCase):
         self.assertEqual(row["status"], "FAIL")
         self.assertIn("a host is hot", row["reason"])
 
+    def test_scheduled_cell_with_no_inventory_is_red(self):
+        # the nightly's Run step leaves only its OWED line for a cell whose
+        # inventory the runner lacks: that cell fails by name, and the night
+        # fails beside a passing cell (an OWED cell is never a pass)
+        console = ("lan-proof: OWED: this runner has no inventory "
+                   "/home/ghrunner/nova-bench/real-load/inventory-linux.tsv\n")
+        owed = self.cell("io_uring", None, merge=None, console=console)
+        row = report.summarise("io_uring", owed)
+        self.assertEqual(row["status"], "FAIL")
+        self.assertIn("OWED: this runner has no inventory", row["reason"])
+        good = self.cell("gso", server_log())
+        status, _, text = self.run_report(f"gso={good}", f"io_uring={owed}")
+        self.assertEqual(status, 1)
+        self.assertIn("real_load: cell=io_uring status=FAIL", text)
+
     def test_missing_timing_fails(self):
         row = report.summarise("gso", self.cell("gso", server_log(drop_call="server_send_packets")))
         self.assertEqual(row["status"], "FAIL")

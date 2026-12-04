@@ -24,8 +24,10 @@
 # a veth pair, not the guest's virtio NIC), and performance. A red night is
 # a finding.
 #
-# Images: each release's cloud image is cached on the runner host under
-# ~/.cache/rocketnet-nightly/cloud-images, keyed by its SHA256. Every run
+# Images: each release's cloud image is cached on the runner under its tool
+# cache, $RUNNER_TOOL_CACHE/rocketnet-nightly/cloud-images (inside the runner's
+# own directory: the fleet's runner units may write nowhere under $HOME),
+# keyed by its SHA256. Every run
 # fetches that release's SHA256SUMS and its GPG signature, checks the
 # signature against the pinned UEC image signing key (the key
 # nightly-bigendian-system.yml pins), and checks the cached image's SHA256
@@ -147,7 +149,10 @@ jobs:
           test -n "$SUM"
           echo "image ${IMAGE} sha256 ${SUM}"
 
-          CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/rocketnet-nightly/cloud-images/${SERIES}"
+          # The runner's own tool cache (<runner dir>/_work/_tool) is the one
+          # place that outlives a job and is writable under the sandboxed runner
+          # unit; nothing under $HOME is.
+          CACHE="${RUNNER_TOOL_CACHE:?the runner sets no RUNNER_TOOL_CACHE}/rocketnet-nightly/cloud-images/${SERIES}"
           mkdir -p "$CACHE"
           CACHED="$CACHE/${SUM}.img"
           # One leg per host per release fetches at a time; the others wait
