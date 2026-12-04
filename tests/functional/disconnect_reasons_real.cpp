@@ -476,22 +476,35 @@ void rocketnet_test_conditions_portable()
     // server that hears it again and again (a reset on the server's own send)
     // never gets a quiet interval and fails at the deadline
 
+    // A late hearing moves the interval's start only when the server's count
+    // of datagrams received from the client rose with it: the reported age
+    // alone cannot say when the client was heard, or an age that grows too
+    // slowly would pass for one heard again and again
+
     const double quiet_seconds = 0.5;
     const double quiet_begin = rocketnet_time();
     reasons_send_reliable( &pair, true );
     double heard_at = quiet_begin;
     int heard_late = 0;
+    struct rocketnet_server_client_stats_t quiet_stats;
+    rocketnet_server_client_stats( pair.server, pair.slot, &quiet_stats );
+    uint64_t received = quiet_stats.packets_received;
     for ( ;; )
     {
         reasons_step( &pair, false, true );
         reasons_check( rocketnet_server_client_conditions( pair.server, pair.slot, &server_conditions, (int) sizeof( server_conditions ) ) );
+        rocketnet_server_client_stats( pair.server, pair.slot, &quiet_stats );
         const double now = rocketnet_time();
-        const double heard = now - server_conditions.seconds_since_heard;
-        if ( heard > heard_at + 0.01 )
+        if ( quiet_stats.packets_received != received )
         {
-            heard_late++;
+            received = quiet_stats.packets_received;
+            const double heard = now - server_conditions.seconds_since_heard;
+            if ( heard > heard_at )
+            {
+                heard_late++;
+                heard_at = heard;
+            }
         }
-        heard_at = heard > heard_at ? heard : heard_at;
         if ( now - heard_at >= quiet_seconds )
         {
             break;
