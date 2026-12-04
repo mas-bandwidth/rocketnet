@@ -560,13 +560,20 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // Measured on Linux with the probe under the session keys: 64 more than
 // the macOS derivation, actual=2146856114 (space, gcc, Debug, DEV ON);
 // arm64 the same 64, computed.
+// Read on Linux arm64 at last: the "8 more, computed" above was 8 low. The
+// server is 16 over the x86-64 figure, not 8 (read, not traced to the
+// allocation that holds the second 8): actual=2146872194 against x86-64's
+// 2146872178 (AWS c7g.4xlarge, Ubuntu 26.04, gcc 15, Debug, DEV ON, main
+// 856cd8b1c, 2026-12-02), measured.
 // Connect token v3 (the symmetric token, wire format version 3): the token
 // 312 bytes and the connection request 318, where they were 576 and 518, and
 // one 32-byte server key with its 8-byte key id where the server held three
 // keys: 320 fewer to the client and 128 fewer to the server at 1000 clients:
 // actual=15195090 and 2146872050 (hetzner2, gcc, Debug, DEV ON), measured;
-// arm64 the same, computed.
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145823482ULL )
+// arm64 the same 128 fewer than its c7g reading (2146872194 - 128 =
+// 2146872066), computed, then read: actual=2146872066 (AWS c7g.8xlarge and
+// c7g.4xlarge, Ubuntu 26.04, gcc 15, Debug, DEV ON, 2026-12-04), measured.
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145823490ULL )
 #else // #if defined( __aarch64__ )
 #define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145823474ULL )
 #endif // #if defined( __aarch64__ )
@@ -608,7 +615,18 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // other platforms derived from the Linux reading.
 // Connect token v3: 320 fewer to the client (with the server, above),
 // measured.
+#if defined( __aarch64__ )
+// Linux arm64 adds 8 to the client: its one network thread's record holds the
+// 48-byte aarch64 glibc pthread_mutex_t, not x86-64's 40 (the server's note
+// above): actual=15195418 (AWS c7g.4xlarge, Ubuntu 26.04, gcc 15, Debug, DEV
+// ON, main 856cd8b1c, 2026-12-02), measured, before connect token v3; 320
+// fewer since (15195098), computed, then read: actual=15195098 (AWS c7g.8xlarge
+// and c7g.4xlarge, the same, 2026-12-04), measured. Before that reading the client shared
+// the x86-64 pin and failed there by 8.
+#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14146522 )
+#else // #if defined( __aarch64__ )
 #define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14146514 )
+#endif // #if defined( __aarch64__ )
 #endif // #if defined( _WIN32 )
 
 // 1 when this build is the configuration the pins were read in, so the

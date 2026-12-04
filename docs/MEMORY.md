@@ -482,6 +482,28 @@ with `OUT_OF_MEMORY`, and a start whose transport cannot be allocated fails.
 Count the plan of every server and client in the process against the commit
 limit, not against free RAM ([WINDOWS.md](WINDOWS.md#limits-for-1000-clients)).
 
+Transparent huge pages on Linux. The library allocates through malloc (or the
+allocator you install) and leaves the page size to it. Where malloc asks for
+transparent huge pages (Ubuntu 26.04's glibc on arm64 does, for its heap and
+every block it maps), a server's sparsely touched plan is resident in 2 MiB
+pages: the Debug unit case `test_server_stats_current_every_update` (a
+1000-slot server and its clients in one process) peaked at 18,108 MiB, against
+584 MiB on base pages, on an AWS c7g.4xlarge. The unit and functional suites
+therefore run their own processes off huge pages (`tests/huge_pages_off.h`;
+where the kernel or qemu user-mode refuses `PR_SET_THP_DISABLE` with EINVAL,
+there is nothing to turn off, the suite says so on stderr and runs with the
+system's setting, and any other refusal fails the run); the library does not. In a single-host loopback A/B on an AWS c7g.8xlarge
+(Graviton3, 1000 players at peak, the space frame shape), huge pages took
+0.470 ms of the main thread a frame at p99 against 0.518 ms on base pages (9%
+less, six interleaved pairs, every pair), and 90.2 core-ms of the game threads
+a frame against 91.4 (1.4% less, every pair). The base-page side of those six
+pairs ran an allocator that mapped each large block itself; the same glibc
+malloc with `GLIBC_TUNABLES=glibc.malloc.hugetlb=0` (two runs) read 0.506 ms
+and 91.5 core-ms. In that load test the server's peak resident set was 7.3 GiB
+with glibc malloc on huge pages and on base pages alike. The deployer chooses:
+to run on base pages, start the process with
+`GLIBC_TUNABLES=glibc.malloc.hugetlb=0`.
+
 Multiply the total stacks by the host's default stack reserve. Use the probe
 below for byte totals from the exact build and configured geometry; allocator
 sizes also depend on platform layout and compile-time limits.
