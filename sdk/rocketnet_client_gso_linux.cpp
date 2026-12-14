@@ -573,7 +573,11 @@ static void * rocketnet_client_gso_create( void * context, const rocketnet_clien
 
     // dual stack as the portable client is: the platform socket binds the family of bind and converts addresses on an ipv6 socket
 
+#if ROCKETNET_FIXED_POINT
+    client->socket = rocketnet_platform_socket_create_with_pump( context, bind, ROCKETNET_PLATFORM_SOCKET_NON_BLOCKING, 0,
+#else // #if ROCKETNET_FIXED_POINT
     client->socket = rocketnet_platform_socket_create_with_pump( context, bind, ROCKETNET_PLATFORM_SOCKET_NON_BLOCKING, 0.0f,
+#endif // #if ROCKETNET_FIXED_POINT
                                                                  ROCKETNET_SOCKET_SEND_BUFFER_SIZE, ROCKETNET_SOCKET_RECEIVE_BUFFER_SIZE, config->name, config->status );
     if ( !client->socket )
     {
@@ -723,7 +727,7 @@ static int rocketnet_client_gso_receive_batch_operation( void * transport, rocke
 
 // proofs/tla/RNClientIo.tla IoWait, IoWake, FullWaitsOnWake (rocketnet_client_io_step, operations->wake)
 
-static bool rocketnet_client_gso_wait( void * transport, bool readable, double timeout_seconds )
+static bool rocketnet_client_gso_wait( void * transport, bool readable, rocketnet_time_t timeout_seconds )
 {
     rocketnet_client_gso_io_t * client = (rocketnet_client_gso_io_t *) transport;
     return rocketnet_platform_wake_wait( client->wake, readable, timeout_seconds );

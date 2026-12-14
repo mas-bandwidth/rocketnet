@@ -17,6 +17,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_XDP_FRAME_H
 #define ROCKETNET_SDK_ROCKETNET_XDP_FRAME_H
 
+#include "rocketnet_time.h"
 #include "rocketnet_address.h"
 #include "rocketnet_wire.h"
 #include "rocketnet_constants.h"
@@ -1779,7 +1780,7 @@ static inline const uint8_t * rocketnet_xdp_reply_mac( struct rocketnet_xdp_repl
 // unusable MAC keeps what the table has: a refresh replaces a gateway or
 // adds one, never removes one. proofs/tla/RNXdpGatewayRefresh.tla.
 
-#define ROCKETNET_XDP_GATEWAY_REFRESH_SECONDS   5.0
+#define ROCKETNET_XDP_GATEWAY_REFRESH_SECONDS   ROCKETNET_TIME_SECONDS( 5 )
 
 // one family's gateway MAC: false is a failed resolve, true with *found
 // false is no default route for the family
@@ -1804,7 +1805,7 @@ struct rocketnet_xdp_gateway_refresh_t
     bool scheduled;
     bool serves_both;
     int address_type;
-    double next_time;
+    rocketnet_time_t next_time;
 };
 
 // proofs/tla/RNXdpGatewayRefresh.tla Refresh and WriteLow: at or past the
@@ -1813,7 +1814,7 @@ struct rocketnet_xdp_gateway_refresh_t
 // in changes (room for two). The first call only schedules: create has just
 // resolved. Returns the number of changes.
 
-static inline int rocketnet_xdp_gateway_refresh( struct rocketnet_xdp_gateway_refresh_t * refresh, struct rocketnet_xdp_reply_macs_t * table, double now,
+static inline int rocketnet_xdp_gateway_refresh( struct rocketnet_xdp_gateway_refresh_t * refresh, struct rocketnet_xdp_reply_macs_t * table, rocketnet_time_t now,
                                                  rocketnet_xdp_gateway_resolve_t resolve, void * context, struct rocketnet_xdp_gateway_change_t * changes )
 {
     if ( !refresh->enabled )

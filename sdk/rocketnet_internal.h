@@ -17,6 +17,7 @@
 #define __STDC_FORMAT_MACROS
 #endif // #ifndef __STDC_FORMAT_MACROS
 
+#include "rocketnet_time.h"
 #include "rocketnet.h"
 #include "rocketnet_layers.h"
 #include "rocketnet_network_threads.h"
@@ -128,7 +129,7 @@ const struct rocketnet_client_protocol_t * rocketnet_client_transport_protocol_f
 // the wall-clock budget an early destroy polls a worker's exit for: 0 makes
 // one pass with no sleep (the keep path's tests), a negative value restores
 // the default
-void rocketnet_destroy_stop_seconds_for_test( double seconds );
+void rocketnet_destroy_stop_seconds_for_test( rocketnet_time_t seconds );
 #endif // #if ROCKETNET_DEV
 
 #ifdef __cplusplus
@@ -305,12 +306,24 @@ static inline bool rocketnet_api_null_guard( const void * p )
 void * rocketnet_default_malloc_function( void * context, size_t bytes );
 void rocketnet_default_free_function( void * context, void * p );
 
+#if ROCKETNET_FIXED_POINT
+// The largest update time the clock accepts: 2^29 seconds, about 17 years
+// (it was 2^52 seconds when the clock was a double). The raw time stays at or
+// below it, and the clamped time the clock hands out saturates at
+// ROCKETNET_UPDATE_CLOCK_LIMIT, 2^30 seconds, so a deadline of less than 2^30
+// seconds more still fits a rocketnet_time_t (below 2^31 seconds) and no sum overflows.
+// Not yet modelled: proofs/tla/RNUpdateClock.tla checks the double clock and
+// its 2^52 ceiling, not these integer bounds.
+#define ROCKETNET_UPDATE_TIME_MAX_SECONDS ROCKETNET_TIME_SECONDS( (int64_t) 1 << 29 )
+#define ROCKETNET_UPDATE_CLOCK_LIMIT ROCKETNET_TIME_SECONDS( (int64_t) 1 << 30 )
+#else // #if ROCKETNET_FIXED_POINT
 // The largest update time the clock accepts: 2^52 seconds, about 143 million
 // years. The raw time stays at or below it, so each call moves the clamped
 // time by at most about 2^52 (the step, rounded once): past about 2^106 a
 // step no longer changes the sum, so every value the clock makes is finite
 // (proofs/tla/RNUpdateClock.tla ClampedStepBounded, in integers).
 #define ROCKETNET_UPDATE_TIME_MAX_SECONDS 4503599627370496.0
+#endif // #if ROCKETNET_FIXED_POINT
 
 /**
  * @brief Advances one owner's update clock by the caller's raw step. Internal
@@ -320,24 +333,38 @@ void rocketnet_default_free_function( void * context, void * p );
  * the caller's raw time and the
  * clamped time it hands out; this helper keeps them in step: a forward raw
  * step of d advances the clamped time by exactly d, a backwards raw step
+#if ROCKETNET_FIXED_POINT
+ * returns the last good time and records the new raw time, and a negative
+ * sample or one above ROCKETNET_UPDATE_TIME_MAX_SECONDS
+#else // #if ROCKETNET_FIXED_POINT
  * returns the last good time and records the new raw time, and a non-finite
  * sample, a negative one or one above ROCKETNET_UPDATE_TIME_MAX_SECONDS
+#endif // #if ROCKETNET_FIXED_POINT
  * changes neither value. While no backwards step has happened the
  * returned time is the caller's time, bit for bit, so every caller that reads
  * an exact time still reads it.
  * @param last_good The clamped time the owner keeps.
  * @param raw_time The owner's last raw caller time, read and written.
  * @param time_offset The owner's backwards offset, read and written: exactly
+#if ROCKETNET_FIXED_POINT
+ * 0 until the first backwards step, and the distance the caller's clock
+#else // #if ROCKETNET_FIXED_POINT
  * 0.0 until the first backwards step, and the distance the caller's clock
+#endif // #if ROCKETNET_FIXED_POINT
  * fell behind after one.
  * @param time The caller's new raw time.
  * @param clamped Optional output set true when the sample was rejected; NULL
  * is allowed.
+#if ROCKETNET_FIXED_POINT
+ * @return The owner's new clamped time, saturating at
+ * ROCKETNET_UPDATE_CLOCK_LIMIT. A negative, too large or
+#else // #if ROCKETNET_FIXED_POINT
  * @return The owner's new clamped time. A non-finite, negative, too large or
+#endif // #if ROCKETNET_FIXED_POINT
  * backwards sample counts one misuse and logs one error, in every build; it
  * never asserts.
  */
-double rocketnet_update_clock_advance( double last_good, double * raw_time, double * time_offset, double time, bool * clamped );
+rocketnet_time_t rocketnet_update_clock_advance( rocketnet_time_t last_good, rocketnet_time_t * raw_time, rocketnet_time_t * time_offset, rocketnet_time_t time, bool * clamped );
 
 /**
  * @brief Advances a transport's clock by the time its message object hands
@@ -347,15 +374,15 @@ double rocketnet_update_clock_advance( double last_good, double * raw_time, doub
  * ROCKETNET_UPDATE_TIME_MAX_SECONDS is taken: the ceiling bounds the caller's
  * raw samples, and the object's clock can pass it after a backwards step.
  */
-double rocketnet_update_clock_follow( double last_good, double * raw_time, double * time_offset, double time, bool * clamped );
+rocketnet_time_t rocketnet_update_clock_follow( rocketnet_time_t last_good, rocketnet_time_t * raw_time, rocketnet_time_t * time_offset, rocketnet_time_t time, bool * clamped );
 
 // the transports' updates as the message links call them
 // (rn_message_client_link, rn_message_server_link): the time is the object's
 // clock, so the transport takes it through rocketnet_update_clock_follow. A
 // caller of the transport layer itself calls the public updates.
-void rocketnet_client_transport_update_from_layer( struct rocketnet_client_transport_t * client_transport, double time );
-void rocketnet_server_transport_update_from_layer( struct rocketnet_server_transport_t * server_transport, double time );
-void rocketnet_server_transport_update_receive_from_layer( struct rocketnet_server_transport_t * server_transport, double time );
+void rocketnet_client_transport_update_from_layer( struct rocketnet_client_transport_t * client_transport, rocketnet_time_t time );
+void rocketnet_server_transport_update_from_layer( struct rocketnet_server_transport_t * server_transport, rocketnet_time_t time );
+void rocketnet_server_transport_update_receive_from_layer( struct rocketnet_server_transport_t * server_transport, rocketnet_time_t time );
 
 #ifdef __cplusplus
 
@@ -530,13 +557,25 @@ int rocketnet_config_read_sized( const char * type, void * config, const void * 
 // the send rate (hertz): handshake retransmission and keep-alive pacing, one
 // value for client and server (RN-1 t17 "send rate")
 
+#if ROCKETNET_FIXED_POINT
+#define ROCKETNET_DEFAULT_SEND_RATE            10
+#else // #if ROCKETNET_FIXED_POINT
 #define ROCKETNET_DEFAULT_SEND_RATE            10.0
+#endif // #if ROCKETNET_FIXED_POINT
 
 // the client's scheduled send is due this much before the interval has
+#if ROCKETNET_FIXED_POINT
+// elapsed exactly: the rounding of a fixed step (a caller's frame time in
+// Q32.32, the interval one over the send rate) summed, and nothing more
+// (RN-1 t17 rule 1)
+
+#define ROCKETNET_SEND_INTERVAL_TOLERANCE_SECONDS ROCKETNET_TIME_US( 1 )
+#else // #if ROCKETNET_FIXED_POINT
 // elapsed exactly: the rounding of a fixed step summed in floating point,
 // and nothing more (RN-1 t17 rule 1)
 
 #define ROCKETNET_SEND_INTERVAL_TOLERANCE_SECONDS 1.0e-6
+#endif // #if ROCKETNET_FIXED_POINT
 
 // the handshake work budget (handshakes_per_update): the most connection
 // requests one server update takes to the token open, each one
@@ -607,11 +646,16 @@ int rocketnet_config_read_sized( const char * type, void * config, const void * 
     INT_FIELD(    io_uring_reserve_cpu_0,      0,                         ROCKETNET_CPU_0_RESERVED, ROCKETNET_CPU_0_NOT_RESERVED, ROCKETNET_CONFIG_ZERO_MEANS_DEFAULT ) \
     INT_FIELD(    portable_reserve_cpu_0,      0,                         ROCKETNET_CPU_0_RESERVED, ROCKETNET_CPU_0_NOT_RESERVED, ROCKETNET_CONFIG_ZERO_MEANS_DEFAULT )
 
+// Revision 10 follows the link MTU list.
+#define ROCKETNET_SERVER_TRANSPORT_CONFIG_TABLE_V5( INT_FIELD, UINT64_FIELD, BYTES_FIELD, STRING_FIELD ) \
+    INT_FIELD(    payload_ring_packets,       0,                         0, ROCKETNET_SERVER_MAX_PAYLOAD_RING_PACKETS,        0 )
+
 #define ROCKETNET_SERVER_TRANSPORT_CONFIG_TABLE( INT_FIELD, UINT64_FIELD, BYTES_FIELD, STRING_FIELD )                                                       \
     ROCKETNET_SERVER_TRANSPORT_CONFIG_TABLE_V1( INT_FIELD, UINT64_FIELD, BYTES_FIELD, STRING_FIELD )                                                        \
     ROCKETNET_SERVER_TRANSPORT_CONFIG_TABLE_V2( INT_FIELD, UINT64_FIELD, BYTES_FIELD, STRING_FIELD )                                                        \
     ROCKETNET_SERVER_TRANSPORT_CONFIG_TABLE_V3( INT_FIELD, UINT64_FIELD, BYTES_FIELD, STRING_FIELD )                                                        \
-    ROCKETNET_SERVER_TRANSPORT_CONFIG_TABLE_V4( INT_FIELD, UINT64_FIELD, BYTES_FIELD, STRING_FIELD )
+    ROCKETNET_SERVER_TRANSPORT_CONFIG_TABLE_V4( INT_FIELD, UINT64_FIELD, BYTES_FIELD, STRING_FIELD )                                                        \
+    ROCKETNET_SERVER_TRANSPORT_CONFIG_TABLE_V5( INT_FIELD, UINT64_FIELD, BYTES_FIELD, STRING_FIELD )
 
 /** @brief Size in bytes of the server transport config before token_epoch_unix_seconds. */
 #define ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_1_ORIGINAL ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_transport_config_t, handshake_deadline_seconds ) + sizeof( int ), sizeof( uint64_t ) )
@@ -635,8 +679,10 @@ int rocketnet_config_read_sized( const char * type, void * config, const void * 
 #define ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_8 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_transport_config_t, portable_reserve_cpu_0 ) + sizeof( int ), sizeof( uint64_t ) )
 /** @brief Server transport config revision 9, in bytes: the link MTU list, appended. */
 #define ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_9 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_transport_config_t, num_link_mtus ) + sizeof( int ), sizeof( uint64_t ) )
+/** @brief Server transport config revision 10 adds a minimum payload ring capacity. */
+#define ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_10 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_transport_config_t, payload_ring_packets ) + sizeof( int ), sizeof( uint64_t ) )
 /** @brief Known server transport config sizes, in bytes. */
-#define ROCKETNET_SERVER_TRANSPORT_CONFIG_KNOWN_BYTES ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_1_ORIGINAL, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_1, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_2_PRE_PATTERNS, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_2, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_3, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_4, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_5, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_6, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_7, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_8, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_9
+#define ROCKETNET_SERVER_TRANSPORT_CONFIG_KNOWN_BYTES ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_1_ORIGINAL, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_1, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_2_PRE_PATTERNS, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_2, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_3, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_4, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_5, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_6, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_7, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_8, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_9, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_10
 
 // the largest build-specific channel count: a WIDE record carries a u16 channel
 
@@ -741,13 +787,17 @@ void rocketnet_platform_set_clock_for_testing( int ( *clock )( int clock_id, str
 // name, order, offset and size, so the two cannot drift
 
 // the longest single rocketnet_sleep: its microsecond count fits a 32-bit int.
+#if ROCKETNET_FIXED_POINT
+// rocketnet_sleep_clamp makes a negative or zero request 0 and caps the rest
+#else // #if ROCKETNET_FIXED_POINT
 // rocketnet_sleep_clamp makes a negative, zero or NaN request 0 and caps the rest
-#define ROCKETNET_SLEEP_MAX_SECONDS 2000.0
+#endif // #if ROCKETNET_FIXED_POINT
+#define ROCKETNET_SLEEP_MAX_SECONDS ROCKETNET_TIME_SECONDS( 2000 )
 
-double rocketnet_sleep_clamp( double seconds );
+rocketnet_time_t rocketnet_sleep_clamp( rocketnet_time_t seconds );
 #if ROCKETNET_DEV
 uint64_t rocketnet_sleep_platform_dispatch_count_for_test( void );
-void rocketnet_sleep_set_platform_dispatch_for_test( void ( *dispatch )( double seconds ) );
+void rocketnet_sleep_set_platform_dispatch_for_test( void ( *dispatch )( rocketnet_time_t seconds ) );
 #endif // #if ROCKETNET_DEV
 
 // server receive buffer sizing (sdk/rocketnet_constants.h, USAGE.md "Receive

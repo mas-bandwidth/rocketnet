@@ -1006,7 +1006,7 @@ static void rocketnet_server_msgx_worker( rocketnet_platform_thread_t *, void * 
             {
                 break;
             }
-            rocketnet_platform_wake_wait( worker->wake, false, 0.1 );
+            rocketnet_platform_wake_wait( worker->wake, false, ROCKETNET_TIME_MS( 100 ) );
             continue;
         }
 
@@ -1661,7 +1661,7 @@ static void rocketnet_server_msgx_abort_create( struct rocketnet_server_msgx_t *
     rocketnet_server_msgx_stop( msgx );
     while ( !rocketnet_server_msgx_stopped( msgx ) )
     {
-        rocketnet_platform_sleep( 0.001 );
+        rocketnet_platform_sleep( ROCKETNET_TIME_MS( 1 ) );
     }
     rocketnet_server_msgx_destroy( msgx );
 }

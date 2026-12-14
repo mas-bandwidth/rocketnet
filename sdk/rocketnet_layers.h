@@ -14,6 +14,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_LAYERS_H
 #define ROCKETNET_SDK_ROCKETNET_LAYERS_H
 
+#include "rocketnet_time.h"
 #include "rocketnet.h"
 
 #ifdef __cplusplus
@@ -41,6 +42,9 @@ extern "C"
 #define ROCKETNET_SERVER_CONFIG_BYTES_8 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_config_t, portable_reserve_cpu_0 ) + sizeof( int ), sizeof( void * ) )
 #define ROCKETNET_CLIENT_CONFIG_BYTES_5 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_client_config_t, num_link_mtus ) + sizeof( int ), sizeof( void * ) )
 #define ROCKETNET_SERVER_CONFIG_BYTES_9 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_config_t, num_link_mtus ) + sizeof( int ), sizeof( void * ) )
+#if ROCKETNET_FIXED_POINT
+#define ROCKETNET_SERVER_CONFIG_BYTES_10 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_config_t, payload_ring_packets ) + sizeof( int ), sizeof( uint64_t ) )
+#endif // #if ROCKETNET_FIXED_POINT
 
 /// Receive bounds match the sender's datagram and payload limits.
 #define ROCKETNET_RECEIVE_PACKET_BYTES                     ROCKETNET_MAX_PACKET_BYTES
@@ -305,7 +309,7 @@ struct rocketnet_client_transport_config_t
     /** @brief Optional state transition callback; NULL disables it. It receives the create context and previous and current states. */
     void ( *state_change_callback )( void * context, enum rocketnet_client_state_t previous_state, enum rocketnet_client_state_t current_state );
     /** @brief Optional monotonic receive timestamp clock in seconds; NULL selects the platform clock. */
-    double ( *time_callback )( void * context );      // the receive stamp clock, read once at create; NULL is the platform clock
+    rocketnet_time_t ( *time_callback )( void * context );     // the receive stamp clock, read once at create; NULL is the platform clock
     uint64_t token_epoch_unix_seconds;                      // unix seconds at the game clock's zero for the token check; 0 reads the wall clock
     uint64_t step_driven;                           // development only: 1 runs the I/O step on the caller; production leaves this 0
     int simulated_loss_percent;                     // development only: simulated loss 0..100, 0 off
@@ -356,7 +360,11 @@ uint64_t rocketnet_client_transport_required_memory( const struct rocketnet_clie
  */
 int rocketnet_client_transport_default_config_sized( struct rocketnet_client_transport_config_t * config, size_t config_bytes );
 
+#if ROCKETNET_FIXED_POINT
+// time is the game's clock, a rocketnet_time_t (Q32.32 seconds), monotonic; pass the same
+#else // #if ROCKETNET_FIXED_POINT
 // time is the game's clock, a double in seconds, monotonic; pass the same
+#endif // #if ROCKETNET_FIXED_POINT
 // clock to every call that takes one. The library never reads a clock of
 // its own on these paths, so a game owns time and a test can hold it still
 
@@ -369,7 +377,7 @@ int rocketnet_client_transport_default_config_sized( struct rocketnet_client_tra
  * @param time [in] Finite monotonic time in seconds.
  * @return A caller-owned transport or NULL on any creation failure. Use create_internal to obtain the specific refusal status.
  */
-struct rocketnet_client_transport_t * rocketnet_client_transport_create( void * context, const uint8_t * connect_token, const struct rocketnet_client_transport_config_t * config, double time );
+struct rocketnet_client_transport_t * rocketnet_client_transport_create( void * context, const uint8_t * connect_token, const struct rocketnet_client_transport_config_t * config, rocketnet_time_t time );
 
 // the _ex form: same contract, and when status is not NULL it is written with
 // ROCKETNET_STATUS_OK on success and the section-2.1 code of the refusal on
@@ -389,7 +397,7 @@ struct rocketnet_client_transport_t * rocketnet_client_transport_create( void * 
  * rocketnet_term();
  * @endcode
  */
-struct rocketnet_client_transport_t * rocketnet_client_transport_create_internal( void * context, const uint8_t * connect_token, const struct rocketnet_client_transport_config_t * config, double time, int * status );
+struct rocketnet_client_transport_t * rocketnet_client_transport_create_internal( void * context, const uint8_t * connect_token, const struct rocketnet_client_transport_config_t * config, rocketnet_time_t time, int * status );
 
 // create with a config config_bytes long: a known size is read over the
 // defaults and created as above; an unknown size is refused with a log line and
@@ -410,7 +418,7 @@ struct rocketnet_client_transport_t * rocketnet_client_transport_create_internal
  *     rocketnet_client_transport_create_sized(context, token, &config, sizeof(config), now);
  * @endcode
  */
-struct rocketnet_client_transport_t * rocketnet_client_transport_create_sized( void * context, const uint8_t * connect_token, const struct rocketnet_client_transport_config_t * config, size_t config_bytes, double time );
+struct rocketnet_client_transport_t * rocketnet_client_transport_create_sized( void * context, const uint8_t * connect_token, const struct rocketnet_client_transport_config_t * config, size_t config_bytes, rocketnet_time_t time );
 
 /** @brief Request transport shutdown without waiting for worker completion.
  * Call disconnect first to stage a graceful disconnect burst. No producers may
@@ -431,7 +439,7 @@ void rocketnet_client_transport_destroy( struct rocketnet_client_transport_t * c
  * @param time [in] Finite monotonic time in seconds, using the same game clock as other timed transport calls.
  * @return Nothing. Call on the main thread, outside concurrent packet-fill phases.
  */
-void rocketnet_client_transport_update( struct rocketnet_client_transport_t * client_transport, double time );
+void rocketnet_client_transport_update( struct rocketnet_client_transport_t * client_transport, rocketnet_time_t time );
 
 // a NULL client_transport or packet_data is a counted no-op
 /**
@@ -686,7 +694,11 @@ void rocketnet_client_transport_disconnect( struct rocketnet_client_transport_t 
 // a NULL client_transport is a counted no-op that returns NULL
 const struct rocketnet_counters_t * rocketnet_client_transport_counters( struct rocketnet_client_transport_t * client_transport );
 
+#if ROCKETNET_FIXED_POINT
+// the client's connection quality: rtt and jitter as rocketnet_time_t, packet
+#else // #if ROCKETNET_FIXED_POINT
 // the client's connection quality: rtt and jitter in milliseconds, packet
+#endif // #if ROCKETNET_FIXED_POINT
 // loss as a percentage, and the last second's packet rates and bandwidth
 // both ways. The rates come from elapsed-time buckets (about 4 ms boundary
 // resolution) over the trailing second, so the cost per update is flat.
@@ -698,13 +710,24 @@ const struct rocketnet_counters_t * rocketnet_client_transport_counters( struct 
 
 struct rocketnet_client_transport_stats_t
 {
+#if ROCKETNET_FIXED_POINT
+    rocketnet_time_t rtt;                                    // round trip time (rocketnet_time_t, Q32.32 seconds)
+    rocketnet_time_t jitter;                                 // ACK-history jitter (rocketnet_time_t)
+    rocketnet_fixed_t packet_loss_q16;                        // percent, Q48.16
+#else // #if ROCKETNET_FIXED_POINT
     float rtt;                                      // round trip time (milliseconds)
     float jitter;                                   // ACK-history jitter (milliseconds)
     float packet_loss;                              // percent
+#endif // #if ROCKETNET_FIXED_POINT
     int packets_sent_per_second;
     int packets_received_per_second;
+#if ROCKETNET_FIXED_POINT
+    rocketnet_fixed_t bandwidth_sent_kbps_q16;                // Q48.16
+    rocketnet_fixed_t bandwidth_received_kbps_q16;            // Q48.16
+#else // #if ROCKETNET_FIXED_POINT
     float bandwidth_sent_kbps;
     float bandwidth_received_kbps;
+#endif // #if ROCKETNET_FIXED_POINT
     uint64_t packets_sent;                          // wire datagrams sent on this connection
     uint64_t packets_received;                      // wire datagrams received on this connection
     uint64_t bytes_sent;                            // wire bytes sent on this connection
@@ -850,6 +873,11 @@ struct rocketnet_server_transport_config_t
     int link_mtus[ROCKETNET_MAX_LINK_MTUS];
     /** @brief The entries of link_mtus in use, 1 through ROCKETNET_MAX_LINK_MTUS; default 1. */
     int num_link_mtus;
+#if UINTPTR_MAX == UINT32_MAX
+    uint32_t revision_9_padding;    // Keep the old tail padding inside the old prefix on wasm32.
+#endif
+    /** @brief Minimum payload ring slots on buffered transports, 0 through 32768. Zero keeps automatic sizing. */
+    int payload_ring_packets;
 };
 
 /** @brief Resolves the local address a server transport binds from its config and served address.
@@ -1010,7 +1038,7 @@ struct rocketnet_server_transport_t * rocketnet_server_transport_create( void * 
  * rocketnet_term();
  * @endcode
  */
-struct rocketnet_server_transport_t * rocketnet_server_transport_create_internal( void * context, const char * public_address_string, const struct rocketnet_server_transport_config_t * config, double time, int * status );
+struct rocketnet_server_transport_t * rocketnet_server_transport_create_internal( void * context, const char * public_address_string, const struct rocketnet_server_transport_config_t * config, rocketnet_time_t time, int * status );
 
 // create with a config config_bytes long: a known size is read over the
 // defaults and created as above; an unknown size is refused with a log line and
@@ -1123,7 +1151,7 @@ void rocketnet_forbid_xdp_commit( void );
  * @param time [in] Finite monotonic time in seconds, from the same application clock used for other timed calls.
  * @return Nothing. Call on the main thread, outside concurrent packet-fill phases.
  */
-void rocketnet_server_transport_update( struct rocketnet_server_transport_t * server_transport, double time );
+void rocketnet_server_transport_update( struct rocketnet_server_transport_t * server_transport, rocketnet_time_t time );
 
 // update, split so the game's jobs apply the received acks: update_receive,
 // then update_client_acks once per client on any threads, then
@@ -1136,7 +1164,7 @@ void rocketnet_server_transport_update( struct rocketnet_server_transport_t * se
  * @param time [in] As update's.
  * @return Nothing. Main thread, outside fill phases; a receive with the last one unfinished finishes it first and counts as misuse.
  */
-void rocketnet_server_transport_update_receive( struct rocketnet_server_transport_t * server_transport, double time );
+void rocketnet_server_transport_update_receive( struct rocketnet_server_transport_t * server_transport, rocketnet_time_t time );
 /** @brief Applies one client's queued acks, from any thread, between update_receive and update_finish.
  * @param server_transport [in,out] The transport update_receive opened.
  * @param client_index [in] 0 to max_clients - 1. Calls for different clients may run at once; a second call for one client finds nothing.
@@ -1489,7 +1517,7 @@ int rocketnet_server_transport_client_end_reason( struct rocketnet_server_transp
 // none, for a free slot, or for an index out of range. The message server
 // takes it as a connection's first RTT sample (RN-2 m9.2).
 // a NULL server_transport is a counted no-op that returns 0
-double rocketnet_server_transport_client_rtt( struct rocketnet_server_transport_t * server_transport, int client_index );
+rocketnet_time_t rocketnet_server_transport_client_rtt( struct rocketnet_server_transport_t * server_transport, int client_index );
 
 // a NULL server_transport is a counted no-op that returns NULL
 const struct rocketnet_counters_t * rocketnet_server_transport_counters( struct rocketnet_server_transport_t * server_transport );
@@ -1536,8 +1564,13 @@ struct rocketnet_server_transport_stats_t
 {
     uint64_t packets_sent_per_second;
     uint64_t packets_received_per_second;
+#if ROCKETNET_FIXED_POINT
+    rocketnet_fixed_t bandwidth_sent_kbps_q16;                // Q48.16
+    rocketnet_fixed_t bandwidth_received_kbps_q16;            // Q48.16
+#else // #if ROCKETNET_FIXED_POINT
     float bandwidth_sent_kbps;
     float bandwidth_received_kbps;
+#endif // #if ROCKETNET_FIXED_POINT
     uint64_t packets_sent;                          // wire datagrams sent over the server's lifetime
     uint64_t packets_received;                      // wire datagrams received over the server's lifetime
     uint64_t bytes_sent;                            // wire bytes sent over the server's lifetime
@@ -1547,7 +1580,11 @@ struct rocketnet_server_transport_stats_t
 // a NULL server_transport or stats is a counted no-op
 void rocketnet_server_transport_stats( struct rocketnet_server_transport_t * server_transport, struct rocketnet_server_transport_stats_t * stats );
 
+#if ROCKETNET_FIXED_POINT
+// per-client connection quality, per slot: rtt and jitter as rocketnet_time_t,
+#else // #if ROCKETNET_FIXED_POINT
 // per-client connection quality, per slot: rtt and jitter in milliseconds,
+#endif // #if ROCKETNET_FIXED_POINT
 // packet loss as the percentage of this end's sent packets never
 // acknowledged, and the trailing bandwidth sent, received and acknowledged.
 // Fed by the ack blocks every session packet carries. The cumulative totals
@@ -1556,12 +1593,21 @@ void rocketnet_server_transport_stats( struct rocketnet_server_transport_t * ser
 
 struct rocketnet_server_transport_client_stats_t
 {
+#if ROCKETNET_FIXED_POINT
+    rocketnet_time_t rtt;                                    // round trip time (rocketnet_time_t, Q32.32 seconds)
+    rocketnet_time_t jitter;                                 // deviation of rtt samples above the minimum (rocketnet_time_t)
+    rocketnet_fixed_t packet_loss_q16;                        // percent of sent packets never acknowledged, Q48.16
+    rocketnet_fixed_t bandwidth_sent_kbps_q16;                // Q48.16
+    rocketnet_fixed_t bandwidth_received_kbps_q16;            // Q48.16
+    rocketnet_fixed_t bandwidth_acked_kbps_q16;               // Q48.16
+#else // #if ROCKETNET_FIXED_POINT
     float rtt;                                      // round trip time (milliseconds)
     float jitter;                                   // deviation of rtt samples above the minimum (milliseconds)
     float packet_loss;                              // percent of sent packets never acknowledged
     float bandwidth_sent_kbps;
     float bandwidth_received_kbps;
     float bandwidth_acked_kbps;
+#endif // #if ROCKETNET_FIXED_POINT
     uint64_t packets_sent;                          // wire datagrams sent on the slot's current connection
     uint64_t packets_received;                      // wire datagrams received on the slot's current connection
     uint64_t bytes_sent;                            // wire bytes sent on the slot's current connection
@@ -1901,7 +1947,7 @@ int rocketnet_message_client_max_unreliable_message_bytes( struct rocketnet_mess
 int rocketnet_message_client_link_mtu( struct rocketnet_message_client_t * client );
 
 // ROCKETNET_UPDATE_OK, or ROCKETNET_UPDATE_MESSAGE_NOT_RELEASED. a NULL client is a counted no-op that returns ROCKETNET_UPDATE_OK
-int rocketnet_message_client_update( struct rocketnet_message_client_t * client, double time );
+int rocketnet_message_client_update( struct rocketnet_message_client_t * client, rocketnet_time_t time );
 
 // a NULL client is a counted no-op
 /**
@@ -2025,12 +2071,12 @@ void rocketnet_message_server_destroy( struct rocketnet_message_server_t * serve
 struct rocketnet_server_transport_t * rocketnet_message_server_transport( struct rocketnet_message_server_t * server );
 
 // ROCKETNET_UPDATE_OK, or ROCKETNET_UPDATE_MESSAGE_NOT_RELEASED. a NULL server is a counted no-op that returns ROCKETNET_UPDATE_OK
-int rocketnet_message_server_update( struct rocketnet_message_server_t * server, double time );
+int rocketnet_message_server_update( struct rocketnet_message_server_t * server, rocketnet_time_t time );
 
 // update in three parts, as the server transport's (update_receive,
 // update_client_acks per client from any thread, update_finish, which
 // returns update's result); update is the three with no client taken
-void rocketnet_message_server_update_receive( struct rocketnet_message_server_t * server, double time );
+void rocketnet_message_server_update_receive( struct rocketnet_message_server_t * server, rocketnet_time_t time );
 int rocketnet_message_server_update_client_acks( struct rocketnet_message_server_t * server, int client_index );
 int rocketnet_message_server_update_finish( struct rocketnet_message_server_t * server );
 
@@ -2164,10 +2210,14 @@ static inline struct rocketnet_server_client_stats_t rn_server_client_stats_of( 
     return stats;
 }
 
+#if ROCKETNET_FIXED_POINT
+// the time (rocketnet_time_t) since the last accepted session packet from the remote endpoint; -1 second when none,
+#else // #if ROCKETNET_FIXED_POINT
 // seconds since the last accepted session packet from the remote endpoint; -1 when none,
+#endif // #if ROCKETNET_FIXED_POINT
 // not connected or no transport (rocketnet_conditions_t)
-double rocketnet_server_transport_heard_age( const struct rocketnet_server_transport_t * server_transport, int client_index );
-double rocketnet_client_transport_heard_age( const struct rocketnet_client_transport_t * client_transport );
+rocketnet_time_t rocketnet_server_transport_heard_age( const struct rocketnet_server_transport_t * server_transport, int client_index );
+rocketnet_time_t rocketnet_client_transport_heard_age( const struct rocketnet_client_transport_t * client_transport );
 
 // the message layer's half of rocketnet_conditions_t; false when not connected
 bool rocketnet_message_server_conditions( const struct rocketnet_message_server_t * server, int client_index, struct rocketnet_conditions_t * conditions );
@@ -2203,18 +2253,32 @@ struct rocketnet_delivery_capture_t
     int server_slot;
     char remote_endpoint[ROCKETNET_MAX_ADDRESS_STRING_LENGTH]; // numeric address and UDP port
     int keep_alive_acked;                   // the other end has acknowledged one of this end's keep-alives
+#if ROCKETNET_FIXED_POINT
+    rocketnet_time_t last_receive_age;               // since the last accepted session packet; -1 second never
+#else // #if ROCKETNET_FIXED_POINT
     double last_receive_age_seconds;        // since the last accepted session packet; -1 never
+#endif // #if ROCKETNET_FIXED_POINT
     uint64_t highest_received_sequence;
     uint64_t highest_sent_sequence;
     uint64_t largest_acked_sequence;
     uint64_t reliable_unacked;              // message numbers sent and not yet acknowledged
     uint64_t reliable_resend_queued;        // numbers linked in the resend FIFOs
+#if ROCKETNET_FIXED_POINT
+    rocketnet_time_t reliable_oldest_unacked_age;    // since U's first send; -1 second when nothing is outstanding
+    rocketnet_time_t srtt;
+    rocketnet_time_t resend_delay;
+#else // #if ROCKETNET_FIXED_POINT
     double reliable_oldest_unacked_age_seconds;    // since U's first send; -1 when nothing is outstanding
     double srtt_seconds;
     double resend_delay_seconds;
+#endif // #if ROCKETNET_FIXED_POINT
     int window_stalled;                     // the sender's window is full
     int budget_reliable_waiting;            // this update a reliable item did not fit the send budget
+#if ROCKETNET_FIXED_POINT
+    rocketnet_fixed_t budget_tokens_q16;              // bytes the send budget allows now, Q48.16; 0 when uncapped
+#else // #if ROCKETNET_FIXED_POINT
     double budget_tokens;                   // bytes the send budget allows now; 0 when uncapped
+#endif // #if ROCKETNET_FIXED_POINT
 };
 
 // one server slot. client_index is the public slot index
@@ -2245,7 +2309,7 @@ const struct rocketnet_counters_t * rocketnet_client_message_counter_block( stru
 // seconds: the minimum first-ack sample, 0 while it has none. The message
 // client takes it as its first RTT sample (RN-2 m9.2).
 // a NULL client_transport is a counted no-op that returns 0
-double rocketnet_client_transport_rtt( struct rocketnet_client_transport_t * client_transport );
+rocketnet_time_t rocketnet_client_transport_rtt( struct rocketnet_client_transport_t * client_transport );
 
 void rocketnet_client_transport_defer_payload_acks( struct rocketnet_client_transport_t * transport );
 void rocketnet_client_transport_accept_payload( struct rocketnet_client_transport_t * transport, int k );

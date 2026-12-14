@@ -8,6 +8,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_ENDPOINT_H
 #define ROCKETNET_SDK_ROCKETNET_ENDPOINT_H
 
+#include "rocketnet_time.h"
 #include <stdint.h>
 
 #include "rocketnet_internal.h"
@@ -67,7 +68,7 @@ struct rn_endpoint_config_t
     X( packet_bytes, int packet_bytes ) /* the connection's packet size P (rn_endpoint_set_packet_bytes): its payload capacity and block stride */     \
     X( send_error, int send_error ) /* ROCKETNET_DISCONNECT_REASON_MESSAGE_MEMORY_EXHAUSTED once a send found the region exhausted by the receive side (R5), else NONE */ /* CONFIG (10.3): the wait for the remote endpoint's CONFIG */                                                                                               \
     X( send_refused, uint64_t send_refused ) /* starts refused for no room on this connection (m1.7; rocketnet_conditions_t) */ \
-    X( config_wait_start, double config_wait_start ) /* when this end began waiting for the remote endpoint's CONFIG, or -1 before its transport is connected */ \
+    X( config_wait_start, rocketnet_time_t config_wait_start ) /* when this end began waiting for the remote endpoint's CONFIG, or -1 before its transport is connected */ \
     X( config_error, int config_error ) /* ROCKETNET_DISCONNECT_REASON_RELIABLE_TIMED_OUT once the remote endpoint's CONFIG is past reliable_timeout, else NONE */     \
     X( serial, uint32_t serial ) /* the receipt serial of the last finished send (7.4) */ /* the start between start and finish (one at a time) */                                                                                          \
     X( pending_type, int pending_type ) /* -1 when no start is pending */                                                                             \
@@ -107,7 +108,7 @@ void rn_endpoint_init( struct rn_endpoint_t * endpoint, rn_region_t * region, co
 
 // A new connection on this endpoint: the region carved again and every layer
 // bound to it fresh, so nothing of the previous connection is reachable.
-void rn_endpoint_reset( struct rn_endpoint_t * endpoint, double now );
+void rn_endpoint_reset( struct rn_endpoint_t * endpoint, rocketnet_time_t now );
 
 // The connection's packet size P in wire bytes (sdk/rocketnet_link_mtu.h),
 // which the next rn_endpoint_reset binds: the payload capacity C(P) every
@@ -135,7 +136,7 @@ int rn_endpoint_max_unreliable_message_bytes( const struct rn_endpoint_t * endpo
 // This end's CONFIG control record takes the connection's first reliable
 // number and is resent until acked. No room is region exhaustion, which
 // rn_endpoint_error reports.
-void rn_endpoint_announce_config( struct rn_endpoint_t * endpoint, double now );
+void rn_endpoint_announce_config( struct rn_endpoint_t * endpoint, rocketnet_time_t now );
 
 // ---------------------------------------------------------------
 //                          events in
@@ -145,7 +146,7 @@ void rn_endpoint_announce_config( struct rn_endpoint_t * endpoint, double now );
 // uncaps this connection; a positive value up to
 // ROCKETNET_SEND_BUDGET_MAX_KBPS caps it, initialising the bucket at now when
 // the connection was uncapped. Above the maximum is refused, unchanged.
-bool rn_endpoint_set_send_kbps( struct rn_endpoint_t * endpoint, int32_t kbps, double now );
+bool rn_endpoint_set_send_kbps( struct rn_endpoint_t * endpoint, int32_t kbps, rocketnet_time_t now );
 
 // The send, as one call: the bytes copied into the region record. serial 0
 // takes the endpoint's next serial. 0 when refused; then rn_endpoint_error
@@ -197,7 +198,7 @@ const uint8_t * rn_endpoint_short_unreliable( const struct rn_endpoint_t * endpo
 #define RN_ENDPOINT_IN_PLACE_NO             -1
 #define RN_ENDPOINT_IN_PLACE_QUEUED         -2
 
-int rn_endpoint_in_place_header( const struct rn_endpoint_t * endpoint, int channel, int reliability, int bytes, int transport_max_payload_bytes, double now );
+int rn_endpoint_in_place_header( const struct rn_endpoint_t * endpoint, int channel, int reliability, int bytes, int transport_max_payload_bytes, rocketnet_time_t now );
 
 // Whether the send budget can pay an in-place packet of payload_bytes now
 // (R6, RNSendBudget Fits at the unreliable class): the bucket refilled to now,
@@ -205,7 +206,7 @@ int rn_endpoint_in_place_header( const struct rn_endpoint_t * endpoint, int chan
 // has work due, one maximum packet left over for it. A message the bucket
 // cannot pay now takes the queued path, where the write pass sends it or drops
 // it and counts it (MESSAGE_UNRELIABLE_OVER_BUDGET) by the rule it always had.
-bool rn_endpoint_in_place_affordable( struct rn_endpoint_t * endpoint, int payload_bytes, double now );
+bool rn_endpoint_in_place_affordable( struct rn_endpoint_t * endpoint, int payload_bytes, rocketnet_time_t now );
 
 // The start is pending in place: the owner holds the frame and the game
 // writes at payload root + header.
@@ -220,30 +221,30 @@ void rn_endpoint_in_place_begin( struct rn_endpoint_t * endpoint, int channel, i
 // *payload_bytes is the payload length to finish the frame with, or 0 when the
 // budget dropped the message (counted MESSAGE_UNRELIABLE_OVER_BUDGET; a
 // receipt takes its LOSS): the owner then aborts the frame.
-uint32_t rn_endpoint_in_place_finish( struct rn_endpoint_t * endpoint, uint8_t * payload, int bytes, double now, int * payload_bytes );
+uint32_t rn_endpoint_in_place_finish( struct rn_endpoint_t * endpoint, uint8_t * payload, int bytes, rocketnet_time_t now, int * payload_bytes );
 
 // The finished in-place frame left (finish_packet returned wire_bytes), or
 // did not (counted MESSAGE_UNRELIABLE_SEND_FAILED; a receipt takes its LOSS).
-void rn_endpoint_in_place_sent( struct rn_endpoint_t * endpoint, uint64_t packet_id, int wire_bytes, double now );
+void rn_endpoint_in_place_sent( struct rn_endpoint_t * endpoint, uint64_t packet_id, int wire_bytes, rocketnet_time_t now );
 void rn_endpoint_in_place_failed( struct rn_endpoint_t * endpoint );
 
 // The transport acked packet_id (R1: the only ack).
-void rn_endpoint_on_acked( struct rn_endpoint_t * endpoint, uint64_t packet_id, double now );
+void rn_endpoint_on_acked( struct rn_endpoint_t * endpoint, uint64_t packet_id, rocketnet_time_t now );
 
 // The transport acked these packet ids, in order: the same as one
 // rn_endpoint_on_acked per id.
-void rn_endpoint_on_acked_ids( struct rn_endpoint_t * endpoint, const uint64_t * packet_ids, uint32_t count, double now );
+void rn_endpoint_on_acked_ids( struct rn_endpoint_t * endpoint, const uint64_t * packet_ids, uint32_t count, rocketnet_time_t now );
 
 // One payload the transport opened. Its deliveries are appended to the
 // region's delivery table; out, when not NULL, also gets a copy of up to
 // out_capacity of them, and *out_count their number.
 bool rn_endpoint_on_payload( struct rn_endpoint_t * endpoint, const uint8_t * payload, int bytes,
-                             rn_delivery_t * out, int out_capacity, int * out_count, double now );
+                             rn_delivery_t * out, int out_capacity, int * out_count, rocketnet_time_t now );
 
 // The receipts' LOSS sweep, the end of the update's receipt list, and the
 // reliable timeout, which rn_endpoint_error then reports. Called once per
 // update for every connected endpoint, whether or not its write pass runs.
-void rn_endpoint_tick( struct rn_endpoint_t * endpoint, double now );
+void rn_endpoint_tick( struct rn_endpoint_t * endpoint, rocketnet_time_t now );
 
 // proofs/tla/RNEndpoint.tla Tick, the CONFIG half (10.3): called once per update,
 // after the update's payloads. The first call with transport_connected set
@@ -252,7 +253,7 @@ void rn_endpoint_tick( struct rn_endpoint_t * endpoint, double now );
 // sets RELIABLE_TIMEOUT, which rn_endpoint_error reports. Whether the
 // transport is connected is the caller's to say (a seam: the endpoint never
 // calls the transport).
-void rn_endpoint_config_tick( struct rn_endpoint_t * endpoint, int transport_connected, double now );
+void rn_endpoint_config_tick( struct rn_endpoint_t * endpoint, int transport_connected, rocketnet_time_t now );
 
 // The start of an update on the receive side: the last update's deliveries
 // expire and their room returns to the region. Returns how many there were.
@@ -270,7 +271,7 @@ void rn_endpoint_begin_flush( struct rn_endpoint_t * endpoint );
 // pass, or 0 when the pass is over. An ended pass answers 0 until the next
 // flush or update. A nonzero answer is a packet write_packet writes unless the
 // connection has ended or its send budget refuses it (write_may_be_refused).
-int rn_endpoint_next_packet_bytes( struct rn_endpoint_t * endpoint, double now );
+int rn_endpoint_next_packet_bytes( struct rn_endpoint_t * endpoint, rocketnet_time_t now );
 
 // After next_packet_bytes planned a packet: whether the connection's send
 // budget may refuse it, so write_packet may write nothing. The caller then
@@ -283,7 +284,7 @@ bool rn_endpoint_write_may_be_refused( const struct rn_endpoint_t * endpoint );
 // for the transport packet packet_id (0 when it is written before its frame
 // is started; the id is used only from packet_sent). Returns the payload
 // bytes written, or 0 when nothing was written.
-int rn_endpoint_write_packet( struct rn_endpoint_t * endpoint, uint8_t * payload, int capacity, uint64_t packet_id, double now );
+int rn_endpoint_write_packet( struct rn_endpoint_t * endpoint, uint8_t * payload, int capacity, uint64_t packet_id, rocketnet_time_t now );
 
 // The unreliable records a packet written before its frame carries. They stay
 // queued until a frame takes the packet, so a start the transport refuses
@@ -299,7 +300,7 @@ struct rn_endpoint_taken_t
 // 0): an unreliable packet's records are named in *taken and left queued.
 // Then packet_started once a frame is started, or packet_failed when the
 // start is refused.
-int rn_endpoint_write_packet_first( struct rn_endpoint_t * endpoint, uint8_t * payload, int capacity, double now, struct rn_endpoint_taken_t * taken );
+int rn_endpoint_write_packet_first( struct rn_endpoint_t * endpoint, uint8_t * payload, int capacity, rocketnet_time_t now, struct rn_endpoint_taken_t * taken );
 
 // A frame was started for the packet write_packet_first wrote: its unreliable
 // records leave the queue.
@@ -307,12 +308,12 @@ void rn_endpoint_packet_started( struct rn_endpoint_t * endpoint, const struct r
 
 // The written packet left: wire_bytes is the sealed size the transport
 // reported. Commits the packet to the sent map and settles the budget.
-void rn_endpoint_packet_sent( struct rn_endpoint_t * endpoint, uint64_t packet_id, int wire_bytes, double now );
+void rn_endpoint_packet_sent( struct rn_endpoint_t * endpoint, uint64_t packet_id, int wire_bytes, rocketnet_time_t now );
 
 // The planned packet did not leave: either no frame was started for it
 // (nothing written, or an unreliable packet written first whose records are
 // still queued), or the transport refused the written packet.
-void rn_endpoint_packet_failed( struct rn_endpoint_t * endpoint, uint64_t packet_id, double now );
+void rn_endpoint_packet_failed( struct rn_endpoint_t * endpoint, uint64_t packet_id, rocketnet_time_t now );
 
 int rn_endpoint_take_receipts( const struct rn_endpoint_t * endpoint, struct rocketnet_message_receipt_t * out, int capacity );
 

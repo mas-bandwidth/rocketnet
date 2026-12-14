@@ -48,6 +48,8 @@ OWNED_GLOBS = (
     "tests/load/thread_pool.h",
     "proofs/cbmc/*.h",
     "sdk/*.h",
+    "proxy/adapter/*.h",
+    "proxy/wasm/*.h",
     "tests/*.h",
     "tools/*.h",
     "tools/xver/*.h",

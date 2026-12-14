@@ -92,6 +92,12 @@ struct allowlist_row_t
 #define F_M "sdk/rocketnet_message.cpp"
 
 static const allowlist_row_t allowlist[] = {
+    { F_H, "Maximum requested server payload ring size", "BUFFERED TRANSPORT CAPACITY" },
+    { F_H, "ROCKETNET_SERVER_MAX_PAYLOAD_RING_PACKETS", "BUFFERED TRANSPORT CAPACITY" },
+    { F_H, "ROCKETNET_SERVER_PAYLOAD_RING_PACKETS", "BUFFERED TRANSPORT CAPACITY" },
+    { F_H, "packets per flush on buffered transports", "BUFFERED TRANSPORT CAPACITY" },
+    { F_H, "payload_ring_packets", "BUFFERED TRANSPORT CAPACITY" },
+    { F_API, "payload_ring_packets", "BUFFERED TRANSPORT CAPACITY" },
     // TRANSPORT SIZE: the UDP payload of one datagram, a transport quantity.
     { F_H, "ROCKETNET_MAX_PACKET_BYTES", "TRANSPORT SIZE" },
     { F_H, "UDP payload bytes per packet", "TRANSPORT SIZE" },

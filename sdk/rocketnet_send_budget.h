@@ -11,7 +11,12 @@
 // The per-connection send budget: each connection (the client's one, each
 // server client slot) may send at most so many kilobits per second, counted
 // in the transport's wire bytes. The semantics are proofs/tla/RNSendBudget.tla;
+#if ROCKETNET_FIXED_POINT
+// each function below names the action it implements. The model is
+// real-valued: the Q48.16 refill and its rounding are not yet modelled.
+#else // #if ROCKETNET_FIXED_POINT
 // each function below names the action it implements.
+#endif // #if ROCKETNET_FIXED_POINT
 //
 // The unit. 1 kbps = 1000 bit/s, the unit of the transport's own
 // bandwidth_sent_kbps (sdk/rocketnet_ack.cpp, update_stats), so the budget
@@ -60,9 +65,20 @@
 //
 // Header only and allocation free: a plain struct the owner embeds in its
 // connection state (owner rule R2).
+#if ROCKETNET_FIXED_POINT
+//
+// Fixed point: the rate is an exact integer, kbps * 125 bytes per
+// second; the depth and the tokens are bytes in fixed's rocketnet_fixed_t, Q48.16; the
+// refill multiplies the rate by the elapsed rocketnet_time_t in 128 bits, rounded to
+// nearest.
+#endif // #if ROCKETNET_FIXED_POINT
 
+#include "rocketnet_time.h"
 #include <stdint.h>
 #include <string.h>
+#if ROCKETNET_FIXED_POINT
+
+#endif // #if ROCKETNET_FIXED_POINT
 
 #include "rocketnet_protocol.h"     // ROCKETNET_PACKET_OVERHEAD_BYTES
 #include "rocketnet_wire.h"         // ROCKETNET_SEND_BUDGET, ROCKETNET_ACK_BLOCK_MIN_BYTES, ROCKETNET_ACK_BLOCK_MAX_BYTES
@@ -80,7 +96,11 @@
 // the largest capped budget: every int below ROCKETNET_SEND_KBPS_UNLIMITED,
 // which the public layer passes down as 0, uncapped
 #define ROCKETNET_SEND_BUDGET_MAX_KBPS                      ( 0x7fffffff - 1 )
+#if ROCKETNET_FIXED_POINT
+#define ROCKETNET_SEND_BUDGET_DEPTH_MS                      100         // the bucket holds 100 ms of budget...
+#else // #if ROCKETNET_FIXED_POINT
 #define ROCKETNET_SEND_BUDGET_DEPTH_SECONDS                 0.1         // the bucket holds 100 ms of budget...
+#endif // #if ROCKETNET_FIXED_POINT
 #define ROCKETNET_SEND_BUDGET_MAX_PACKET_WIRE_BYTES         ROCKETNET_SEND_BUDGET   // ...and never less than one maximum packet
 
 // the send classes, in the order the writer offers them; the first two share
@@ -101,10 +121,16 @@
 struct rocketnet_send_budget_t
 {
     uint32_t kbps;                          // the budget, kilobits per second
+#if ROCKETNET_FIXED_POINT
+    uint64_t bytes_per_second;              // kbps * 125, exact
+    rocketnet_fixed_t depth_q16;                      // the bucket's capacity, bytes, Q48.16
+    rocketnet_fixed_t tokens_q16;                     // bytes that may be sent now, Q48.16, 0 <= tokens <= depth
+#else // #if ROCKETNET_FIXED_POINT
     double bytes_per_second;                // kbps * 125
     double depth;                           // the bucket's capacity, bytes
     double tokens;                          // bytes that may be sent now, 0 <= tokens <= depth
-    double last_time;                       // the time of the last refill
+#endif // #if ROCKETNET_FIXED_POINT
+    rocketnet_time_t last_time;                      // the time of the last refill
     int rank_reached;                       // this update: the lowest-priority rank offered so far
     int reliable_waiting;                   // this update: a reliable item did not fit and waits
 
@@ -124,6 +150,27 @@ inline bool rocketnet_send_budget_kbps_valid( uint32_t kbps )
     return kbps >= ROCKETNET_SEND_BUDGET_MIN_KBPS && kbps <= ROCKETNET_SEND_BUDGET_MAX_KBPS;
 }
 
+#if ROCKETNET_FIXED_POINT
+inline uint64_t rocketnet_send_budget_bytes_per_second( uint32_t kbps )
+{
+    return (uint64_t) kbps * 125;                           // * 1000 / 8, exact
+}
+
+// bytes as Q48.16
+
+inline rocketnet_fixed_t rocketnet_send_budget_bytes_q16( int64_t bytes )
+{
+    return (rocketnet_fixed_t) ( (uint64_t) bytes << ROCKETNET_FIXED_FRACTION_BITS );
+}
+
+inline rocketnet_fixed_t rocketnet_send_budget_depth_q16( uint32_t kbps )
+{
+    // bytes_per_second * 100 ms, rounded to nearest: below 2^38 * 2^16 / 10, so it fits
+    const rocketnet_fixed_t window = (rocketnet_fixed_t) ( ( ( rocketnet_send_budget_bytes_per_second( kbps ) << ROCKETNET_FIXED_FRACTION_BITS ) * ROCKETNET_SEND_BUDGET_DEPTH_MS + 500 ) / 1000 );
+    const rocketnet_fixed_t packet = rocketnet_send_budget_bytes_q16( ROCKETNET_SEND_BUDGET_MAX_PACKET_WIRE_BYTES );
+    return window > packet ? window : packet;
+}
+#else // #if ROCKETNET_FIXED_POINT
 inline double rocketnet_send_budget_bytes_per_second( uint32_t kbps )
 {
     return (double) kbps * 1000.0 / 8.0;
@@ -135,6 +182,7 @@ inline double rocketnet_send_budget_depth_bytes( uint32_t kbps )
     const double packet = (double) ROCKETNET_SEND_BUDGET_MAX_PACKET_WIRE_BYTES;
     return window > packet ? window : packet;
 }
+#endif // #if ROCKETNET_FIXED_POINT
 
 // the wire bytes the transport records for one sealed payload packet: the
 // formula rocketnet_write_sealed_payload_in_place returns, from the macros it
@@ -194,6 +242,11 @@ inline int rocketnet_send_budget_class_rank( int send_class )
     }
 }
 
+#if ROCKETNET_FIXED_POINT
+// RNSendBudget!Init: a full bucket. Refuses 0 and anything above the maximum,
+// leaving the budget zeroed (it then admits nothing). Every rocketnet_time_t is a valid
+// time: the non-finite times the floating point budget refused do not exist.
+#else // #if ROCKETNET_FIXED_POINT
 inline bool rocketnet_send_budget_time_valid( double now )
 {
     return now == now && now > -1.0e300 && now < 1.0e300;      // finite, without <math.h>
@@ -201,23 +254,33 @@ inline bool rocketnet_send_budget_time_valid( double now )
 
 // RNSendBudget!Init: a full bucket. Refuses 0, anything above the maximum and
 // a non-finite time, leaving the budget zeroed (it then admits nothing).
+#endif // #if ROCKETNET_FIXED_POINT
 
 // proofs/tla/RNSendBudget.tla Init
-inline bool rocketnet_send_budget_init( struct rocketnet_send_budget_t * budget, uint32_t kbps, double now )
+inline bool rocketnet_send_budget_init( struct rocketnet_send_budget_t * budget, uint32_t kbps, rocketnet_time_t now )
 {
     if ( !budget )
     {
         return false;
     }
     memset( budget, 0, sizeof( *budget ) );
+#if ROCKETNET_FIXED_POINT
+    if ( !rocketnet_send_budget_kbps_valid( kbps ) )
+#else // #if ROCKETNET_FIXED_POINT
     if ( !rocketnet_send_budget_kbps_valid( kbps ) || !rocketnet_send_budget_time_valid( now ) )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         return false;
     }
     budget->kbps = kbps;
     budget->bytes_per_second = rocketnet_send_budget_bytes_per_second( kbps );
+#if ROCKETNET_FIXED_POINT
+    budget->depth_q16 = rocketnet_send_budget_depth_q16( kbps );
+    budget->tokens_q16 = budget->depth_q16;
+#else // #if ROCKETNET_FIXED_POINT
     budget->depth = rocketnet_send_budget_depth_bytes( kbps );
     budget->tokens = budget->depth;
+#endif // #if ROCKETNET_FIXED_POINT
     budget->last_time = now;
 
     return true;
@@ -226,30 +289,47 @@ inline bool rocketnet_send_budget_init( struct rocketnet_send_budget_t * budget,
 // RNSendBudget!Tick, the refill: tokens += rate x ( now - last ), capped at the
 // depth. A time at or before the last refill adds nothing and does not move
 // the clock back.
+#if ROCKETNET_FIXED_POINT
+// proofs/tla/RNSendBudget.tla Tick (real-valued: the Q48.16 product and its
+// rounding to nearest are not yet modelled)
+#else // #if ROCKETNET_FIXED_POINT
 
 // proofs/tla/RNSendBudget.tla Tick
-inline void rocketnet_send_budget_refill( struct rocketnet_send_budget_t * budget, double now )
+#endif // #if ROCKETNET_FIXED_POINT
+inline void rocketnet_send_budget_refill( struct rocketnet_send_budget_t * budget, rocketnet_time_t now )
 {
+#if ROCKETNET_FIXED_POINT
+    if ( !budget || now <= budget->last_time )
+#else // #if ROCKETNET_FIXED_POINT
     if ( !budget || !rocketnet_send_budget_time_valid( now ) || now <= budget->last_time )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         return;
     }
-    const double elapsed = now - budget->last_time;
+    const rocketnet_time_t elapsed = now - budget->last_time;
     budget->last_time = now;
 
+#if ROCKETNET_FIXED_POINT
+    // bytes_per_second * elapsed: Q32.32 bytes in 128 bits, to Q48.16 rounded
+    // to nearest; saturates far above any depth
+    const uint64_t added = rocketnet_muldiv_u64( budget->bytes_per_second, (uint64_t) ROCKETNET_TIME_RAW( elapsed ), (uint64_t) 1 << ( ROCKETNET_TIME_FRACTION_BITS - ROCKETNET_FIXED_FRACTION_BITS ) );
+    const uint64_t room = (uint64_t) ( budget->depth_q16 - budget->tokens_q16 );
+    budget->tokens_q16 = added >= room ? budget->depth_q16 : budget->tokens_q16 + (rocketnet_fixed_t) added;
+#else // #if ROCKETNET_FIXED_POINT
     double tokens = budget->tokens + budget->bytes_per_second * elapsed;
     if ( tokens > budget->depth )
     {
         tokens = budget->depth;
     }
     budget->tokens = tokens;
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 // RNSendBudget!Tick with run: the refill, then a new send phase: the class
 // order and the reliable wait start over.
 
 // proofs/tla/RNSendBudget.tla Tick
-inline void rocketnet_send_budget_begin_update( struct rocketnet_send_budget_t * budget, double now )
+inline void rocketnet_send_budget_begin_update( struct rocketnet_send_budget_t * budget, rocketnet_time_t now )
 {
     if ( !budget )
     {
@@ -265,9 +345,13 @@ inline void rocketnet_send_budget_begin_update( struct rocketnet_send_budget_t *
 // bucket keeps its bytes, capped at the new depth. Refuses an invalid budget
 // or time and changes nothing.
 
-inline bool rocketnet_send_budget_set_kbps( struct rocketnet_send_budget_t * budget, uint32_t kbps, double now )
+inline bool rocketnet_send_budget_set_kbps( struct rocketnet_send_budget_t * budget, uint32_t kbps, rocketnet_time_t now )
 {
+#if ROCKETNET_FIXED_POINT
+    if ( !budget || budget->kbps == 0 || !rocketnet_send_budget_kbps_valid( kbps ) )
+#else // #if ROCKETNET_FIXED_POINT
     if ( !budget || budget->kbps == 0 || !rocketnet_send_budget_kbps_valid( kbps ) || !rocketnet_send_budget_time_valid( now ) )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         if ( budget )
         {
@@ -279,11 +363,19 @@ inline bool rocketnet_send_budget_set_kbps( struct rocketnet_send_budget_t * bud
     rocketnet_send_budget_refill( budget, now );
     budget->kbps = kbps;
     budget->bytes_per_second = rocketnet_send_budget_bytes_per_second( kbps );
+#if ROCKETNET_FIXED_POINT
+    budget->depth_q16 = rocketnet_send_budget_depth_q16( kbps );
+    if ( budget->tokens_q16 > budget->depth_q16 )
+    {
+        budget->tokens_q16 = budget->depth_q16;
+    }
+#else // #if ROCKETNET_FIXED_POINT
     budget->depth = rocketnet_send_budget_depth_bytes( kbps );
     if ( budget->tokens > budget->depth )
     {
         budget->tokens = budget->depth;
     }
+#endif // #if ROCKETNET_FIXED_POINT
     return true;
 }
 
@@ -293,7 +385,11 @@ inline bool rocketnet_send_budget_set_kbps( struct rocketnet_send_budget_t * bud
 inline bool rocketnet_send_budget_can_send( const struct rocketnet_send_budget_t * budget, int wire_bytes )
 {
     return budget && wire_bytes >= 1 && wire_bytes <= ROCKETNET_SEND_BUDGET_MAX_PACKET_WIRE_BYTES &&
+#if ROCKETNET_FIXED_POINT
+           rocketnet_send_budget_bytes_q16( wire_bytes ) <= budget->tokens_q16;
+#else // #if ROCKETNET_FIXED_POINT
            (double) wire_bytes <= budget->tokens;
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 // RNSendBudget!Send's tokens' = tokens - s: spends only what fits (the check is
@@ -306,7 +402,11 @@ inline bool rocketnet_send_budget_spend( struct rocketnet_send_budget_t * budget
     {
         return false;
     }
+#if ROCKETNET_FIXED_POINT
+    budget->tokens_q16 -= rocketnet_send_budget_bytes_q16( wire_bytes );
+#else // #if ROCKETNET_FIXED_POINT
     budget->tokens -= (double) wire_bytes;
+#endif // #if ROCKETNET_FIXED_POINT
     budget->bytes_spent += (uint64_t) wire_bytes;
 
     return true;
@@ -380,12 +480,21 @@ inline bool rocketnet_send_budget_settle( struct rocketnet_send_budget_t * budge
     }
 
     const int refund = admitted_wire_bytes - actual_wire_bytes;
+#if ROCKETNET_FIXED_POINT
+    rocketnet_fixed_t tokens = budget->tokens_q16 + rocketnet_send_budget_bytes_q16( refund );
+    if ( tokens > budget->depth_q16 )
+    {
+        tokens = budget->depth_q16;
+    }
+    budget->tokens_q16 = tokens;
+#else // #if ROCKETNET_FIXED_POINT
     double tokens = budget->tokens + (double) refund;
     if ( tokens > budget->depth )
     {
         tokens = budget->depth;
     }
     budget->tokens = tokens;
+#endif // #if ROCKETNET_FIXED_POINT
     budget->bytes_spent -= (uint64_t) refund;
 
     return true;

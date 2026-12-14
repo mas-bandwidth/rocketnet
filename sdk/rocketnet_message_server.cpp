@@ -207,12 +207,20 @@ bool rn_message_object_conditions( const struct rn_message_object_t * object, in
     conditions->send_refused = endpoint->send_refused;
     if ( conditions->reliable_in_flight > 0 && ordered->ack.has_oldest )
     {
-        const double from = ordered->ack.last_progress > ordered->ack.oldest_first_send ? ordered->ack.last_progress : ordered->ack.oldest_first_send;
+        const rocketnet_time_t from = ordered->ack.last_progress > ordered->ack.oldest_first_send ? ordered->ack.last_progress : ordered->ack.oldest_first_send;
+#if ROCKETNET_FIXED_POINT
+        conditions->since_progress = object->time - from;
+#else // #if ROCKETNET_FIXED_POINT
         conditions->seconds_since_progress = object->time - from;
+#endif // #if ROCKETNET_FIXED_POINT
     }
     else
     {
+#if ROCKETNET_FIXED_POINT
+        conditions->since_progress = -ROCKETNET_TIME_ONE;
+#else // #if ROCKETNET_FIXED_POINT
         conditions->seconds_since_progress = -1.0;
+#endif // #if ROCKETNET_FIXED_POINT
     }
     return true;
 }
@@ -237,12 +245,22 @@ void rn_message_object_delivery_capture( struct rn_message_object_t * object, in
     const struct rn_ordered_t * ordered = &object->connections[index].ordered;
     capture->reliable_unacked = ordered->send.next >= ordered->send.U ? ordered->send.next - ordered->send.U : 0;
     capture->reliable_resend_queued = ordered->ack.resend_count;
+#if ROCKETNET_FIXED_POINT
+    capture->reliable_oldest_unacked_age = capture->reliable_unacked > 0 && ordered->ack.has_oldest ? object->time - ordered->ack.oldest_first_send : -ROCKETNET_TIME_ONE;
+    capture->srtt = ordered->ack.srtt;
+    capture->resend_delay = ordered->ack.resend_delay;
+#else // #if ROCKETNET_FIXED_POINT
     capture->reliable_oldest_unacked_age_seconds = capture->reliable_unacked > 0 && ordered->ack.has_oldest ? object->time - ordered->ack.oldest_first_send : -1.0;
     capture->srtt_seconds = ordered->ack.srtt;
     capture->resend_delay_seconds = ordered->ack.resend_delay;
+#endif // #if ROCKETNET_FIXED_POINT
     capture->window_stalled = ordered->send.stalled ? 1 : 0;
     capture->budget_reliable_waiting = ordered->budget ? ordered->budget->reliable_waiting : 0;
+#if ROCKETNET_FIXED_POINT
+    capture->budget_tokens_q16 = ordered->budget ? ordered->budget->tokens_q16 : 0;
+#else // #if ROCKETNET_FIXED_POINT
     capture->budget_tokens = ordered->budget ? ordered->budget->tokens : 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 void rocketnet_message_server_delivery_capture( struct rocketnet_message_server_t * server, int client_index, struct rocketnet_delivery_capture_t * capture )
@@ -275,9 +293,13 @@ void rocketnet_dev_set_link_stop_wait_hold_hook( rocketnet_dev_link_stop_wait_ho
 #endif // #if ROCKETNET_DEV
 
 // rocketnet_client_destroy polls a worker for RN_DESTROY_STOP_SECONDS
+#if ROCKETNET_FIXED_POINT
+// (sdk/rocketnet_api.cpp, 1 s). That constant is private to the api file,
+#else // #if ROCKETNET_FIXED_POINT
 // (sdk/rocketnet_api.cpp, 1.0). That constant is private to the api file,
+#endif // #if ROCKETNET_FIXED_POINT
 // so the same budget is repeated here.
-static const double RN_MESSAGE_LINK_STOP_WAIT_SECONDS = 1.0;
+static const rocketnet_time_t RN_MESSAGE_LINK_STOP_WAIT_SECONDS = ROCKETNET_TIME_SECONDS( 1 );
 
 // The wait's clock, sleep and stopped query. A build reads the platform clock
 // and sleeps; with the DEV hold set, the clock is a counter the sleep
@@ -286,16 +308,16 @@ static const double RN_MESSAGE_LINK_STOP_WAIT_SECONDS = 1.0;
 struct rn_link_stop_wait_t
 {
     const struct rn_message_link_t * link;
-    double now;                                     // the counter clock, held only
+    rocketnet_time_t now;                                    // the counter clock, held only
     bool held;
 };
 
-static double rn_link_stop_wait_time( struct rn_link_stop_wait_t * wait )
+static rocketnet_time_t rn_link_stop_wait_time( struct rn_link_stop_wait_t * wait )
 {
     return wait->held ? wait->now : rocketnet_platform_time();
 }
 
-static void rn_link_stop_wait_sleep( struct rn_link_stop_wait_t * wait, double seconds )
+static void rn_link_stop_wait_sleep( struct rn_link_stop_wait_t * wait, rocketnet_time_t seconds )
 {
     if ( wait->held )
     {
@@ -330,27 +352,40 @@ static bool rn_message_link_stop_and_wait( const struct rn_message_link_t * link
         link->stop( link->transport );
     }
 
+#if ROCKETNET_FIXED_POINT
+    struct rn_link_stop_wait_t wait = { link, 0, false };
+#else // #if ROCKETNET_FIXED_POINT
     struct rn_link_stop_wait_t wait = { link, 0.0, false };
+#endif // #if ROCKETNET_FIXED_POINT
 #if ROCKETNET_DEV
     wait.held = rn_link_stop_wait_hold != NULL;
 #endif // #if ROCKETNET_DEV
 
-    const double deadline = rn_link_stop_wait_time( &wait ) + RN_MESSAGE_LINK_STOP_WAIT_SECONDS;
+    const rocketnet_time_t deadline = rn_link_stop_wait_time( &wait ) + RN_MESSAGE_LINK_STOP_WAIT_SECONDS;
     while ( !rn_link_stop_wait_stopped( &wait ) )
     {
         if ( link->update )
         {
+#if ROCKETNET_FIXED_POINT
+            link->update( link->transport, 0 ); // stopping updates do not read game time
+#else // #if ROCKETNET_FIXED_POINT
             link->update( link->transport, 0.0 ); // stopping updates do not read game time
+#endif // #if ROCKETNET_FIXED_POINT
         }
         if ( !rn_link_stop_wait_stopped( &wait ) )
         {
             if ( bounded && rn_link_stop_wait_time( &wait ) >= deadline )
             {
+#if ROCKETNET_FIXED_POINT
+                rocketnet_error( "message transport stop: the worker has not exited after " ROCKETNET_TIME_FORMAT " seconds; the transport is kept, not freed",
+                                 ROCKETNET_TIME_PRINT( RN_MESSAGE_LINK_STOP_WAIT_SECONDS ) );
+#else // #if ROCKETNET_FIXED_POINT
                 rocketnet_error( "message transport stop: the worker has not exited after %.1f seconds; the transport is kept, not freed",
                                  RN_MESSAGE_LINK_STOP_WAIT_SECONDS );
+#endif // #if ROCKETNET_FIXED_POINT
                 return false;
             }
-            rn_link_stop_wait_sleep( &wait, 0.001 );
+            rn_link_stop_wait_sleep( &wait, ROCKETNET_TIME_MS( 1 ) );
         }
     }
 
@@ -394,7 +429,7 @@ static void rn_message_object_unpoison_caller_block( const struct rn_message_obj
 
 struct rn_message_object_t * rn_message_object_create( void * context, const struct rn_message_link_t * link, int is_server, int num_connections,
                                                        const struct rocketnet_message_config_t * config, void * memory, uint64_t memory_bytes,
-                                                       int32_t default_kbps, double time, bool reserve_unlimited )
+                                                       int32_t default_kbps, rocketnet_time_t time, bool reserve_unlimited )
 {
     rocketnet_message_config_t defaults;
     if ( !config )
@@ -421,7 +456,11 @@ struct rn_message_object_t * rn_message_object_create( void * context, const str
 
     rn_message_object_layout_t layout = {};
     const bool laid_out = link && rn_message_object_layout( config, num_connections, &layout );
+#if ROCKETNET_FIXED_POINT
+    const bool budget_valid = ( default_kbps <= 0 || rocketnet_send_budget_kbps_valid( (uint32_t) default_kbps ) );
+#else // #if ROCKETNET_FIXED_POINT
     const bool budget_valid = ( default_kbps <= 0 || rocketnet_send_budget_kbps_valid( (uint32_t) default_kbps ) ) && rocketnet_send_budget_time_valid( time );
+#endif // #if ROCKETNET_FIXED_POINT
     const bool memory_valid = !memory || ( laid_out && memory_bytes >= layout.total && ( (uintptr_t) memory % ROCKETNET_ALLOCATION_ALIGNMENT ) == 0 );
 
     if ( !laid_out || !budget_valid || !memory_valid )
@@ -482,7 +521,11 @@ struct rn_message_object_t * rn_message_object_create( void * context, const str
     object->default_kbps = default_kbps;
     object->time = time;
     object->raw_time = time;                    // the seed is the clock's origin, not a step
+#if ROCKETNET_FIXED_POINT
+    object->time_offset = 0;
+#else // #if ROCKETNET_FIXED_POINT
     object->time_offset = 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
     memset( object->open_lines, 0, sizeof( object->open_lines ) );
     object->fill_phase = NULL;
     object->send_next_connection = 0;
@@ -1006,7 +1049,7 @@ static rn_message_connection_t * rn_message_admit( rn_message_object_t * object,
 static void rn_message_object_release_batch( struct rn_message_object_t * object );
 
 // proofs/tla/RNMessageViews.tla Update: the batch released, the last update's views cleared by its delivery count, cursor and held reset
-int rn_message_object_update( struct rn_message_object_t * object, double time )
+int rn_message_object_update( struct rn_message_object_t * object, rocketnet_time_t time )
 {
     rn_message_object_update_begin( object, time );
     return rn_message_object_update_end( object );
@@ -1016,7 +1059,7 @@ int rn_message_object_update( struct rn_message_object_t * object, double time )
 // test that wraps update keeps its wrapper whole
 static bool rn_message_link_splits_update( const struct rn_message_object_t * object );
 
-void rn_message_object_update_begin( struct rn_message_object_t * object, double time )
+void rn_message_object_update_begin( struct rn_message_object_t * object, rocketnet_time_t time )
 {
     // the main thread's call: checked here for the begin of the update (the
     // end is the main thread's too); an update call, which may find an
@@ -1132,7 +1175,11 @@ void rn_message_object_update_begin( struct rn_message_object_t * object, double
     if ( !object->clock_started && !time_clamped )
     {
         object->clock_started = 1;
+#if ROCKETNET_FIXED_POINT
+        object->clock_origin = object->link.clock_from_first_update ? time : 0;
+#else // #if ROCKETNET_FIXED_POINT
         object->clock_origin = object->link.clock_from_first_update ? time : 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
     }
 
     for ( int i = 0; i < object->num_connections; i++ )
@@ -1205,7 +1252,7 @@ int rn_message_object_update_end( struct rn_message_object_t * object )
         object->link.update_finish( object->link.transport );
     }
 
-    const double time = object->time;
+    const rocketnet_time_t time = object->time;
 
     // the client message connection is bound before the handshake so its
     // CONFIG record waits while its transport connects (application sends
@@ -2170,7 +2217,7 @@ static bool rn_message_connection_write( rn_message_object_t * object, int index
 
     rn_message_connection_t * connection = &object->connections[index];
     rn_message_link_t * link = &object->link;
-    const double now = object->time;
+    const rocketnet_time_t now = object->time;
 
     alignas( 16 ) uint8_t scratch[ROCKETNET_MAX_PACKET_PAYLOAD_BYTES];
     rn_endpoint_taken_t taken;                                  // unreliable records written first, still queued
@@ -2953,7 +3000,11 @@ static struct rocketnet_message_server_t * rn_message_server_create( void * cont
         return NULL;
     }
 
+#if ROCKETNET_FIXED_POINT
+    rocketnet_server_transport_t * transport = ( resolved_memory_budget && transport_config ) ? rocketnet_server_transport_create_resolved( context, address, transport_config, *resolved_memory_budget, status, retained_transport ) : rocketnet_server_transport_create_current_internal( context, address, transport_config, 0, status );
+#else // #if ROCKETNET_FIXED_POINT
     rocketnet_server_transport_t * transport = ( resolved_memory_budget && transport_config ) ? rocketnet_server_transport_create_resolved( context, address, transport_config, *resolved_memory_budget, status, retained_transport ) : rocketnet_server_transport_create_current_internal( context, address, transport_config, 0.0, status );
+#endif // #if ROCKETNET_FIXED_POINT
     if ( !transport )
     {
         return NULL;
@@ -2962,7 +3013,11 @@ static struct rocketnet_message_server_t * rn_message_server_create( void * cont
     rn_message_link_t link;
     rn_message_server_link( &link, transport );
 
+#if ROCKETNET_FIXED_POINT
+    rocketnet_message_server_t * server = (rocketnet_message_server_t *) rn_message_object_create( context, &link, 1, max_clients, message_config, memory, memory_bytes, kbps, 0, reserve_unlimited != 0 );
+#else // #if ROCKETNET_FIXED_POINT
     rocketnet_message_server_t * server = (rocketnet_message_server_t *) rn_message_object_create( context, &link, 1, max_clients, message_config, memory, memory_bytes, kbps, 0.0, reserve_unlimited != 0 );
+#endif // #if ROCKETNET_FIXED_POINT
     if ( server )
     {
         server->object.fill_phase = rocketnet_server_transport_fill_phase( transport );
@@ -3007,7 +3062,7 @@ static void rn_message_window_follows_stage( struct rn_message_object_t * object
 }
 
 // proofs/tla/RNWriterFinish.tla BeginFill: after this main thread call the game threads may start and finish messages.
-int rocketnet_message_server_update( struct rocketnet_message_server_t * server, double time )
+int rocketnet_message_server_update( struct rocketnet_message_server_t * server, rocketnet_time_t time )
 {
     if ( !rocketnet_api_null_guard( server ) )
     {
@@ -3034,7 +3089,7 @@ int rocketnet_message_server_update( struct rocketnet_message_server_t * server,
     return result;
 }
 
-void rocketnet_message_server_update_receive( struct rocketnet_message_server_t * server, double time )
+void rocketnet_message_server_update_receive( struct rocketnet_message_server_t * server, rocketnet_time_t time )
 {
     if ( !rocketnet_api_null_guard( server ) )
     {

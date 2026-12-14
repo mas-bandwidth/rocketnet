@@ -8,6 +8,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_CHANNEL_H
 #define ROCKETNET_SDK_ROCKETNET_CHANNEL_H
 
+#include "rocketnet_time.h"
 #include <stdint.h>
 
 #include "rocketnet_internal.h"
@@ -355,7 +356,7 @@ void rn_channels_count_violation( struct rn_channels_t * channels, int counter )
 // (rn_packet_builder_commit), so a resend's ack matches the send that produced
 // it. Returns the number of sent-packet entries matched.
 
-uint32_t rn_channels_feed_acks( struct rn_window_ack_t * ack, const uint64_t * packet_ids, uint32_t count, double now );
+uint32_t rn_channels_feed_acks( struct rn_window_ack_t * ack, const uint64_t * packet_ids, uint32_t count, rocketnet_time_t now );
 
 // Ends the update (RNChannel!EndUpdate): the delivery table's views die, the
 // receiver's descriptors of the messages delivered in this update (a block's
@@ -417,18 +418,18 @@ bool rn_ordered_init( struct rn_ordered_t * ordered, struct rn_region_t * region
 // returns the number of packets written. The caller seals each, and tells this
 // the transport's packet id: rn_ordered_commit, or rn_ordered_packet_failed.
 
-int rn_ordered_write( struct rn_ordered_t * ordered, double now, uint8_t ** payloads, int num_payloads );
+int rn_ordered_write( struct rn_ordered_t * ordered, rocketnet_time_t now, uint8_t ** payloads, int num_payloads );
 
-void rn_ordered_commit( struct rn_ordered_t * ordered, int packet_index, uint64_t packet_id, double now );
+void rn_ordered_commit( struct rn_ordered_t * ordered, int packet_index, uint64_t packet_id, rocketnet_time_t now );
 
-void rn_ordered_packet_failed( struct rn_ordered_t * ordered, int packet_index, double now );
+void rn_ordered_packet_failed( struct rn_ordered_t * ordered, int packet_index, rocketnet_time_t now );
 
 bool rn_ordered_settle( struct rn_ordered_t * ordered, int packet_index, int actual_wire_bytes );
 
 // R1: the transport's acked packet ids, the only ack there is
 // (rn_channels_feed_acks).
 
-uint32_t rn_ordered_acks( struct rn_ordered_t * ordered, const uint64_t * packet_ids, uint32_t count, double now );
+uint32_t rn_ordered_acks( struct rn_ordered_t * ordered, const uint64_t * packet_ids, uint32_t count, rocketnet_time_t now );
 
 // RNChannel!OpenPacket: one received payload, whole. Layer 2's checks, then
 // each record in wire order through layer 3's window and layer 4's dispatch.

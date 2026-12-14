@@ -123,7 +123,11 @@ static void rn_window_send_set_number( rn_window_send_t * send, uint64_t number,
     entry->ring_start = ring_start;
 
     // A new number is never sent. A carve's memset leaves unnumbered slots at
+#if ROCKETNET_FIXED_POINT
+    // 0, but only numbered slots are walked, so that is fine.
+#else // #if ROCKETNET_FIXED_POINT
     // 0.0, but only numbered slots are walked, so that is fine.
+#endif // #if ROCKETNET_FIXED_POINT
 
     entry->last_send = RN_SEND_NUMBER_NEVER_SENT;
     entry->descriptor = descriptor;

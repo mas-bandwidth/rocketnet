@@ -9,7 +9,9 @@
 #include "rocketnet_constants.h"
 #include <atomic>
 #include <limits.h>
+#if !ROCKETNET_FIXED_POINT
 #include <math.h>
+#endif // #if !ROCKETNET_FIXED_POINT
 #include <stddef.h>
 #include <stdint.h>
 #include <errno.h>
@@ -105,7 +107,7 @@ static uint64_t rocketnet_platform_wall_clock()
     return now > 0 ? (uint64_t) now : 0;
 }
 
-uint64_t rocketnet_platform_token_epoch( uint64_t configured, double time )
+uint64_t rocketnet_platform_token_epoch( uint64_t configured, rocketnet_time_t time )
 {
     if ( configured != 0 )
     {
@@ -118,21 +120,32 @@ uint64_t rocketnet_platform_token_epoch( uint64_t configured, double time )
     return wall > elapsed ? wall - elapsed : 1;
 }
 
-uint64_t rocketnet_platform_token_clock( uint64_t epoch, double time )
+uint64_t rocketnet_platform_token_clock( uint64_t epoch, rocketnet_time_t time )
 {
+#if ROCKETNET_FIXED_POINT
+    // whole seconds, rounded down; a rocketnet_time_t is below 2^31 seconds, so the
+    // 2^64 second bound the double time needed cannot be reached
+
+    if ( !( time > 0 ) )
+#else // #if ROCKETNET_FIXED_POINT
     // a time of 2^64 seconds or more has no uint64_t value to cast to
 
     if ( !( time > 0.0 ) )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         return epoch;
     }
 
+#if ROCKETNET_FIXED_POINT
+    const uint64_t seconds = (uint64_t) rocketnet_time_whole_seconds( time );
+#else // #if ROCKETNET_FIXED_POINT
     if ( time >= 18446744073709551616.0 )
     {
         return UINT64_MAX;
     }
 
     const uint64_t seconds = (uint64_t) time;
+#endif // #if ROCKETNET_FIXED_POINT
 
     return seconds > UINT64_MAX - epoch ? UINT64_MAX : epoch + seconds;
 }
@@ -205,11 +218,25 @@ static bool rocketnet_platform_test_environment_getenv( const char * name, char 
 #endif // #if ROCKETNET_DEV
 
 // The Windows sleep, as a pure function of the request so it is unit-tested
+#if ROCKETNET_FIXED_POINT
+// without a clock (sdk/rocketnet_tests.cpp, test_platform_sleep_plan); compiled
+// on every platform.
+// A request of zero or less yields only (Sleep(0)). Otherwise the
+#else // #if ROCKETNET_FIXED_POINT
 // without a clock (test_unit_platform_sleep.cpp); compiled on every platform.
 // A request of zero, less, or NaN yields only (Sleep(0)). Otherwise the
+#endif // #if ROCKETNET_FIXED_POINT
 // high-resolution waitable timer gets a relative due time in negative 100-ns
 // units, rounded up and never zero, and the Sleep fallback sleeps
 // whole milliseconds, rounded up, at least 1 and capped below INFINITE. The
+#if ROCKETNET_FIXED_POINT
+// rounding is integer and forgives the Q32.32 rounding of the request itself
+// (at most half a 2^-32 s unit, so at most half a unit's scale in units), so
+// 0.0005 s, ROCKETNET_TIME_US( 500 ), is exactly 5000 units and not 5001.
+
+#define ROCKETNET_PLATFORM_SLEEP_TAIL_SECONDS ROCKETNET_TIME_US( 50 )
+#define ROCKETNET_PLATFORM_SLEEP_MAX_DUE_UNITS 9000000000000000000LL
+#else // #if ROCKETNET_FIXED_POINT
 // rounding forgives the floating-point error of the scaling (a millionth of
 // a unit), so 0.0005 s is exactly 5000 units and not 5001.
 
@@ -222,12 +249,17 @@ struct rocketnet_platform_sleep_plan_t
 
 #define ROCKETNET_PLATFORM_SLEEP_TAIL_SECONDS 0.00005
 #define ROCKETNET_PLATFORM_SLEEP_MAX_DUE_UNITS 9.0e18
+#endif // #if ROCKETNET_FIXED_POINT
 #define ROCKETNET_PLATFORM_SLEEP_MAX_FALLBACK_MILLISECONDS 0xFFFFFFFEu
 
-rocketnet_platform_sleep_plan_t rocketnet_platform_sleep_plan( double time )
+rocketnet_platform_sleep_plan_t rocketnet_platform_sleep_plan( rocketnet_time_t time )
 {
     rocketnet_platform_sleep_plan_t plan;
+#if ROCKETNET_FIXED_POINT
+    plan.yield_only = !( time > 0 );
+#else // #if ROCKETNET_FIXED_POINT
     plan.yield_only = !( time > 0.0 );
+#endif // #if ROCKETNET_FIXED_POINT
     plan.due_time = 0;
     plan.fallback_milliseconds = 0;
     if ( plan.yield_only )
@@ -235,15 +267,36 @@ rocketnet_platform_sleep_plan_t rocketnet_platform_sleep_plan( double time )
         return plan;
     }
 
+#if ROCKETNET_FIXED_POINT
+    int64_t units = rocketnet_time_to_units_wait( time, 10000000 );
+    if ( units < 1 )
+    {
+        units = 1;
+    }
+#else // #if ROCKETNET_FIXED_POINT
     double units = ceil( time * 10000000.0 - 0.000001 );
     if ( units < 1.0 )
     {
         units = 1.0;
     }
+#endif // #if ROCKETNET_FIXED_POINT
     if ( units > ROCKETNET_PLATFORM_SLEEP_MAX_DUE_UNITS )
     {
         units = ROCKETNET_PLATFORM_SLEEP_MAX_DUE_UNITS;
     }
+#if ROCKETNET_FIXED_POINT
+    plan.due_time = -units;
+
+    int64_t milliseconds = rocketnet_time_to_units_wait( time, 1000 );
+    if ( milliseconds < 1 )
+    {
+        milliseconds = 1;
+    }
+    if ( milliseconds > (int64_t) ROCKETNET_PLATFORM_SLEEP_MAX_FALLBACK_MILLISECONDS )
+    {
+        milliseconds = (int64_t) ROCKETNET_PLATFORM_SLEEP_MAX_FALLBACK_MILLISECONDS;
+    }
+#else // #if ROCKETNET_FIXED_POINT
     plan.due_time = -(int64_t) units;
 
     double milliseconds = ceil( time * 1000.0 - 0.000001 );
@@ -255,6 +308,7 @@ rocketnet_platform_sleep_plan_t rocketnet_platform_sleep_plan( double time )
     {
         milliseconds = (double) ROCKETNET_PLATFORM_SLEEP_MAX_FALLBACK_MILLISECONDS;
     }
+#endif // #if ROCKETNET_FIXED_POINT
     plan.fallback_milliseconds = (uint32_t) milliseconds;
 
     return plan;
@@ -262,9 +316,13 @@ rocketnet_platform_sleep_plan_t rocketnet_platform_sleep_plan( double time )
 
 // After the timer fires, the sleep yields (SwitchToThread) until the request
 // is up only when what remains is positive and at most 50 us; it never spins.
-bool rocketnet_platform_sleep_tail_yields( double remaining )
+bool rocketnet_platform_sleep_tail_yields( rocketnet_time_t remaining )
 {
+#if ROCKETNET_FIXED_POINT
+    return remaining > 0 && remaining <= ROCKETNET_PLATFORM_SLEEP_TAIL_SECONDS;
+#else // #if ROCKETNET_FIXED_POINT
     return remaining > 0.0 && remaining <= ROCKETNET_PLATFORM_SLEEP_TAIL_SECONDS;
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 extern void * rocketnet_malloc( void * context, size_t bytes );
@@ -1198,7 +1256,9 @@ void rocketnet_server_receive_buffer_granted( const char * name, int requested_b
 #include <errno.h>
 #include <string.h>
 #include <stdlib.h>
+#if !ROCKETNET_FIXED_POINT
 #include <math.h>
+#endif // #if !ROCKETNET_FIXED_POINT
 #include <poll.h>
 #include <time.h>
 
@@ -1268,7 +1328,12 @@ static rocketnet_recvmsg_x_fn rocketnet_recvmsg_x = NULL;
 
 // ---------------------------------------------------
 
+#if ROCKETNET_FIXED_POINT
+// the clock's origin, in the clock's own nanoseconds
+static int64_t time_start;
+#else // #if ROCKETNET_FIXED_POINT
 static double time_start;
+#endif // #if ROCKETNET_FIXED_POINT
 
 // set once the first init has set up the clock; until then
 // rocketnet_platform_time is 0. The clock and its origin stay set up across
@@ -1281,6 +1346,51 @@ static std::atomic<bool> clock_ready( false );
 static std::atomic<int ( * )( int, struct timespec * )> rocketnet_platform_clock_override{ NULL };
 #endif // #if ROCKETNET_DEV
 
+#if ROCKETNET_FIXED_POINT
+// every clock read on POSIX: rocketnet_platform_time, the sleep and the
+// thread wait. With a test clock installed it answers instead of clock_gettime
+
+static void rocketnet_platform_clock_read( clockid_t id, struct timespec * ts )
+{
+#if ROCKETNET_DEV
+    int ( *clock )( int, struct timespec * ) = rocketnet_platform_clock_override.load( std::memory_order_acquire );
+    if ( clock )
+    {
+        clock( (int) id, ts );
+        return;
+    }
+#endif // #if ROCKETNET_DEV
+    clock_gettime( id, ts );
+}
+
+#if ROCKETNET_DEV
+// with a test clock installed there is no real time to wait out, and a fake
+// that stands still would hold a deadline loop forever: a sleep or a timed
+// wait reads the test clock once, as the real one would read the clock, and
+// returns at once. True when it did
+static bool rocketnet_platform_test_clock_wait()
+{
+    if ( !rocketnet_platform_clock_override.load( std::memory_order_acquire ) )
+    {
+        return false;
+    }
+    struct timespec ts = {};
+    rocketnet_platform_clock_read( CLOCK_MONOTONIC, &ts );
+    return true;
+}
+#endif // #if ROCKETNET_DEV
+
+// ROCKETNET_PLATFORM_TIME_CLOCK in nanoseconds, an integer: the edge where
+// the clock becomes a fixTime is rocketnet_platform_time
+
+static int64_t rocketnet_platform_clock_ns()
+{
+    timespec ts = {};
+    rocketnet_platform_clock_read( ROCKETNET_PLATFORM_TIME_CLOCK, &ts );
+    return (int64_t) ts.tv_sec * 1000000000 + (int64_t) ts.tv_nsec;
+}
+
+#else // #if ROCKETNET_FIXED_POINT
 // ROCKETNET_PLATFORM_TIME_CLOCK in seconds
 
 static double rocketnet_platform_clock_seconds()
@@ -1302,6 +1412,8 @@ static double rocketnet_platform_clock_seconds()
     return (double) ts.tv_sec + ( (double) ( ts.tv_nsec ) ) / 1000000000.0;
 }
 
+#endif // #if ROCKETNET_FIXED_POINT
+
 #if ROCKETNET_DEV
 // a fake installed takes its own origin, so rocketnet_platform_time reads
 // zero there and then the fake's elapsed time; NULL puts the real clock and
@@ -1310,7 +1422,11 @@ static double rocketnet_platform_clock_seconds()
 void rocketnet_platform_set_clock_for_testing( int ( *clock )( int clock_id, struct timespec * ts ) )
 {
     rocketnet_assert( clock_ready.load( std::memory_order_acquire ) );
+#if ROCKETNET_FIXED_POINT
+    static int64_t real_start;
+#else // #if ROCKETNET_FIXED_POINT
     static double real_start;
+#endif // #if ROCKETNET_FIXED_POINT
     static bool faked;
     if ( clock )
     {
@@ -1320,7 +1436,11 @@ void rocketnet_platform_set_clock_for_testing( int ( *clock )( int clock_id, str
             faked = true;
         }
         rocketnet_platform_clock_override.store( clock, std::memory_order_release );
+#if ROCKETNET_FIXED_POINT
+        time_start = rocketnet_platform_clock_ns();
+#else // #if ROCKETNET_FIXED_POINT
         time_start = rocketnet_platform_clock_seconds();
+#endif // #if ROCKETNET_FIXED_POINT
     }
     else
     {
@@ -1348,7 +1468,11 @@ bool rocketnet_platform_init()
 
     if ( !clock_ready.load( std::memory_order_acquire ) )
     {
+#if ROCKETNET_FIXED_POINT
+        time_start = rocketnet_platform_clock_ns();
+#else // #if ROCKETNET_FIXED_POINT
         time_start = rocketnet_platform_clock_seconds();
+#endif // #if ROCKETNET_FIXED_POINT
         clock_ready.store( true, std::memory_order_release );
     }
 
@@ -1414,29 +1538,57 @@ bool rocketnet_platform_client_dual_stack()
 #endif // #if defined( __OpenBSD__ )
 }
 
-double rocketnet_platform_time()
+rocketnet_time_t rocketnet_platform_time()
 {
     if ( !clock_ready.load( std::memory_order_acquire ) )
     {
-        return 0.0;
+        return 0;
     }
+#if ROCKETNET_FIXED_POINT
+    return rocketnet_time_from_ns( rocketnet_platform_clock_ns() - time_start );
+#else // #if ROCKETNET_FIXED_POINT
     return rocketnet_platform_clock_seconds() - time_start;
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 // sleeps until a CLOCK_MONOTONIC deadline; a signal that interrupts the
 // nanosleep (EINTR) resumes it for the time that remains
-void rocketnet_platform_sleep( double time )
+void rocketnet_platform_sleep( rocketnet_time_t time )
 {
+#if ROCKETNET_FIXED_POINT
+    if ( !( time > 0 ) )
+#else // #if ROCKETNET_FIXED_POINT
     if ( !( time > 0.0 ) )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         return;
     }
+#if ROCKETNET_FIXED_POINT
+#if ROCKETNET_DEV
+    if ( rocketnet_platform_test_clock_wait() )
+    {
+        return;
+    }
+#endif // #if ROCKETNET_DEV
+
+    // whole seconds, and the fraction in nanoseconds rounded up (at most 1e9,
+    // which the carry below takes)
+    const int64_t whole = rocketnet_time_whole_seconds( time );
+    const int64_t fraction_ns = rocketnet_time_to_units_wait( time, 1000000000 ) - whole * 1000000000;
+#else // #if ROCKETNET_FIXED_POINT
 
     const time_t whole = (time_t) time;
+#endif // #if ROCKETNET_FIXED_POINT
     struct timespec deadline;
+#if ROCKETNET_FIXED_POINT
+    rocketnet_platform_clock_read( CLOCK_MONOTONIC, &deadline );
+    deadline.tv_sec += (time_t) whole;
+    deadline.tv_nsec += (long) fraction_ns;
+#else // #if ROCKETNET_FIXED_POINT
     clock_gettime( CLOCK_MONOTONIC, &deadline );
     deadline.tv_sec += whole;
     deadline.tv_nsec += (long) ( ( time - (double) whole ) * 1000000000.0 );
+#endif // #if ROCKETNET_FIXED_POINT
     if ( deadline.tv_nsec >= 1000000000L )
     {
         deadline.tv_sec += 1;
@@ -1446,7 +1598,11 @@ void rocketnet_platform_sleep( double time )
     for ( ;; )
     {
         struct timespec now;
+#if ROCKETNET_FIXED_POINT
+        rocketnet_platform_clock_read( CLOCK_MONOTONIC, &now );
+#else // #if ROCKETNET_FIXED_POINT
         clock_gettime( CLOCK_MONOTONIC, &now );
+#endif // #if ROCKETNET_FIXED_POINT
         if ( now.tv_sec > deadline.tv_sec || ( now.tv_sec == deadline.tv_sec && now.tv_nsec >= deadline.tv_nsec ) )
         {
             return;
@@ -1756,7 +1912,11 @@ static void rocketnet_platform_socket_set_dont_fragment_option( void * user, int
 // "portable" transport). Nothing is read at create: the first real batch call
 // is the probe and delivers what it reads.
 
+#if ROCKETNET_FIXED_POINT
+static rocketnet_platform_socket_t * rocketnet_platform_socket_create_internal( void * context, rocketnet_address_t * address, int socket_type, rocketnet_time_t timeout_seconds, int send_buffer_size, int receive_buffer_size, bool batch_pump, int * status )
+#else // #if ROCKETNET_FIXED_POINT
 static rocketnet_platform_socket_t * rocketnet_platform_socket_create_internal( void * context, rocketnet_address_t * address, int socket_type, float timeout_seconds, int send_buffer_size, int receive_buffer_size, bool batch_pump, int * status )
+#endif // #if ROCKETNET_FIXED_POINT
 {
     rocketnet_assert( address );
     rocketnet_assert( address->type != ROCKETNET_ADDRESS_NONE );
@@ -1927,7 +2087,11 @@ static rocketnet_platform_socket_t * rocketnet_platform_socket_create_internal( 
     return socket;
 }
 
+#if ROCKETNET_FIXED_POINT
+rocketnet_platform_socket_t * rocketnet_platform_socket_create( void * context, rocketnet_address_t * address, int socket_type, rocketnet_time_t timeout_seconds, int send_buffer_size, int receive_buffer_size, int * status )
+#else // #if ROCKETNET_FIXED_POINT
 rocketnet_platform_socket_t * rocketnet_platform_socket_create( void * context, rocketnet_address_t * address, int socket_type, float timeout_seconds, int send_buffer_size, int receive_buffer_size, int * status )
+#endif // #if ROCKETNET_FIXED_POINT
 {
     return rocketnet_platform_socket_create_internal( context, address, socket_type, timeout_seconds, send_buffer_size, receive_buffer_size, true, status );
 }
@@ -2724,19 +2888,19 @@ int rocketnet_platform_socket_receive_packets_mmsg( rocketnet_platform_socket_t 
 #define ROCKETNET_PLATFORM_HAS_BATCH_PUMP 1
 
 #define ROCKETNET_MSGX_BATCH 32
-#define ROCKETNET_MSGX_RETRY_SECONDS 60.0
+#define ROCKETNET_MSGX_RETRY_SECONDS ROCKETNET_TIME_SECONDS( 60 )
 
 // the TX and RX workers both read and write the pause: relaxed atomics, since
 // it orders nothing else
 
-static inline double rocketnet_msgx_down_until( rocketnet_platform_socket_t * socket )
+static inline rocketnet_time_t rocketnet_msgx_down_until( rocketnet_platform_socket_t * socket )
 {
-    double value;
+    rocketnet_time_t value;
     __atomic_load( &socket->msgx_down_until, &value, __ATOMIC_RELAXED );
     return value;
 }
 
-static inline void rocketnet_msgx_set_down_until( rocketnet_platform_socket_t * socket, double value )
+static inline void rocketnet_msgx_set_down_until( rocketnet_platform_socket_t * socket, rocketnet_time_t value )
 {
     __atomic_store( &socket->msgx_down_until, &value, __ATOMIC_RELAXED );
 }
@@ -2751,8 +2915,12 @@ const char * rocketnet_platform_socket_pump( rocketnet_platform_socket_t * socke
     {
         return "portable";
     }
-    const double down_until = rocketnet_msgx_down_until( socket );
+    const rocketnet_time_t down_until = rocketnet_msgx_down_until( socket );
+#if ROCKETNET_FIXED_POINT
+    if ( down_until > 0 && rocketnet_platform_time() < down_until )
+#else // #if ROCKETNET_FIXED_POINT
     if ( down_until > 0.0 && rocketnet_platform_time() < down_until )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         return "portable";
     }
@@ -2774,8 +2942,12 @@ static bool rocketnet_msgx_active( rocketnet_platform_socket_t * socket )
     {
         return false;
     }
-    double down_until = rocketnet_msgx_down_until( socket );
+    rocketnet_time_t down_until = rocketnet_msgx_down_until( socket );
+#if ROCKETNET_FIXED_POINT
+    while ( down_until > 0 )
+#else // #if ROCKETNET_FIXED_POINT
     while ( down_until > 0.0 )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         if ( rocketnet_platform_time() < down_until )
         {
@@ -2787,7 +2959,11 @@ static bool rocketnet_msgx_active( rocketnet_platform_socket_t * socket )
             rocketnet_msgx_before_expiry_clear( socket );
         }
 #endif // #if ROCKETNET_DEV
+#if ROCKETNET_FIXED_POINT
+        rocketnet_time_t cleared = 0;
+#else // #if ROCKETNET_FIXED_POINT
         double cleared = 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
         if ( __atomic_compare_exchange( &socket->msgx_down_until, &down_until, &cleared, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED ) )
         {
             rocketnet_debug( "msgx pump pause expired. next batch call is the re-probe" );
@@ -2821,7 +2997,11 @@ bool rocketnet_msgx_test_pause_expiry_race()
 static void rocketnet_msgx_pause( rocketnet_platform_socket_t * socket, const char * which, int error )
 {
     rocketnet_msgx_set_down_until( socket, rocketnet_platform_time() + ROCKETNET_MSGX_RETRY_SECONDS );
+#if ROCKETNET_FIXED_POINT
+    rocketnet_warn( "%s refused (%s). msgx pump pauses %" PRId64 " seconds", which, strerror( error ), rocketnet_time_whole_seconds( ROCKETNET_MSGX_RETRY_SECONDS ) );
+#else // #if ROCKETNET_FIXED_POINT
     rocketnet_warn( "%s refused (%s). msgx pump pauses %g seconds", which, strerror( error ), ROCKETNET_MSGX_RETRY_SECONDS );
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 // set once, when sendmsg_x refused a destination per message on this host;
@@ -3288,7 +3468,7 @@ bool rocketnet_platform_wake_close( rocketnet_platform_wake_t * wake )
     return true;
 }
 
-bool rocketnet_platform_wake_wait( rocketnet_platform_wake_t * wake, bool readable, double timeout_seconds )
+bool rocketnet_platform_wake_wait( rocketnet_platform_wake_t * wake, bool readable, rocketnet_time_t timeout_seconds )
 {
     rocketnet_assert( wake );
 
@@ -3309,6 +3489,15 @@ bool rocketnet_platform_wake_wait( rocketnet_platform_wake_t * wake, bool readab
     struct timespec timeout;
     timeout.tv_sec = 0;
     timeout.tv_nsec = 0;
+#if ROCKETNET_FIXED_POINT
+    if ( timeout_seconds > 0 )
+    {
+        // nanoseconds, rounded up so the wait never ends early
+        const int64_t nanoseconds = rocketnet_time_to_units_wait( timeout_seconds, 1000000000 );
+        timeout.tv_sec = (time_t) ( nanoseconds / 1000000000 );
+        timeout.tv_nsec = (long) ( nanoseconds % 1000000000 );
+    }
+#else // #if ROCKETNET_FIXED_POINT
     if ( timeout_seconds > 0.0 )
     {
         timeout.tv_sec = (time_t) timeout_seconds;
@@ -3318,6 +3507,7 @@ bool rocketnet_platform_wake_wait( rocketnet_platform_wake_t * wake, bool readab
             timeout.tv_nsec = 999999999L;
         }
     }
+#endif // #if ROCKETNET_FIXED_POINT
 
     struct kevent events[2];
     const int result = kevent( wake->kq, num_changes ? &change : NULL, num_changes, events, 2, &timeout );
@@ -3345,7 +3535,7 @@ bool rocketnet_platform_wake_wait( rocketnet_platform_wake_t * wake, bool readab
     return woken;
 }
 
-bool rocketnet_platform_wake_wait_writable( rocketnet_platform_wake_t * wake, double timeout_seconds )
+bool rocketnet_platform_wake_wait_writable( rocketnet_platform_wake_t * wake, rocketnet_time_t timeout_seconds )
 {
     // no retained-bank carry arises off Linux, so the wake alone with the
     // caller's retry timeout is the writable wait on this platform
@@ -3452,7 +3642,22 @@ bool rocketnet_platform_wake_close( rocketnet_platform_wake_t * wake )
     return true;
 }
 
-bool rocketnet_platform_wake_wait( rocketnet_platform_wake_t * wake, bool readable, double timeout_seconds )
+#if ROCKETNET_FIXED_POINT
+// poll's timeout: whole milliseconds rounded up so the wait never ends early,
+// 0 for none, capped at INT_MAX
+
+static int rocketnet_platform_poll_timeout_ms( rocketnet_time_t timeout_seconds )
+{
+    if ( !( timeout_seconds > 0 ) )
+    {
+        return 0;
+    }
+    const int64_t ms = rocketnet_time_to_units_wait( timeout_seconds, 1000 );
+    return ms > (int64_t) INT_MAX ? INT_MAX : (int) ms;
+}
+
+#endif // #if ROCKETNET_FIXED_POINT
+bool rocketnet_platform_wake_wait( rocketnet_platform_wake_t * wake, bool readable, rocketnet_time_t timeout_seconds )
 {
     rocketnet_assert( wake );
 
@@ -3475,7 +3680,11 @@ bool rocketnet_platform_wake_wait( rocketnet_platform_wake_t * wake, bool readab
         nfds++;
     }
 
+#if ROCKETNET_FIXED_POINT
+    const int timeout_ms = rocketnet_platform_poll_timeout_ms( timeout_seconds );
+#else // #if ROCKETNET_FIXED_POINT
     const int timeout_ms = timeout_seconds > 0.0 ? (int) ceil( timeout_seconds * 1000.0 ) : 0;
+#endif // #if ROCKETNET_FIXED_POINT
     if ( poll( fds, (nfds_t) nfds, timeout_ms ) <= 0 )
     {
         return false;
@@ -3498,7 +3707,7 @@ bool rocketnet_platform_wake_wait( rocketnet_platform_wake_t * wake, bool readab
     return nfds > 1 && ( fds[1].revents & POLLIN );
 }
 
-bool rocketnet_platform_wake_wait_writable( rocketnet_platform_wake_t * wake, double timeout_seconds )
+bool rocketnet_platform_wake_wait_writable( rocketnet_platform_wake_t * wake, rocketnet_time_t timeout_seconds )
 {
     rocketnet_assert( wake );
 
@@ -3515,7 +3724,11 @@ bool rocketnet_platform_wake_wait_writable( rocketnet_platform_wake_t * wake, do
     fds[1].events = POLLOUT;
     fds[1].revents = 0;
 
+#if ROCKETNET_FIXED_POINT
+    const int timeout_ms = rocketnet_platform_poll_timeout_ms( timeout_seconds );
+#else // #if ROCKETNET_FIXED_POINT
     const int timeout_ms = timeout_seconds > 0.0 ? (int) ceil( timeout_seconds * 1000.0 ) : 0;
+#endif // #if ROCKETNET_FIXED_POINT
     if ( poll( fds, (nfds_t) 2, timeout_ms ) <= 0 )
     {
         return false;
@@ -3689,28 +3902,47 @@ void rocketnet_platform_thread_destroy( rocketnet_platform_thread_t * thread )
     rocketnet_free( thread->context, thread );
 }
 
-void rocketnet_platform_thread_sleep( rocketnet_platform_thread_t * thread, double time )
+void rocketnet_platform_thread_sleep( rocketnet_platform_thread_t * thread, rocketnet_time_t time )
 {
     rocketnet_assert( thread );
     (void) thread;
     rocketnet_platform_sleep( time );
 }
 
-void rocketnet_platform_thread_wait( rocketnet_platform_thread_t * thread, double time )
+void rocketnet_platform_thread_wait( rocketnet_platform_thread_t * thread, rocketnet_time_t time )
 {
     rocketnet_assert( thread );
 
     // whole seconds and nanoseconds converted apart, clamped to a day, so no
     // conversion overflows a 32-bit long
 
+#if ROCKETNET_FIXED_POINT
+    if ( !( time > 0 ) )
+    {
+        time = 0;
+    }
+#else // #if ROCKETNET_FIXED_POINT
     if ( !( time > 0.0 ) )
     {
         time = 0.0;
     }
-    if ( time > 86400.0 )
+#endif // #if ROCKETNET_FIXED_POINT
+    if ( time > ROCKETNET_TIME_SECONDS( 86400 ) )
     {
-        time = 86400.0;
+        time = ROCKETNET_TIME_SECONDS( 86400 );
     }
+#if ROCKETNET_FIXED_POINT
+
+#if ROCKETNET_DEV
+    if ( rocketnet_platform_test_clock_wait() )
+    {
+        return;
+    }
+#endif // #if ROCKETNET_DEV
+
+    // nanoseconds, rounded up so the wait never ends early; at most a day's
+    const int64_t total_nanoseconds = rocketnet_time_to_units_wait( time, 1000000000 );
+#endif // #if ROCKETNET_FIXED_POINT
 
 #if defined( __APPLE__ )
     // woken is stored before the semaphore is signalled: a wake that lands
@@ -3720,16 +3952,32 @@ void rocketnet_platform_thread_wait( rocketnet_platform_thread_t * thread, doubl
     {
         return;
     }
+#if !ROCKETNET_FIXED_POINT
     const unsigned int whole_seconds = (unsigned int) time;
+#endif // #if !ROCKETNET_FIXED_POINT
     mach_timespec_t relative;
+#if ROCKETNET_FIXED_POINT
+    relative.tv_sec = (unsigned int) ( total_nanoseconds / 1000000000 );
+    relative.tv_nsec = (clock_res_t) ( total_nanoseconds % 1000000000 );
+#else // #if ROCKETNET_FIXED_POINT
     relative.tv_sec = whole_seconds;
     relative.tv_nsec = (clock_res_t) ( ( time - (double) whole_seconds ) * 1000000000.0 );
+#endif // #if ROCKETNET_FIXED_POINT
     semaphore_timedwait( (semaphore_t) thread->wake_semaphore, relative );
 #else // #if defined( __APPLE__ )
+#if ROCKETNET_FIXED_POINT
+    const long whole_seconds = (long) ( total_nanoseconds / 1000000000 );
+    const long nanoseconds = (long) ( total_nanoseconds % 1000000000 );
+#else // #if ROCKETNET_FIXED_POINT
     const long whole_seconds = (long) time;
     const long nanoseconds = (long) ( ( time - (double) whole_seconds ) * 1000000000.0 );
+#endif // #if ROCKETNET_FIXED_POINT
     struct timespec deadline;
+#if ROCKETNET_FIXED_POINT
+    rocketnet_platform_clock_read( CLOCK_MONOTONIC, &deadline );
+#else // #if ROCKETNET_FIXED_POINT
     clock_gettime( CLOCK_MONOTONIC, &deadline );
+#endif // #if ROCKETNET_FIXED_POINT
     deadline.tv_sec += whole_seconds;
     deadline.tv_nsec += nanoseconds;
     if ( deadline.tv_nsec >= 1000000000L )
@@ -3833,7 +4081,9 @@ uint64_t rocketnet_platform_thread_id( void )
 
 #include "rocketnet_platform.h"
 #include <limits.h>
+#if !ROCKETNET_FIXED_POINT
 #include <math.h>
+#endif // #if !ROCKETNET_FIXED_POINT
 #include "rocketnet_address.h"
 
 #if ROCKETNET_UNREAL_ENGINE
@@ -4534,6 +4784,25 @@ uint64_t rocketnet_platform_thread_id( void )
 
 #pragma comment( lib, "winmm.lib" )
 
+#if ROCKETNET_FIXED_POINT
+// QueryPerformanceCounter ticks as a rocketnet_time_t, rounded to nearest, exact for
+// any frequency: the whole seconds divide out first, and the remainder (below
+// the frequency) scales to Q32.32 in 128 bits (rocketnet_time_from_units
+// would need a frequency of at most 2^31)
+
+static rocketnet_time_t rocketnet_platform_qpc_time( int64_t ticks, int64_t frequency )
+{
+    if ( ticks < 0 )
+    {
+        return -rocketnet_platform_qpc_time( -ticks, frequency );
+    }
+    const uint64_t whole = (uint64_t) ticks / (uint64_t) frequency;
+    const uint64_t rest = (uint64_t) ticks % (uint64_t) frequency;
+    const uint64_t fraction = rocketnet_muldiv_u64( rest, (uint64_t) ROCKETNET_TIME_ONE_RAW, (uint64_t) frequency );
+    return ROCKETNET_TIME_FROM_RAW( (int64_t) ( ( whole << ROCKETNET_TIME_FRACTION_BITS ) + fraction ) );
+}
+
+#endif // #if ROCKETNET_FIXED_POINT
 static HANDLE rocketnet_platform_sleep_timer_create()
 {
     return CreateWaitableTimerExW( NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS );
@@ -4555,13 +4824,25 @@ static bool rocketnet_platform_sleep_on_timer( HANDLE handle, const rocketnet_pl
         return false;
     }
 
+#if ROCKETNET_FIXED_POINT
+    // the request in counter ticks, rounded up: units * frequency / 10^7 in
+    // 128 bits (the high half is below 10^7 for any request below 2^31 s)
+    const uint64_t elapsed_units = (uint64_t) -plan.due_time;
+    const uint64_t counts = rocketnet_muldiv_add( elapsed_units, (uint64_t) frequency.QuadPart, 9999999u, 10000000u );
+    const LONGLONG end = start.QuadPart + ( counts > (uint64_t) ROCKETNET_PLATFORM_SLEEP_MAX_DUE_UNITS ? (LONGLONG) ROCKETNET_PLATFORM_SLEEP_MAX_DUE_UNITS : (LONGLONG) counts );
+#else // #if ROCKETNET_FIXED_POINT
     const double elapsed_units = (double) -plan.due_time;
     const double counts = ceil( elapsed_units * (double) frequency.QuadPart / 10000000.0 );
     const LONGLONG end = start.QuadPart + ( counts > 9.0e18 ? (LONGLONG) 9.0e18 : (LONGLONG) counts );
+#endif // #if ROCKETNET_FIXED_POINT
     LARGE_INTEGER now;
     QueryPerformanceCounter( &now );
 
+#if ROCKETNET_FIXED_POINT
+    if ( rocketnet_platform_sleep_tail_yields( rocketnet_platform_qpc_time( (int64_t) ( end - now.QuadPart ), (int64_t) frequency.QuadPart ) ) )
+#else // #if ROCKETNET_FIXED_POINT
     if ( rocketnet_platform_sleep_tail_yields( (double) ( end - now.QuadPart ) / (double) frequency.QuadPart ) )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         while ( now.QuadPart < end )
         {
@@ -4590,7 +4871,7 @@ static void rocketnet_platform_sleep_on( HANDLE timer, const rocketnet_platform_
     Sleep( (DWORD) plan.fallback_milliseconds );
 }
 
-void rocketnet_platform_sleep( double time )
+void rocketnet_platform_sleep( rocketnet_time_t time )
 {
     const rocketnet_platform_sleep_plan_t plan = rocketnet_platform_sleep_plan( time );
 
@@ -4608,7 +4889,7 @@ void rocketnet_platform_sleep( double time )
     }
 }
 
-void rocketnet_platform_thread_sleep( rocketnet_platform_thread_t * thread, double time )
+void rocketnet_platform_thread_sleep( rocketnet_platform_thread_t * thread, rocketnet_time_t time )
 {
     rocketnet_assert( thread );
 
@@ -4623,20 +4904,28 @@ void rocketnet_platform_thread_sleep( rocketnet_platform_thread_t * thread, doub
     rocketnet_platform_sleep_on( thread->sleep_timer, plan );
 }
 
-void rocketnet_platform_thread_wait( rocketnet_platform_thread_t * thread, double time )
+void rocketnet_platform_thread_wait( rocketnet_platform_thread_t * thread, rocketnet_time_t time )
 {
     rocketnet_platform_thread_sleep( thread, time );
 }
 
-double rocketnet_platform_time()
+rocketnet_time_t rocketnet_platform_time()
 {
     if ( !clock_ready.load( std::memory_order_acquire ) )
     {
+#if ROCKETNET_FIXED_POINT
+        return 0;
+#else // #if ROCKETNET_FIXED_POINT
         return 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
     }
     LARGE_INTEGER now;
     QueryPerformanceCounter( &now );
+#if ROCKETNET_FIXED_POINT
+    return rocketnet_platform_qpc_time( (int64_t) ( now.QuadPart - timer_start.QuadPart ), (int64_t) timer_frequency.QuadPart );
+#else // #if ROCKETNET_FIXED_POINT
     return ( (double) ( now.QuadPart - timer_start.QuadPart ) ) / ( (double) ( timer_frequency.QuadPart ) );
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 // sockets
@@ -4758,7 +5047,11 @@ int rocketnet_platform_socket_receive_buffer_bytes( rocketnet_platform_socket_t 
     return granted;
 }
 
+#if ROCKETNET_FIXED_POINT
+rocketnet_platform_socket_t * rocketnet_platform_socket_create( void * context, rocketnet_address_t * address, int socket_type, rocketnet_time_t timeout_seconds, int send_buffer_size, int receive_buffer_size, int * status )
+#else // #if ROCKETNET_FIXED_POINT
 rocketnet_platform_socket_t * rocketnet_platform_socket_create( void * context, rocketnet_address_t * address, int socket_type, float timeout_seconds, int send_buffer_size, int receive_buffer_size, int * status )
+#endif // #if ROCKETNET_FIXED_POINT
 {
     (void) timeout_seconds;
 
@@ -5377,7 +5670,7 @@ void rocketnet_platform_wake_destroy( rocketnet_platform_wake_t * wake )
 // are signalled WaitForMultipleObjects reports the wake and the wake is
 // consumed (IoWake's wake' = FALSE). The signalled handle is reset before the
 // return, so a wake set after the reset is kept for the next wait.
-bool rocketnet_platform_wake_wait( rocketnet_platform_wake_t * wake, bool readable, double timeout_seconds )
+bool rocketnet_platform_wake_wait( rocketnet_platform_wake_t * wake, bool readable, rocketnet_time_t timeout_seconds )
 {
     rocketnet_assert( wake );
 
@@ -5387,11 +5680,20 @@ bool rocketnet_platform_wake_wait( rocketnet_platform_wake_t * wake, bool readab
     }
     DWORD timeout_ms = 0;
 
+#if ROCKETNET_FIXED_POINT
+    if ( timeout_seconds > 0 )
+    {
+        // whole milliseconds, rounded up, capped at 2^31 - 1
+        const int64_t ms = rocketnet_time_to_units_wait( timeout_seconds, 1000 );
+        timeout_ms = ms < (int64_t) 2147483647 ? (DWORD) ms : (DWORD) 2147483647;
+    }
+#else // #if ROCKETNET_FIXED_POINT
     if ( timeout_seconds > 0.0 )
     {
         const double ms = ceil( timeout_seconds * 1000.0 );
         timeout_ms = ms < 2147483647.0 ? (DWORD) ms : (DWORD) 2147483647;
     }
+#endif // #if ROCKETNET_FIXED_POINT
 
     DWORD result;
 
@@ -5423,7 +5725,7 @@ bool rocketnet_platform_wake_wait( rocketnet_platform_wake_t * wake, bool readab
     return false;
 }
 
-bool rocketnet_platform_wake_wait_writable( rocketnet_platform_wake_t * wake, double timeout_seconds )
+bool rocketnet_platform_wake_wait_writable( rocketnet_platform_wake_t * wake, rocketnet_time_t timeout_seconds )
 {
     // as on the kqueue wake above: no retained-bank carry arises here
     return rocketnet_platform_wake_wait( wake, false, timeout_seconds );
@@ -5826,7 +6128,7 @@ void rocketnet_platform_wake_destroy( rocketnet_platform_wake_t * wake )
     rocketnet_assert( !wake );
 }
 
-bool rocketnet_platform_wake_wait( rocketnet_platform_wake_t * wake, bool readable, double timeout_seconds )
+bool rocketnet_platform_wake_wait( rocketnet_platform_wake_t * wake, bool readable, rocketnet_time_t timeout_seconds )
 {
     (void) wake;
     (void) readable;
@@ -5834,7 +6136,7 @@ bool rocketnet_platform_wake_wait( rocketnet_platform_wake_t * wake, bool readab
     return false;
 }
 
-bool rocketnet_platform_wake_wait_writable( rocketnet_platform_wake_t * wake, double timeout_seconds )
+bool rocketnet_platform_wake_wait_writable( rocketnet_platform_wake_t * wake, rocketnet_time_t timeout_seconds )
 {
     (void) wake;
     (void) timeout_seconds;
@@ -5860,7 +6162,11 @@ void rocketnet_platform_wake_set( rocketnet_platform_wake_t * wake )
 // its own live-refusal pause-and-reprobe discipline remains the
 // transport's internal behavior below the transport order.
 
+#if ROCKETNET_FIXED_POINT
+rocketnet_platform_socket_t * rocketnet_platform_socket_create_with_pump( void * context, struct rocketnet_address_t * address, int socket_type, rocketnet_time_t timeout_seconds, int send_buffer_size, int receive_buffer_size, const char * pump, int * status )
+#else // #if ROCKETNET_FIXED_POINT
 rocketnet_platform_socket_t * rocketnet_platform_socket_create_with_pump( void * context, struct rocketnet_address_t * address, int socket_type, float timeout_seconds, int send_buffer_size, int receive_buffer_size, const char * pump, int * status )
+#endif // #if ROCKETNET_FIXED_POINT
 {
     const bool require_msgx = pump && strcmp( pump, "msgx" ) == 0;
 

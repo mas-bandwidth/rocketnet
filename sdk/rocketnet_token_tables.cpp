@@ -40,7 +40,7 @@ struct rocketnet_token_table_t
     struct rocketnet_address_t * address;
     uint64_t * expire_timestamp;        // bindings
     uint64_t expire_floor;              // bindings: no live binding expires before this (a lower bound)
-    double * claim_deadline;            // claims
+    rocketnet_time_t * claim_deadline;           // claims
     uint64_t * ticket;                  // zero means unoccupied
 
     // the slots in insertion order, a ring of 2 x capacity
@@ -56,6 +56,9 @@ struct rocketnet_token_table_t
 #if ROCKETNET_DEV
     mutable uint64_t probe_steps;
     mutable uint64_t slot_steps;
+    rocketnet_token_table_trace_fn_t trace_fn;
+    void * trace_user_data;
+    int * trace_slot_home;
 #endif // #if ROCKETNET_DEV
 };
 
@@ -93,7 +96,7 @@ uint64_t rocketnet_token_table_allocation_bytes( int capacity )
                                            index_n * sizeof( int ), index_n * sizeof( uint64_t ),
                                            sizeof( rocketnet_token_table_t ), index_n * sizeof( int ), n * sizeof( int ),
                                            n * ROCKETNET_TOKEN_IDENTIFIER_BYTES, n * sizeof( rocketnet_address_t ),
-                                           n * sizeof( double ), n * sizeof( uint64_t ),
+                                           n * sizeof( rocketnet_time_t ), n * sizeof( uint64_t ),
                                            index_n * sizeof( int ), index_n * sizeof( uint64_t ) } );
 }
 
@@ -113,6 +116,9 @@ static void rn_token_table_destroy( struct rocketnet_token_table_t * table )
     rocketnet_free( table->context, table->ticket );
     rocketnet_free( table->context, table->order_slot );
     rocketnet_free( table->context, table->order_ticket );
+#if ROCKETNET_DEV
+    rocketnet_free( table->context, table->trace_slot_home );
+#endif // #if ROCKETNET_DEV
     rocketnet_free( table->context, table );
 }
 
@@ -149,7 +155,7 @@ static struct rocketnet_token_table_t * rn_token_table_create( void * context, i
     table->address = (struct rocketnet_address_t *) rocketnet_malloc( context, sizeof( struct rocketnet_address_t ) * (size_t) capacity );
     if ( claims )
     {
-        table->claim_deadline = (double *) rocketnet_malloc( context, sizeof( double ) * (size_t) capacity );
+        table->claim_deadline = (rocketnet_time_t *) rocketnet_malloc( context, sizeof( rocketnet_time_t ) * (size_t) capacity );
     }
     else
     {
@@ -172,6 +178,13 @@ static struct rocketnet_token_table_t * rn_token_table_create( void * context, i
     {
         table->index[i] = RN_TOKEN_INDEX_EMPTY;
     }
+#if ROCKETNET_DEV
+    for ( int i = 0; i < table->order_capacity; ++i )
+    {
+        table->order_slot[i] = RN_TOKEN_INDEX_EMPTY;
+        table->order_ticket[i] = 0;
+    }
+#endif // #if ROCKETNET_DEV
 
     memset( table->identifier, 0, ROCKETNET_TOKEN_IDENTIFIER_BYTES * (size_t) capacity );
     memset( table->address, 0, sizeof( struct rocketnet_address_t ) * (size_t) capacity );
@@ -181,7 +194,7 @@ static struct rocketnet_token_table_t * rn_token_table_create( void * context, i
     }
     if ( table->claim_deadline )
     {
-        memset( table->claim_deadline, 0, sizeof( double ) * (size_t) capacity );
+        memset( table->claim_deadline, 0, sizeof( rocketnet_time_t ) * (size_t) capacity );
     }
     memset( table->ticket, 0, sizeof( uint64_t ) * (size_t) capacity );
 
@@ -206,6 +219,36 @@ static int rn_token_index_start( const struct rocketnet_token_table_t * table,
 
     return (int) ( value % (uint64_t) table->index_capacity );
 }
+
+#if ROCKETNET_DEV
+static void rn_token_table_emit_trace( const struct rocketnet_token_table_t * table,
+                                       const char * op,
+                                       int slot,
+                                       int home )
+{
+    if ( !table || !table->trace_fn )
+    {
+        return;
+    }
+
+    struct rocketnet_token_table_trace_event_t ev;
+    ev.op = op;
+    ev.slot = slot;
+    ev.home = home;
+    ev.capacity = table->capacity;
+    ev.index_capacity = table->index_capacity;
+    ev.order_capacity = table->order_capacity;
+    ev.next_ticket = table->next_ticket;
+    ev.order_head = table->order_head;
+    ev.order_count = table->order_count;
+    ev.ticket = table->ticket;
+    ev.slot_home = table->trace_slot_home;
+    ev.index = table->index;
+    ev.order_slot = table->order_slot;
+    ev.order_ticket = table->order_ticket;
+    table->trace_fn( table->trace_user_data, &ev );
+}
+#endif // #if ROCKETNET_DEV
 
 static int rn_token_index_position( const struct rocketnet_token_table_t * table,
                                     const uint8_t * identifier )
@@ -329,7 +372,7 @@ static void rn_token_slot_insert( struct rocketnet_token_table_t * table,
                                   const uint8_t * identifier,
                                   const struct rocketnet_address_t * address,
                                   uint64_t expire_timestamp,
-                                  double claim_deadline )
+                                  rocketnet_time_t claim_deadline )
 {
     rocketnet_assert( slot >= 0 && slot < table->capacity && !rn_token_slot_live( table, slot ) );
 
@@ -370,6 +413,9 @@ static void rn_token_slot_retire( struct rocketnet_token_table_t * table, int sl
     rocketnet_assert( rn_token_slot_live( table, slot ) );
     rn_token_index_remove( table, slot );
     table->ticket[slot] = 0;
+#if ROCKETNET_DEV
+    rn_token_table_emit_trace( table, "retire", slot, -1 );
+#endif // #if ROCKETNET_DEV
 }
 
 // proofs/tla/RNIndexRing.tla Current: an entry is live when its ticket is its slot's
@@ -389,6 +435,9 @@ static int rn_token_order_oldest( const struct rocketnet_token_table_t * table )
         RN_TOKEN_COUNT( table, slot_steps, 1 );
         table->order_head = ( table->order_head + 1 ) % table->order_capacity;
         --table->order_count;
+#if ROCKETNET_DEV
+        rn_token_table_emit_trace( table, "pop_stale", -1, -1 );
+#endif // #if ROCKETNET_DEV
     }
 
     return table->order_count > 0 ? table->order_slot[table->order_head] : -1;
@@ -490,7 +539,7 @@ static int rn_token_binding_select_slot( struct rocketnet_token_table_t * table,
 // Claims take a free slot, otherwise the oldest claim once its deadline has
 // passed; a full table of live claims refuses. Claims share one handshake
 // deadline, so the oldest insertion is also the first to expire.
-static int rn_token_claim_select_slot( const struct rocketnet_token_table_t * table, double current_time )
+static int rn_token_claim_select_slot( const struct rocketnet_token_table_t * table, rocketnet_time_t current_time )
 {
     if ( table->free_count > 0 )
     {
@@ -590,8 +639,20 @@ void rocketnet_used_token_history_record( struct rocketnet_used_token_history_t 
         }
     }
 
+#if ROCKETNET_FIXED_POINT
+    rn_token_slot_insert( table, slot, token_identifier, address, expire_timestamp, 0 );
+#else // #if ROCKETNET_FIXED_POINT
     rn_token_slot_insert( table, slot, token_identifier, address, expire_timestamp, 0.0 );
+#endif // #if ROCKETNET_FIXED_POINT
     rn_token_order_push( table, slot );
+#if ROCKETNET_DEV
+    if ( table->trace_fn && table->trace_slot_home )
+    {
+        const int home = rn_token_index_start( table, table->identifier[slot] );
+        table->trace_slot_home[slot] = home;
+        rn_token_table_emit_trace( table, "insert", slot, home );
+    }
+#endif // #if ROCKETNET_DEV
 }
 
 // proofs/tla/MCReceiveOrder.tla ClaimExpire: a claim is free the moment the
@@ -599,7 +660,7 @@ void rocketnet_used_token_history_record( struct rocketnet_used_token_history_t 
 int rocketnet_used_token_history_claim_check( const struct rocketnet_used_token_history_t * history,
                                               const uint8_t * token_identifier,
                                               const struct rocketnet_address_t * address,
-                                              double current_time )
+                                              rocketnet_time_t current_time )
 {
     const struct rocketnet_token_table_t * table = history->claims;
     const int slot = rn_token_table_find( table, token_identifier );
@@ -619,8 +680,8 @@ int rocketnet_used_token_history_claim_check( const struct rocketnet_used_token_
 int rocketnet_used_token_history_claim_record( struct rocketnet_used_token_history_t * history,
                                                const uint8_t * token_identifier,
                                                const struct rocketnet_address_t * address,
-                                               double deadline,
-                                               double current_time )
+                                               rocketnet_time_t deadline,
+                                               rocketnet_time_t current_time )
 {
     struct rocketnet_token_table_t * table = history->claims;
     int slot = rn_token_table_find( table, token_identifier );
@@ -654,12 +715,20 @@ int rocketnet_used_token_history_claim_record( struct rocketnet_used_token_histo
 
     rn_token_slot_insert( table, slot, token_identifier, address, 0, deadline );
     rn_token_order_push( table, slot );
+#if ROCKETNET_DEV
+    if ( table->trace_fn && table->trace_slot_home )
+    {
+        const int home = rn_token_index_start( table, table->identifier[slot] );
+        table->trace_slot_home[slot] = home;
+        rn_token_table_emit_trace( table, "insert", slot, home );
+    }
+#endif // #if ROCKETNET_DEV
     return 1;
 }
 
 int rocketnet_used_token_history_claim_can_record( const struct rocketnet_used_token_history_t * history,
                                                    const uint8_t * token_identifier,
-                                                   double current_time )
+                                                   rocketnet_time_t current_time )
 {
     const struct rocketnet_token_table_t * table = history->claims;
     if ( rn_token_table_find( table, token_identifier ) != -1 )
@@ -674,6 +743,37 @@ int rocketnet_used_token_history_claim_can_record( const struct rocketnet_used_t
 int rocketnet_used_token_history_claim_free_count( const struct rocketnet_used_token_history_t * history )
 {
     return history->claims->free_count;
+}
+
+void rocketnet_used_token_history_set_trace_hook( struct rocketnet_used_token_history_t * history,
+                                                  int claims,
+                                                  rocketnet_token_table_trace_fn_t fn,
+                                                  void * user_data )
+{
+    if ( !history )
+    {
+        return;
+    }
+    struct rocketnet_token_table_t * table = claims ? history->claims : history->bindings;
+    if ( !table )
+    {
+        return;
+    }
+    if ( fn && !table->trace_slot_home )
+    {
+        table->trace_slot_home = (int *) rocketnet_malloc( table->context, sizeof( int ) * (size_t) table->capacity );
+        if ( !table->trace_slot_home )
+        {
+            return;
+        }
+        memset( table->trace_slot_home, 0, sizeof( int ) * (size_t) table->capacity );
+    }
+    table->trace_fn = fn;
+    table->trace_user_data = user_data;
+    if ( fn )
+    {
+        rn_token_table_emit_trace( table, "init", -1, -1 );
+    }
 }
 #endif // #if ROCKETNET_DEV
 
@@ -693,7 +793,11 @@ void rocketnet_used_token_history_claim_release( struct rocketnet_used_token_his
     // proofs/tla/RNIndexRingArray.tla Release: the ticket clears; the ring is untouched
 
     rn_token_slot_retire( table, slot );
+#if ROCKETNET_FIXED_POINT
+    table->claim_deadline[slot] = 0;
+#else // #if ROCKETNET_FIXED_POINT
     table->claim_deadline[slot] = 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
     rn_token_free_push( table, slot );
 }
 
@@ -723,5 +827,12 @@ extern "C" int rocketnet_dev_token_claim_index_start( const struct rocketnet_use
                                                       const uint8_t * token_identifier )
 {
     return rn_token_index_start( history->claims, token_identifier );
+}
+
+void rocketnet_dev_claim_layout( const struct rocketnet_used_token_history_t * history,
+                                 const int ** free_slots, const uint64_t ** tickets )
+{
+    *free_slots = history->claims->free_slots;
+    *tickets = history->claims->ticket;
 }
 #endif // #if ROCKETNET_DEV

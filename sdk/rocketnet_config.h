@@ -8,6 +8,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_CONFIG_H
 #define ROCKETNET_SDK_ROCKETNET_CONFIG_H
 
+#include "rocketnet_time.h"
 #include "rocketnet_internal.h"
 #include "rocketnet_driver.h"
 #include "rocketnet_test_seams.h"
@@ -155,13 +156,13 @@ bool rocketnet_config_apply_env( const char * transport_name, void * config, con
 bool rocketnet_config_warn_retired_server_env( void );
 
 void rocketnet_client_transport_default_config_current( struct rocketnet_client_transport_config_t * config );
-struct rocketnet_client_transport_t * rocketnet_client_transport_create_current( void * context, const uint8_t * connect_token, const struct rocketnet_client_transport_config_t * config, double time );
+struct rocketnet_client_transport_t * rocketnet_client_transport_create_current( void * context, const uint8_t * connect_token, const struct rocketnet_client_transport_config_t * config, rocketnet_time_t time );
 
 // the current-size creates with the section-2.1 code written to *status (NULL skips it)
-struct rocketnet_client_transport_t * rocketnet_client_transport_create_current_internal( void * context, const uint8_t * connect_token, const struct rocketnet_client_transport_config_t * config, double time, int * status );
-struct rocketnet_server_transport_t * rocketnet_server_transport_create_current_internal( void * context, const char * address, const struct rocketnet_server_transport_config_t * config, double time, int * status );
+struct rocketnet_client_transport_t * rocketnet_client_transport_create_current_internal( void * context, const uint8_t * connect_token, const struct rocketnet_client_transport_config_t * config, rocketnet_time_t time, int * status );
+struct rocketnet_server_transport_t * rocketnet_server_transport_create_current_internal( void * context, const char * address, const struct rocketnet_server_transport_config_t * config, rocketnet_time_t time, int * status );
 #if ROCKETNET_DEV
-struct rocketnet_client_transport_t * rocketnet_client_transport_create_step_driven_current( void * context, const uint8_t * connect_token, const struct rocketnet_client_transport_config_t * config, double time, const rocketnet_client_transport_io_operations_t * operations, void * transport_context );
+struct rocketnet_client_transport_t * rocketnet_client_transport_create_step_driven_current( void * context, const uint8_t * connect_token, const struct rocketnet_client_transport_config_t * config, rocketnet_time_t time, const rocketnet_client_transport_io_operations_t * operations, void * transport_context );
 #endif // #if ROCKETNET_DEV
 struct rocketnet_server_transport_t * rocketnet_server_transport_create_current( void * context, const char * address, const struct rocketnet_server_transport_config_t * config );
 
@@ -171,7 +172,7 @@ struct rocketnet_server_transport_t * rocketnet_server_transport_create_current(
 // operator budget it read then, so neither reads the environment again.
 // token_timestamp is the Unix time the token's expire check reads at connect
 // (rn_client_connect); 0 reads it as an internal create does
-struct rocketnet_client_transport_t * rocketnet_client_transport_create_resolved( void * context, const uint8_t * connect_token, const struct rocketnet_client_transport_config_t * config, double time, uint64_t memory_budget_bytes, uint64_t token_timestamp, int * status );
+struct rocketnet_client_transport_t * rocketnet_client_transport_create_resolved( void * context, const uint8_t * connect_token, const struct rocketnet_client_transport_config_t * config, rocketnet_time_t time, uint64_t memory_budget_bytes, uint64_t token_timestamp, int * status );
 // retained: NULL, or the owner's slot a failed create hands its transport to
 // when the transport's worker has not exited a second after the stop; the
 // owner then destroys it once rocketnet_server_transport_failed_create_stopped

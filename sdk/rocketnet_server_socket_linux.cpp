@@ -450,7 +450,7 @@ static void rocketnet_server_socket_abort_create( rocketnet_server_socket_t * se
     rocketnet_server_socket_stop( server );
     while ( !rocketnet_server_socket_stopped( server ) )
     {
-        rocketnet_platform_sleep( 0.001 );
+        rocketnet_platform_sleep( ROCKETNET_TIME_MS( 1 ) );
     }
     rocketnet_server_socket_destroy( server );
 }
@@ -686,7 +686,7 @@ static bool rocketnet_server_socket_resolve_gateway( void * context, int address
 // clock (rocketnet_platform_time), an argument so a unit case drives it. One
 // line logged for each gateway MAC that changed.
 
-static void rocketnet_server_socket_refresh_gateway( struct rocketnet_server_socket_t * server_socket, double now )
+static void rocketnet_server_socket_refresh_gateway( struct rocketnet_server_socket_t * server_socket, rocketnet_time_t now )
 {
     struct rocketnet_xdp_gateway_change_t changes[2];
     const int num_changes = rocketnet_xdp_gateway_refresh( &server_socket->gateway_refresh, &server_socket->reply_macs, now,
@@ -4883,19 +4883,19 @@ bool rocketnet_server_socket_test_gateway_refresh()
 
     // the first refresh schedules: create has just resolved
 
-    rocketnet_server_socket_refresh_gateway( server, 100.0 );
+    rocketnet_server_socket_refresh_gateway( server, ROCKETNET_TIME_SECONDS( 100 ) );
     valid &= gateway.calls == 0;
 
     // the router is replaced; before the period ends replies still take the old MAC
 
     memcpy( gateway.mac, new_gateway, ETH_ALEN );
-    rocketnet_server_socket_refresh_gateway( server, 104.9 );
+    rocketnet_server_socket_refresh_gateway( server, ROCKETNET_TIME_MS( 104900 ) );
     valid &= gateway.calls == 0;
     valid &= rocketnet_server_socket_test_staged_mac( server, socket, &stranger, mac ) && memcmp( mac, old_gateway, ETH_ALEN ) == 0;
 
     // at the period the refresh resolves, and the fills that follow use the new MAC
 
-    rocketnet_server_socket_refresh_gateway( server, 105.0 );
+    rocketnet_server_socket_refresh_gateway( server, ROCKETNET_TIME_SECONDS( 105 ) );
     valid &= gateway.calls == 1;
     valid &= rocketnet_server_socket_test_staged_mac( server, socket, &stranger, mac ) && memcmp( mac, new_gateway, ETH_ALEN ) == 0;
     valid &= rocketnet_server_socket_test_staged_mac( server, socket, &client, mac ) && memcmp( mac, client_mac, ETH_ALEN ) == 0;
@@ -4903,13 +4903,13 @@ bool rocketnet_server_socket_test_gateway_refresh()
     // a failed resolve, no default route and a multicast MAC keep the gateway
 
     gateway.resolved = false;
-    rocketnet_server_socket_refresh_gateway( server, 110.0 );
+    rocketnet_server_socket_refresh_gateway( server, ROCKETNET_TIME_SECONDS( 110 ) );
     gateway.resolved = true;
     gateway.found = false;
-    rocketnet_server_socket_refresh_gateway( server, 115.0 );
+    rocketnet_server_socket_refresh_gateway( server, ROCKETNET_TIME_SECONDS( 115 ) );
     gateway.found = true;
     memcpy( gateway.mac, multicast_mac, ETH_ALEN );
-    rocketnet_server_socket_refresh_gateway( server, 120.0 );
+    rocketnet_server_socket_refresh_gateway( server, ROCKETNET_TIME_SECONDS( 120 ) );
     valid &= gateway.calls == 4;
     valid &= rocketnet_server_socket_test_staged_mac( server, socket, &stranger, mac ) && memcmp( mac, new_gateway, ETH_ALEN ) == 0;
 
@@ -4917,7 +4917,7 @@ bool rocketnet_server_socket_test_gateway_refresh()
 
     server->gateway_refresh.enabled = false;
     memcpy( gateway.mac, old_gateway, ETH_ALEN );
-    rocketnet_server_socket_refresh_gateway( server, 200.0 );
+    rocketnet_server_socket_refresh_gateway( server, ROCKETNET_TIME_SECONDS( 200 ) );
     valid &= gateway.calls == 4;
     valid &= rocketnet_server_socket_test_staged_mac( server, socket, &stranger, mac ) && memcmp( mac, new_gateway, ETH_ALEN ) == 0;
 
@@ -5962,7 +5962,11 @@ static void rocketnet_server_socket_xdp_thread_function( rocketnet_platform_thre
     // the TX ring's consumer index and, during a stop, since when it has not
     // moved with frames pending (rocketnet_xdp_send_stall_pass)
 
+#if ROCKETNET_FIXED_POINT
+    rocketnet_xdp_send_stall_t send_stall = { 0, false, 0 };
+#else // #if ROCKETNET_FIXED_POINT
     rocketnet_xdp_send_stall_t send_stall = { 0, false, 0.0 };
+#endif // #if ROCKETNET_FIXED_POINT
 
     // passes since the socket's XDP_STATISTICS were last read, and whether a
     // failed read was logged
@@ -6315,13 +6319,22 @@ static void rocketnet_server_socket_xdp_thread_function( rocketnet_platform_thre
                 socket->send_pending.store( pending, std::memory_order_relaxed );
             }
             const bool draining = socket->send_draining.load( std::memory_order_relaxed );
+#if ROCKETNET_FIXED_POINT
+            const rocketnet_time_t now = draining && pending ? rocketnet_platform_time() : 0;
+#else // #if ROCKETNET_FIXED_POINT
             const double now = draining && pending ? rocketnet_platform_time() : 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
             if ( rocketnet_xdp_send_stall_pass( send_stall, consumer, pending, draining, now, ROCKETNET_XDP_SEND_STALL_SECONDS, socket->send_stalled ) )
             {
                 const uint32_t abandoned = on_ring + (uint32_t) num_batch_packets;
                 socket->send_wakeup_failures.fetch_add( abandoned, std::memory_order_relaxed );
+#if ROCKETNET_FIXED_POINT
+                rocketnet_error( "xdp queue %d tx ring has not drained for " ROCKETNET_TIME_FORMAT " s during the stop; stop gives up on its %u queued frames",
+                                 socket->queue, ROCKETNET_TIME_PRINT( ROCKETNET_XDP_SEND_STALL_SECONDS ), abandoned );
+#else // #if ROCKETNET_FIXED_POINT
                 rocketnet_error( "xdp queue %d tx ring has not drained for %.1f s during the stop; stop gives up on its %u queued frames",
                                  socket->queue, ROCKETNET_XDP_SEND_STALL_SECONDS, abandoned );
+#endif // #if ROCKETNET_FIXED_POINT
             }
         }
 

@@ -8,6 +8,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_SERVER_MSGX_H
 #define ROCKETNET_SDK_ROCKETNET_SERVER_MSGX_H
 
+#include "rocketnet_time.h"
 #include "rocketnet_address.h"
 #include "rocketnet_constants.h"
 #include "rocketnet_packet_batch.h"
@@ -78,7 +79,7 @@ struct rocketnet_server_msgx_t;
 #define ROCKETNET_MSGX_RECV_BATCH                                       32
 #define ROCKETNET_MSGX_RECV_EVENTS                                     256
 #define ROCKETNET_MSGX_RECV_SOCKET_BUDGET                              256
-#define ROCKETNET_MSGX_RECV_HOLD_SECONDS                            0.0005
+#define ROCKETNET_MSGX_RECV_HOLD_SECONDS                            ROCKETNET_TIME_US( 500 )
 
 // sockets opened in one update at most: a connect storm of 1000 clients
 // opens over 16 updates instead of one long frame. Chosen, not measured.
@@ -97,7 +98,7 @@ struct rocketnet_server_msgx_t;
 // a full socket keeps the worker's bank; this is how long the worker waits
 // for main's wake before it tries again. After shutdown begins it retries
 // this many more times, then drops the tail counted.
-#define ROCKETNET_MSGX_SEND_RETRY_SECONDS                            0.001
+#define ROCKETNET_MSGX_SEND_RETRY_SECONDS                            ROCKETNET_TIME_MS( 1 )
 #define ROCKETNET_MSGX_SEND_RETRIES_AFTER_QUIT                         100
 
 // what the transport did, rocketnet_server_msgx_stats: plain fields the log at

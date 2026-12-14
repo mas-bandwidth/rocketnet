@@ -87,4 +87,5 @@ rocketnet_status_name
 rocketnet_term
 rocketnet_thread_priority
 rocketnet_time
+rocketnet_verify_connect_token
 rocketnet_version

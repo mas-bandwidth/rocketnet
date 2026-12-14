@@ -21,6 +21,8 @@ running a client and server in separate processes over UDP.
 | Task | Documentation |
 | --- | --- |
 | Build, install, or embed the SDK | [Building](docs/BUILDING.md) |
+| Build a browser game and run the Go gateway | [WebAssembly and browser transport](proxy/README.md) |
+| Opt into fixed-point time | [Clock formats](docs/RELEASE-NOTES-v1.5.0.md#choose-one-clock-per-game) |
 | Update, receive, simulate, queue, and send each frame | [Integration guide](docs/USAGE.md#frame-loop) |
 | Understand tokens and key ownership | [Sessions](docs/SESSION.md), [Keys](docs/KEYS.md) |
 | Replace development tokens with a backend | [Production integration](docs/PRODUCTION.md) |

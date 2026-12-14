@@ -8,6 +8,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_SERVER_GSO_H
 #define ROCKETNET_SDK_ROCKETNET_SERVER_GSO_H
 
+#include "rocketnet_time.h"
 #include "rocketnet_address.h"
 #include "rocketnet_constants.h"
 #include "rocketnet_counters.h"
@@ -162,7 +163,7 @@ bool rocketnet_server_gso_buffer_note( char * line, int line_bytes, bool receive
 // long the worker waits for main's wake before it tries the socket again.
 // before shutdown the worker retries without limit and drops nothing.
 
-#define ROCKETNET_GSO_SEND_RETRY_SECONDS                                 0.001
+#define ROCKETNET_GSO_SEND_RETRY_SECONDS                                 ROCKETNET_TIME_MS( 1 )
 
 // once shutdown has begun (rocketnet_server_gso_begin_shutdown, called when
 // the server starts to stop and before its disconnect packets drain, or

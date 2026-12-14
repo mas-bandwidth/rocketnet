@@ -11,7 +11,9 @@
 #include "rocketnet_internal.h"
 
 #include <string.h>
+#if !ROCKETNET_FIXED_POINT
 #include <math.h>
+#endif // #if !ROCKETNET_FIXED_POINT
 #include <limits.h>
 
 #include <atomic>
@@ -445,11 +447,19 @@ void rocketnet_ack_endpoint_reset( struct rocketnet_ack_endpoint_t * endpoint )
 
     for ( int i = 0; i < ROCKETNET_RTT_HISTORY_SIZE; i++ )
     {
+#if ROCKETNET_FIXED_POINT
+        endpoint->rtt_history[i] = -ROCKETNET_TIME_ONE;              // empty
+#else // #if ROCKETNET_FIXED_POINT
         endpoint->rtt_history[i] = -1.0f;
+#endif // #if ROCKETNET_FIXED_POINT
     }
     for ( int i = 0; i < ROCKETNET_RTT_HISTORY_SIZE; i++ )
     {
+#if ROCKETNET_FIXED_POINT
+        endpoint->stats_rtt_min_tree[i] = ROCKETNET_TIME_SECONDS( 1000000 );    // ROCKETNET_ACK_RTT_NONE: no positive sample
+#else // #if ROCKETNET_FIXED_POINT
         endpoint->stats_rtt_min_tree[i] = 1e9f;                 // ROCKETNET_ACK_RTT_NONE: no positive sample
+#endif // #if ROCKETNET_FIXED_POINT
     }
     for ( int block = 0; block < ROCKETNET_ACK_RECEIVED_STATS_BLOCKS; ++block )
     {
@@ -470,10 +480,17 @@ void rocketnet_ack_endpoint_reset( struct rocketnet_ack_endpoint_t * endpoint )
 // proofs/tla/RNServerStats.tla. The aggregates hold exactly what
 // rocketnet_ack_endpoint_update_stats would count over the same windows, so
 // the published numbers are current after every send, receive and ack. Every
+#if ROCKETNET_FIXED_POINT
+// published field matches the recompute exactly, jitter included: both are
+// integer, rocketnet_ack_stats_publish_rtt taking ( sum - count * min ) / count
+// and the recompute summing sample - min over count, the same number (when
+// they were float they agreed only within rounding).
+#else // #if ROCKETNET_FIXED_POINT
 // published field matches the recompute exactly except jitter, which matches
 // within floating-point rounding: rocketnet_ack_stats_publish_rtt takes
 // ( sum - count * min ) / count from a double sum, while the recompute sums
 // sample - min in float.
+#endif // #if ROCKETNET_FIXED_POINT
 // Every window is a function of its high-water mark. Sent counters move their
 // edges incrementally. Received records are summarized per 32-sequence
 // generation and the older half is kept as three cached pieces: in steady
@@ -484,7 +501,11 @@ void rocketnet_ack_endpoint_reset( struct rocketnet_ack_endpoint_t * endpoint )
 // walk.
 
 #define ROCKETNET_ACK_STATS_SENT_HALF ( (uint64_t) ROCKETNET_SENT_PACKET_BUFFER_SIZE / 2 )
+#if ROCKETNET_FIXED_POINT
+#define ROCKETNET_ACK_RTT_NONE ROCKETNET_TIME_SECONDS( 1000000 )         // 10^9 ms, as the float history had it
+#else // #if ROCKETNET_FIXED_POINT
 #define ROCKETNET_ACK_RTT_NONE 1e9f
+#endif // #if ROCKETNET_FIXED_POINT
 
 static inline uint64_t rocketnet_ack_stats_window_base( uint64_t highest, uint64_t ring )
 {
@@ -636,10 +657,17 @@ static void rocketnet_ack_stats_sent_clear( struct rocketnet_ack_endpoint_t * en
     endpoint->stats_sent_high = 0;
     endpoint->stats_acked_low = 0;
     endpoint->stats_acked_high = 0;
+#if ROCKETNET_FIXED_POINT
+    endpoint->stats_sent_low_time = 0;
+    endpoint->stats_sent_high_time = 0;
+    endpoint->stats_acked_low_time = 0;
+    endpoint->stats_acked_high_time = 0;
+#else // #if ROCKETNET_FIXED_POINT
     endpoint->stats_sent_low_time = 0.0;
     endpoint->stats_sent_high_time = 0.0;
     endpoint->stats_acked_low_time = 0.0;
     endpoint->stats_acked_high_time = 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
     endpoint->stats_sent_count = 0;
     endpoint->stats_acked_count = 0;
     endpoint->stats_eligible_count = 0;
@@ -745,8 +773,13 @@ static void rocketnet_ack_stats_sent_advance( struct rocketnet_ack_endpoint_t * 
             {
                 endpoint->stats_acked_low = 0;
                 endpoint->stats_acked_high = 0;
+#if ROCKETNET_FIXED_POINT
+                endpoint->stats_acked_low_time = 0;
+                endpoint->stats_acked_high_time = 0;
+#else // #if ROCKETNET_FIXED_POINT
                 endpoint->stats_acked_low_time = 0.0;
                 endpoint->stats_acked_high_time = 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
             }
             else if ( endpoint->stats_acked_low < base )
             {
@@ -810,8 +843,9 @@ static inline rocketnet_ack_stats_received_block_t rocketnet_ack_stats_received_
     return result;
 }
 
-static inline double rocketnet_ack_stats_received_min( double a, double b )
+static inline rocketnet_time_t rocketnet_ack_stats_received_min( rocketnet_time_t a, rocketnet_time_t b )
 {
+#if !ROCKETNET_FIXED_POINT
     if ( isnan( a ) )
     {
         return b;
@@ -821,11 +855,13 @@ static inline double rocketnet_ack_stats_received_min( double a, double b )
         return a;
     }
 
+#endif // #if !ROCKETNET_FIXED_POINT
     return b < a ? b : a;
 }
 
-static inline double rocketnet_ack_stats_received_max( double a, double b )
+static inline rocketnet_time_t rocketnet_ack_stats_received_max( rocketnet_time_t a, rocketnet_time_t b )
 {
+#if !ROCKETNET_FIXED_POINT
     if ( isnan( a ) )
     {
         return b;
@@ -835,12 +871,20 @@ static inline double rocketnet_ack_stats_received_max( double a, double b )
         return a;
     }
 
+#endif // #if !ROCKETNET_FIXED_POINT
     return b > a ? b : a;
 }
 
+#if ROCKETNET_FIXED_POINT
+// Merge in sequence order: left holds the lower sequences. A rocketnet_time_t receive
+// time is never NaN, so first_is_nan (which kept the scan oracle's first
+// present NaN when times were doubles) is always 0; the field stays in the
+// layout.
+#else // #if ROCKETNET_FIXED_POINT
 // Merge in sequence order: left holds the lower sequences. first_is_nan
 // keeps the scan oracle's first present value; low/high ignore later NaNs
 // exactly as its comparisons do.
+#endif // #if ROCKETNET_FIXED_POINT
 
 static rocketnet_ack_stats_received_block_t rocketnet_ack_stats_received_merge(
     const rocketnet_ack_stats_received_block_t & left,
@@ -875,7 +919,11 @@ static inline rocketnet_ack_stats_received_block_t rocketnet_ack_stats_received_
     result.low_time = record->receive_time;
     result.high_time = record->receive_time;
     result.count = 1;
+#if ROCKETNET_FIXED_POINT
+    result.first_is_nan = 0;                                    // a rocketnet_time_t is never NaN
+#else // #if ROCKETNET_FIXED_POINT
     result.first_is_nan = isnan( record->receive_time ) ? 1 : 0;
+#endif // #if ROCKETNET_FIXED_POINT
     result.first_offset = (uint8_t) offset;
     memset( result.pad, 0, sizeof( result.pad ) );
 
@@ -930,6 +978,17 @@ static inline void rocketnet_ack_stats_received_set_u64( struct rocketnet_ack_en
     rocketnet_ack_stats_received_set_word( endpoint, word + 1, (uint32_t) ( value >> 32 ) );
 }
 
+#if ROCKETNET_FIXED_POINT
+static inline rocketnet_time_t rocketnet_ack_stats_received_time( const struct rocketnet_ack_endpoint_t * endpoint, int word )
+{
+    return ROCKETNET_TIME_FROM_RAW( (int64_t) rocketnet_ack_stats_received_u64( endpoint, word ) );
+}
+
+static inline void rocketnet_ack_stats_received_set_time( struct rocketnet_ack_endpoint_t * endpoint, int word, rocketnet_time_t value )
+{
+    rocketnet_ack_stats_received_set_u64( endpoint, word, (uint64_t) ROCKETNET_TIME_RAW( value ) );
+}
+#else // #if ROCKETNET_FIXED_POINT
 static inline double rocketnet_ack_stats_received_double( const struct rocketnet_ack_endpoint_t * endpoint, int word )
 {
     const uint64_t bits = rocketnet_ack_stats_received_u64( endpoint, word );
@@ -944,14 +1003,20 @@ static inline void rocketnet_ack_stats_received_set_double( struct rocketnet_ack
     memcpy( &bits, &value, sizeof( bits ) );
     rocketnet_ack_stats_received_set_u64( endpoint, word, bits );
 }
+#endif // #if ROCKETNET_FIXED_POINT
 
 static rocketnet_ack_stats_received_block_t rocketnet_ack_stats_received_load(
     const struct rocketnet_ack_endpoint_t * endpoint, int word )
 {
     rocketnet_ack_stats_received_block_t result;
     result.bytes = rocketnet_ack_stats_received_u64( endpoint, word );
+#if ROCKETNET_FIXED_POINT
+    result.low_time = rocketnet_ack_stats_received_time( endpoint, word + 2 );
+    result.high_time = rocketnet_ack_stats_received_time( endpoint, word + 4 );
+#else // #if ROCKETNET_FIXED_POINT
     result.low_time = rocketnet_ack_stats_received_double( endpoint, word + 2 );
     result.high_time = rocketnet_ack_stats_received_double( endpoint, word + 4 );
+#endif // #if ROCKETNET_FIXED_POINT
     result.count = rocketnet_ack_stats_received_word( endpoint, word + 6 );
     const uint32_t flags = rocketnet_ack_stats_received_word( endpoint, word + 7 );
     result.first_is_nan = (uint8_t) ( flags & 0xFF );
@@ -965,8 +1030,13 @@ static void rocketnet_ack_stats_received_store( struct rocketnet_ack_endpoint_t 
                                                 const rocketnet_ack_stats_received_block_t & value )
 {
     rocketnet_ack_stats_received_set_u64( endpoint, word, value.bytes );
+#if ROCKETNET_FIXED_POINT
+    rocketnet_ack_stats_received_set_time( endpoint, word + 2, value.low_time );
+    rocketnet_ack_stats_received_set_time( endpoint, word + 4, value.high_time );
+#else // #if ROCKETNET_FIXED_POINT
     rocketnet_ack_stats_received_set_double( endpoint, word + 2, value.low_time );
     rocketnet_ack_stats_received_set_double( endpoint, word + 4, value.high_time );
+#endif // #if ROCKETNET_FIXED_POINT
     rocketnet_ack_stats_received_set_word( endpoint, word + 6, value.count );
     rocketnet_ack_stats_received_set_word( endpoint, word + 7, (uint32_t) value.first_is_nan | ( (uint32_t) value.first_offset << 8 ) );
 }
@@ -1193,45 +1263,79 @@ static void rocketnet_ack_stats_received_refresh( struct rocketnet_ack_endpoint_
 
     if ( aggregate.count )
     {
+#if ROCKETNET_FIXED_POINT
+        endpoint->stats_received_low_time = aggregate.low_time;
+        endpoint->stats_received_high_time = aggregate.high_time;
+#else // #if ROCKETNET_FIXED_POINT
         endpoint->stats_received_low_time = aggregate.first_is_nan ? nan( "" ) : aggregate.low_time;
         endpoint->stats_received_high_time = aggregate.first_is_nan ? nan( "" ) : aggregate.high_time;
+#endif // #if ROCKETNET_FIXED_POINT
     }
     else
     {
+#if ROCKETNET_FIXED_POINT
+        endpoint->stats_received_low_time = 0;
+        endpoint->stats_received_high_time = 0;
+#else // #if ROCKETNET_FIXED_POINT
         endpoint->stats_received_low_time = 0.0;
         endpoint->stats_received_high_time = 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
     }
 }
 
+#if ROCKETNET_FIXED_POINT
+static inline rocketnet_time_t rocketnet_ack_stats_rtt_node( const struct rocketnet_ack_endpoint_t * endpoint, int node )
+#else // #if ROCKETNET_FIXED_POINT
 static inline float rocketnet_ack_stats_rtt_node( const struct rocketnet_ack_endpoint_t * endpoint, int node )
+#endif // #if ROCKETNET_FIXED_POINT
 {
     if ( node < ROCKETNET_RTT_HISTORY_SIZE )
     {
         return endpoint->stats_rtt_min_tree[node];
     }
 
+#if ROCKETNET_FIXED_POINT
+    const rocketnet_time_t sample = endpoint->rtt_history[node - ROCKETNET_RTT_HISTORY_SIZE];
+    return sample > 0 && sample < ROCKETNET_ACK_RTT_NONE ? sample : ROCKETNET_ACK_RTT_NONE;
+#else // #if ROCKETNET_FIXED_POINT
     const float sample = endpoint->rtt_history[node - ROCKETNET_RTT_HISTORY_SIZE];
     return sample > 0.0f && sample < ROCKETNET_ACK_RTT_NONE ? sample : ROCKETNET_ACK_RTT_NONE;
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 // writes one rtt history entry and keeps the positive sum, count and the
 // min tree with it
 
 // proofs/tla/RNRttTreeLayout.tla Write: the leaf, then the walk from (index + size) >> 1 to the root, stopping where the minimum is unchanged
-static void rocketnet_ack_stats_rtt_write( struct rocketnet_ack_endpoint_t * endpoint, int index, float sample )
+#if ROCKETNET_FIXED_POINT
+using rn_rtt_sample_t = rocketnet_time_t;
+#else // #if ROCKETNET_FIXED_POINT
+using rn_rtt_sample_t = float;
+#endif // #if ROCKETNET_FIXED_POINT
+
+static void rocketnet_ack_stats_rtt_write( struct rocketnet_ack_endpoint_t * endpoint, int index, rn_rtt_sample_t sample )
 {
-    const float old_sample = endpoint->rtt_history[index];
-    if ( old_sample > 0.0f )
+    // In fixed mode at most 2048 samples below 2^52 raw sum to less than 2^63.
+    const rn_rtt_sample_t old_sample = endpoint->rtt_history[index];
+    if ( old_sample > 0 )
     {
+#if ROCKETNET_FIXED_POINT
+        endpoint->stats_rtt_sum -= ROCKETNET_TIME_RAW( old_sample );
+#else // #if ROCKETNET_FIXED_POINT
         endpoint->stats_rtt_sum -= (double) old_sample;
+#endif // #if ROCKETNET_FIXED_POINT
         endpoint->stats_rtt_count--;
     }
 
     endpoint->rtt_history[index] = sample;
 
-    if ( sample > 0.0f )
+    if ( sample > 0 )
     {
+#if ROCKETNET_FIXED_POINT
+        endpoint->stats_rtt_sum += ROCKETNET_TIME_RAW( sample );
+#else // #if ROCKETNET_FIXED_POINT
         endpoint->stats_rtt_sum += (double) sample;
+#endif // #if ROCKETNET_FIXED_POINT
         endpoint->stats_rtt_count++;
     }
 
@@ -1239,9 +1343,15 @@ static void rocketnet_ack_stats_rtt_write( struct rocketnet_ack_endpoint_t * end
 
     for ( int node = ( index + ROCKETNET_RTT_HISTORY_SIZE ) >> 1; node >= 1; node >>= 1 )
     {
+#if ROCKETNET_FIXED_POINT
+        const rocketnet_time_t left = rocketnet_ack_stats_rtt_node( endpoint, 2 * node );
+        const rocketnet_time_t right = rocketnet_ack_stats_rtt_node( endpoint, 2 * node + 1 );
+        const rocketnet_time_t minimum = left < right ? left : right;
+#else // #if ROCKETNET_FIXED_POINT
         const float left = rocketnet_ack_stats_rtt_node( endpoint, 2 * node );
         const float right = rocketnet_ack_stats_rtt_node( endpoint, 2 * node + 1 );
         const float minimum = left < right ? left : right;
+#endif // #if ROCKETNET_FIXED_POINT
         if ( endpoint->stats_rtt_min_tree[node] == minimum )
         {
             break;
@@ -1258,27 +1368,55 @@ static void rocketnet_ack_stats_rtt_write( struct rocketnet_ack_endpoint_t * end
 
 static void rocketnet_ack_stats_publish_rtt( struct rocketnet_ack_endpoint_t * endpoint )
 {
+#if ROCKETNET_FIXED_POINT
+    const rocketnet_time_t root = endpoint->stats_rtt_min_tree[1];
+    const rocketnet_time_t min_rtt = root < ROCKETNET_ACK_RTT_NONE ? root : 0;
+#else // #if ROCKETNET_FIXED_POINT
     const float root = endpoint->stats_rtt_min_tree[1];
     const float min_rtt = root < ROCKETNET_ACK_RTT_NONE ? root : 0.0f;
+#endif // #if ROCKETNET_FIXED_POINT
     endpoint->rtt = min_rtt;
+#if ROCKETNET_FIXED_POINT
+    // the mean excess over the minimum, rounded down: the same integer the
+    // recompute (rocketnet_ack_stats_history_compute) makes summing sample - min
+    const int64_t count = (int64_t) endpoint->stats_rtt_count;
+    endpoint->jitter = count > 0 ? ROCKETNET_TIME_FROM_RAW( ( endpoint->stats_rtt_sum - count * ROCKETNET_TIME_RAW( min_rtt ) ) / count ) : 0;
+#else // #if ROCKETNET_FIXED_POINT
     endpoint->jitter = endpoint->stats_rtt_count > 0 ? (float) ( ( endpoint->stats_rtt_sum - (double) endpoint->stats_rtt_count * (double) min_rtt ) / (double) endpoint->stats_rtt_count ) : 0.0f;
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 static void rocketnet_ack_stats_publish_sent( struct rocketnet_ack_endpoint_t * endpoint )
 {
+#if ROCKETNET_FIXED_POINT
+    endpoint->packet_loss_q16 = rocketnet_fixed_ratio( (uint64_t) endpoint->stats_eligible_unacked * 100, endpoint->stats_eligible_count );
+#else // #if ROCKETNET_FIXED_POINT
     endpoint->packet_loss = endpoint->stats_eligible_count > 0 ? ( (float) endpoint->stats_eligible_unacked ) / ( (float) endpoint->stats_eligible_count ) * 100.0f : 0.0f;
+#endif // #if ROCKETNET_FIXED_POINT
 
-    const double sent_span = endpoint->stats_sent_high_time - endpoint->stats_sent_low_time;
+    const rocketnet_time_t sent_span = endpoint->stats_sent_high_time - endpoint->stats_sent_low_time;
+#if ROCKETNET_FIXED_POINT
+    endpoint->bandwidth_sent_kbps_q16 = endpoint->stats_sent_count > 0 ? rocketnet_kbps_fixed( endpoint->stats_sent_bytes, sent_span ) : 0;
+#else // #if ROCKETNET_FIXED_POINT
     endpoint->bandwidth_sent_kbps = ( endpoint->stats_sent_count > 0 && sent_span > 0.0 ) ? (float) ( ( (double) endpoint->stats_sent_bytes ) / sent_span * 8.0 / 1000.0 ) : 0.0f;
+#endif // #if ROCKETNET_FIXED_POINT
 
-    const double acked_span = endpoint->stats_acked_high_time - endpoint->stats_acked_low_time;
+    const rocketnet_time_t acked_span = endpoint->stats_acked_high_time - endpoint->stats_acked_low_time;
+#if ROCKETNET_FIXED_POINT
+    endpoint->bandwidth_acked_kbps_q16 = endpoint->stats_acked_count > 0 ? rocketnet_kbps_fixed( endpoint->stats_acked_bytes, acked_span ) : 0;
+#else // #if ROCKETNET_FIXED_POINT
     endpoint->bandwidth_acked_kbps = ( endpoint->stats_acked_count > 0 && acked_span > 0.0 ) ? (float) ( ( (double) endpoint->stats_acked_bytes ) / acked_span * 8.0 / 1000.0 ) : 0.0f;
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 static void rocketnet_ack_stats_publish_received( struct rocketnet_ack_endpoint_t * endpoint )
 {
-    const double received_span = endpoint->stats_received_high_time - endpoint->stats_received_low_time;
+    const rocketnet_time_t received_span = endpoint->stats_received_high_time - endpoint->stats_received_low_time;
+#if ROCKETNET_FIXED_POINT
+    endpoint->bandwidth_received_kbps_q16 = endpoint->stats_received_count > 0 ? rocketnet_kbps_fixed( endpoint->stats_received_bytes, received_span ) : 0;
+#else // #if ROCKETNET_FIXED_POINT
     endpoint->bandwidth_received_kbps = ( endpoint->stats_received_count > 0 && received_span > 0.0 ) ? (float) ( ( (double) endpoint->stats_received_bytes ) / received_span * 8.0 / 1000.0 ) : 0.0f;
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 // proofs/tla/RNSentHistory.tla Send
@@ -1290,12 +1428,16 @@ static void rocketnet_ack_stats_publish_received( struct rocketnet_ack_endpoint_
 enum rocketnet_ack_sent_result_t rocketnet_ack_endpoint_record_sent_classified( struct rocketnet_ack_endpoint_t * endpoint,
                                                                                 uint64_t sequence, int wire_bytes,
                                                                                 uint64_t packet_id, int has_packet_id,
-                                                                                double time )
+                                                                                rocketnet_time_t time )
 {
     rocketnet_assert( endpoint );
     rocketnet_assert( sequence != 0 );
 
+#if ROCKETNET_FIXED_POINT
+    if ( !sequence )
+#else // #if ROCKETNET_FIXED_POINT
     if ( !sequence || !isfinite( time ) )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         return ROCKETNET_ACK_SENT_REFUSED_STALE;
     }
@@ -1383,7 +1525,7 @@ enum rocketnet_ack_sent_result_t rocketnet_ack_endpoint_record_sent_classified( 
 bool rocketnet_ack_endpoint_record_sent( struct rocketnet_ack_endpoint_t * endpoint,
                                          uint64_t sequence, int wire_bytes,
                                          uint64_t packet_id, int has_packet_id,
-                                         double time )
+                                         rocketnet_time_t time )
 {
     return rocketnet_ack_endpoint_record_sent_classified( endpoint, sequence, wire_bytes, packet_id, has_packet_id,
                                                           time ) == ROCKETNET_ACK_SENT_RECORDED;
@@ -1434,7 +1576,7 @@ void rocketnet_ack_endpoint_mark_keep_alive( struct rocketnet_ack_endpoint_t * e
 // proofs/tla/RNReceivedBlocksLayout.tla Receive: the refusal, the write, the summary step and the older-half pieces
 
 void rocketnet_ack_endpoint_record_received( struct rocketnet_ack_endpoint_t * endpoint,
-                                             uint64_t sequence, int wire_bytes, double time )
+                                             uint64_t sequence, int wire_bytes, rocketnet_time_t time )
 {
     rocketnet_assert( endpoint );
     rocketnet_assert( sequence != 0 );
@@ -1652,7 +1794,7 @@ static inline void rn_ack_prefetch_unacked( const struct rocketnet_ack_endpoint_
 
 // proofs/tla/RNAckWalkLayout.tla VisitsExact: the window clamp, the slot split at the ring end, the masked popcount and the descending walk
 static int rocketnet_ack_apply_run( struct rocketnet_ack_endpoint_t * endpoint,
-                                    uint64_t low, uint64_t high, double time,
+                                    uint64_t low, uint64_t high, rocketnet_time_t time,
                                     uint64_t * acked_packet_ids, int acked_capacity, int * acked_count,
                                     uint64_t * unknown_sequence_counter,
                                     uint64_t * batch_full_counter )
@@ -1788,6 +1930,17 @@ static int rocketnet_ack_apply_run( struct rocketnet_ack_endpoint_t * endpoint,
             // sample: the elapsed time between sending it and receiving the
             // block. An elapsed time at or past ROCKETNET_ACK_RTT_NONE
             // (a legal jump of the update clock) is no sample, as the
+#if ROCKETNET_FIXED_POINT
+            // minimum already has it, and it keeps the history's sum in range
+
+            const rocketnet_time_t sample = time - record->send_time;
+            if ( sample >= 0 && sample < ROCKETNET_ACK_RTT_NONE )
+            {
+                rocketnet_ack_stats_rtt_write( endpoint, (int) ( sequence % ROCKETNET_RTT_HISTORY_SIZE ), sample );
+                endpoint->has_rtt_sample = 1;
+            }
+#else // #if ROCKETNET_FIXED_POINT
+
             // minimum already has it: summed, it made the jitter infinite,
             // then NaN, and past float's range its conversion is undefined
 
@@ -1797,6 +1950,7 @@ static int rocketnet_ack_apply_run( struct rocketnet_ack_endpoint_t * endpoint,
                 rocketnet_ack_stats_rtt_write( endpoint, (int) ( sequence % ROCKETNET_RTT_HISTORY_SIZE ), (float) sample_ms );
                 endpoint->has_rtt_sample = 1;
             }
+#endif // #if ROCKETNET_FIXED_POINT
 
             if ( record->has_packet_id )
             {
@@ -1876,7 +2030,7 @@ static void rn_ack_reconcile( struct rocketnet_ack_endpoint_t * endpoint )
 
 static int rn_ack_apply_block( struct rocketnet_ack_endpoint_t * endpoint,
                                const struct rocketnet_ack_block_t * block,
-                               double time,
+                               rocketnet_time_t time,
                                uint64_t * acked_packet_ids, int acked_capacity, int * acked_count,
                                uint64_t * unknown_sequence_counter,
                                uint64_t * batch_full_counter )
@@ -1913,7 +2067,7 @@ static int rn_ack_apply_block( struct rocketnet_ack_endpoint_t * endpoint,
 
 int rocketnet_ack_endpoint_process_block_full( struct rocketnet_ack_endpoint_t * endpoint,
                                                const struct rocketnet_ack_block_t * block,
-                                               double time,
+                                               rocketnet_time_t time,
                                                uint64_t * acked_packet_ids, int acked_capacity, int * acked_count,
                                                uint64_t * unknown_sequence_counter,
                                                uint64_t * batch_full_counter )
@@ -1970,7 +2124,7 @@ static bool rn_ack_block_memo_matches( const struct rocketnet_ack_endpoint_t * e
 
 int rocketnet_ack_endpoint_process_block( struct rocketnet_ack_endpoint_t * endpoint,
                                           const struct rocketnet_ack_block_t * block,
-                                          double time,
+                                          rocketnet_time_t time,
                                           uint64_t * acked_packet_ids, int acked_capacity, int * acked_count,
                                           uint64_t * unknown_sequence_counter,
                                           uint64_t * batch_full_counter )
@@ -2029,11 +2183,20 @@ int rocketnet_ack_endpoint_process_block( struct rocketnet_ack_endpoint_t * endp
 // standalone history may omit the masks.
 template <typename SentRecord, typename ReceivedRecord>
 static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest_received,
+#if ROCKETNET_FIXED_POINT
+                                         const rocketnet_time_t * rtt_history, const SentRecord * sent,
+#else // #if ROCKETNET_FIXED_POINT
                                          const float * rtt_history, const SentRecord * sent,
+#endif // #if ROCKETNET_FIXED_POINT
                                          const ReceivedRecord * received,
                                          const uint64_t * sent_written, const uint64_t * received_written,
+#if ROCKETNET_FIXED_POINT
+                                         rocketnet_time_t * out_rtt, rocketnet_time_t * out_jitter, rocketnet_fixed_t * out_packet_loss,
+                                         rocketnet_fixed_t * out_sent_kbps, rocketnet_fixed_t * out_received_kbps, rocketnet_fixed_t * out_acked_kbps
+#else // #if ROCKETNET_FIXED_POINT
                                          float * out_rtt, float * out_jitter, float * out_packet_loss,
                                          float * out_sent_kbps, float * out_received_kbps, float * out_acked_kbps
+#endif // #if ROCKETNET_FIXED_POINT
 #if ROCKETNET_DEV
                                          ,
                                          const rocketnet_ack_stats_validity_t * validity = NULL
@@ -2045,10 +2208,13 @@ static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest
     // excluded from the minimum, the reference's rule, so the
     // published number stays a real round trip.
 
-    float min_rtt = 0.0f;
-
+    rn_rtt_sample_t min_rtt = 0;
     {
+#if ROCKETNET_FIXED_POINT
+        rocketnet_time_t best = ROCKETNET_ACK_RTT_NONE;
+#else // #if ROCKETNET_FIXED_POINT
         float best = 1e9f;
+#endif // #if ROCKETNET_FIXED_POINT
 
         for ( int i = 0; i < ROCKETNET_RTT_HISTORY_SIZE; i++ )
         {
@@ -2058,14 +2224,23 @@ static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest
                 continue;
             }
 #endif // #if ROCKETNET_DEV
+#if ROCKETNET_FIXED_POINT
+            const rocketnet_time_t sample = rtt_history[i];
+            if ( sample > 0 && sample < best )
+#else // #if ROCKETNET_FIXED_POINT
             const float sample = rtt_history[i];
             if ( sample > 0.0f && sample < best )
+#endif // #if ROCKETNET_FIXED_POINT
             {
                 best = sample;
             }
         }
 
+#if ROCKETNET_FIXED_POINT
+        if ( best < ROCKETNET_ACK_RTT_NONE )
+#else // #if ROCKETNET_FIXED_POINT
         if ( best < 1e9f )
+#endif // #if ROCKETNET_FIXED_POINT
         {
             min_rtt = best;
         }
@@ -2077,8 +2252,13 @@ static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest
     // ACK is not a positive RTT and must not contribute negative deviation.
 
     {
+#if ROCKETNET_FIXED_POINT
+        int64_t sum = 0;                    // exact: see rocketnet_ack_stats_rtt_write
+        int64_t count = 0;
+#else // #if ROCKETNET_FIXED_POINT
         float sum = 0.0f;
         int count = 0;
+#endif // #if ROCKETNET_FIXED_POINT
 
         for ( int i = 0; i < ROCKETNET_RTT_HISTORY_SIZE; i++ )
         {
@@ -2088,15 +2268,28 @@ static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest
                 continue;
             }
 #endif // #if ROCKETNET_DEV
+#if ROCKETNET_FIXED_POINT
+            const rocketnet_time_t sample = rtt_history[i];
+            if ( sample > 0 )
+            {
+                sum += ROCKETNET_TIME_RAW( sample - min_rtt );
+                count++;
+            }
+#else // #if ROCKETNET_FIXED_POINT
             const float sample = rtt_history[i];
             if ( sample > 0.0f )
             {
                 sum += sample - min_rtt;
                 count++;
             }
+#endif // #if ROCKETNET_FIXED_POINT
         }
 
+#if ROCKETNET_FIXED_POINT
+        *out_jitter = count > 0 ? ROCKETNET_TIME_FROM_RAW( sum / count ) : 0;     // rounded down, as the running form
+#else // #if ROCKETNET_FIXED_POINT
         *out_jitter = count > 0 ? sum / (float) count : 0.0f;
+#endif // #if ROCKETNET_FIXED_POINT
     }
 
     // packet loss and the sent/acked bandwidth, over the older half of the
@@ -2115,8 +2308,13 @@ static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest
         int num_dropped = 0;
         uint64_t bytes_sent = 0;
         uint64_t bytes_acked = 0;
+#if ROCKETNET_FIXED_POINT
+        rocketnet_time_t sent_start = 0, sent_finish = 0;
+        rocketnet_time_t acked_start = 0, acked_finish = 0;
+#else // #if ROCKETNET_FIXED_POINT
         double sent_start = 0.0, sent_finish = 0.0;
         double acked_start = 0.0, acked_finish = 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
         int have_sent_time = 0, have_acked_time = 0;
 
         for ( int i = 0; i < ROCKETNET_SENT_PACKET_BUFFER_SIZE / 2; i++ )
@@ -2204,11 +2402,19 @@ static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest
             }
         }
 
+#if ROCKETNET_FIXED_POINT
+        *out_packet_loss = rocketnet_fixed_ratio( (uint64_t) num_dropped * 100, (uint64_t) num_sent );
+
+        *out_sent_kbps = have_sent_time ? rocketnet_kbps_fixed( bytes_sent, sent_finish - sent_start ) : 0;
+
+        *out_acked_kbps = have_acked_time ? rocketnet_kbps_fixed( bytes_acked, acked_finish - acked_start ) : 0;
+#else // #if ROCKETNET_FIXED_POINT
         *out_packet_loss = num_sent > 0 ? ( (float) num_dropped ) / ( (float) num_sent ) * 100.0f : 0.0f;
 
         *out_sent_kbps = ( have_sent_time && sent_finish > sent_start ) ? (float) ( ( (double) bytes_sent ) / ( sent_finish - sent_start ) * 8.0 / 1000.0 ) : 0.0f;
 
         *out_acked_kbps = ( have_acked_time && acked_finish > acked_start ) ? (float) ( ( (double) bytes_acked ) / ( acked_finish - acked_start ) * 8.0 / 1000.0 ) : 0.0f;
+#endif // #if ROCKETNET_FIXED_POINT
     }
 
     // received bandwidth, over the older half of the received window
@@ -2222,7 +2428,11 @@ static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest
         }
 
         uint64_t bytes_received = 0;
+#if ROCKETNET_FIXED_POINT
+        rocketnet_time_t start = 0, finish = 0;
+#else // #if ROCKETNET_FIXED_POINT
         double start = 0.0, finish = 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
         int have_time = 0;
 
         for ( int i = 0; i < ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE / 2; i++ )
@@ -2270,7 +2480,11 @@ static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest
             }
         }
 
+#if ROCKETNET_FIXED_POINT
+        *out_received_kbps = have_time ? rocketnet_kbps_fixed( bytes_received, finish - start ) : 0;
+#else // #if ROCKETNET_FIXED_POINT
         *out_received_kbps = ( have_time && finish > start ) ? (float) ( ( (double) bytes_received ) / ( finish - start ) * 8.0 / 1000.0 ) : 0.0f;
+#endif // #if ROCKETNET_FIXED_POINT
     }
 }
 
@@ -2284,8 +2498,13 @@ void rocketnet_ack_stats_history_compute( const rocketnet_ack_stats_history_t * 
     rocketnet_assert( history && result );
     rocketnet_ack_compute_stats( history->highest_sent, history->highest_received,
                                  history->rtt_history, history->sent, history->received, sent_written, received_written,
+#if ROCKETNET_FIXED_POINT
+                                 &result->rtt, &result->jitter, &result->packet_loss_q16,
+                                 &result->sent_kbps_q16, &result->received_kbps_q16, &result->acked_kbps_q16, validity );
+#else // #if ROCKETNET_FIXED_POINT
                                  &result->rtt, &result->jitter, &result->packet_loss,
                                  &result->sent_kbps, &result->received_kbps, &result->acked_kbps, validity );
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 #endif // #if ROCKETNET_DEV
@@ -2296,8 +2515,13 @@ void rocketnet_ack_endpoint_update_stats( struct rocketnet_ack_endpoint_t * endp
     rocketnet_ack_compute_stats( endpoint->highest_sequence, endpoint->highest_received_sequence,
                                  endpoint->rtt_history, endpoint->sent, endpoint->received,
                                  endpoint->sent_written, endpoint->received_written,
+#if ROCKETNET_FIXED_POINT
+                                 &endpoint->rtt, &endpoint->jitter, &endpoint->packet_loss_q16,
+                                 &endpoint->bandwidth_sent_kbps_q16, &endpoint->bandwidth_received_kbps_q16, &endpoint->bandwidth_acked_kbps_q16 );
+#else // #if ROCKETNET_FIXED_POINT
                                  &endpoint->rtt, &endpoint->jitter, &endpoint->packet_loss,
                                  &endpoint->bandwidth_sent_kbps, &endpoint->bandwidth_received_kbps, &endpoint->bandwidth_acked_kbps );
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 // -----------------------------------------
@@ -2332,7 +2556,11 @@ struct rocketnet_server_acks_t * rocketnet_server_acks_create( void * context, i
         return NULL;
     }
 
+#if ROCKETNET_FIXED_POINT
+    acks = new ( acks ) rocketnet_server_acks_t();     // every field zero (value-initialized, as when the update time was a double)
+#else // #if ROCKETNET_FIXED_POINT
     acks = new ( acks ) rocketnet_server_acks_t();     // every field zero (the struct holds the update's time, a double: no memset)
+#endif // #if ROCKETNET_FIXED_POINT
 
     acks->context = context;
     acks->max_clients = max_clients;
@@ -2478,7 +2706,7 @@ bool rocketnet_server_acks_defer( struct rocketnet_server_acks_t * acks )
 // with its client and connection, as the receive loop always did
 
 static void rocketnet_server_acks_apply_inline( struct rocketnet_server_acks_t * acks, int client_index,
-                                                const struct rocketnet_ack_block_t * block, double time,
+                                                const struct rocketnet_ack_block_t * block, rocketnet_time_t time,
                                                 uint64_t connection_id, uint64_t * acked_connection_ids,
                                                 uint64_t * unknown_sequence_counter, uint64_t * batch_full_counter )
 {
@@ -2608,7 +2836,7 @@ static void rocketnet_server_acks_gather( struct rocketnet_server_acks_t * acks,
     acks->num_ranges = 0;
 }
 
-void rocketnet_server_acks_begin_receive( struct rocketnet_server_acks_t * acks, double time )
+void rocketnet_server_acks_begin_receive( struct rocketnet_server_acks_t * acks, rocketnet_time_t time )
 {
     rocketnet_assert( acks );
     rocketnet_assert( acks->phase == ROCKETNET_SERVER_ACKS_CLOSED );
@@ -2625,7 +2853,7 @@ void rocketnet_server_acks_begin_receive( struct rocketnet_server_acks_t * acks,
 }
 
 void rocketnet_server_acks_receive_block( struct rocketnet_server_acks_t * acks, int client_index,
-                                          const struct rocketnet_ack_block_t * block, double time,
+                                          const struct rocketnet_ack_block_t * block, rocketnet_time_t time,
                                           uint64_t connection_id, uint64_t * acked_connection_ids,
                                           uint64_t * unknown_sequence_counter, uint64_t * batch_full_counter )
 {

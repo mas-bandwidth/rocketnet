@@ -24,6 +24,24 @@
 #include <stddef.h>
 #include <stdbool.h>
 
+/// Select one clock for the whole build, including the application and its peers.
+/// The default retains the double-seconds API and ABI.
+
+#ifndef ROCKETNET_FIXED_POINT
+    #define ROCKETNET_FIXED_POINT 0
+#endif // #ifndef ROCKETNET_FIXED_POINT
+
+#if ROCKETNET_FIXED_POINT
+    /// Q32.32 seconds and Q48.16 rates or percentages.
+    typedef int64_t rocketnet_time_t;
+    typedef int64_t rocketnet_fixed_t;
+    #define ROCKETNET_TIME_ONE ( INT64_C( 1 ) << 32 )
+    #define ROCKETNET_FIXED_ONE ( INT64_C( 1 ) << 16 )
+#else // #if ROCKETNET_FIXED_POINT
+    typedef double rocketnet_time_t;
+    #define ROCKETNET_TIME_ONE 1.0
+#endif // #if ROCKETNET_FIXED_POINT
+
 /// Disable the harmless MSVC C4514 warning for unused inline functions.
 
 #if defined( _MSC_VER )
@@ -48,7 +66,7 @@
     /// The SDK version as text. Development builds use "dev" and 255 for each
     /// numeric component.
 
-    #define ROCKETNET_VERSION_FULL                         "v1.4.1"
+    #define ROCKETNET_VERSION_FULL                         "v1.5.0"
 
     /// The major component of the SDK version.
 
@@ -56,11 +74,11 @@
 
     /// The minor component of the SDK version.
 
-    #define ROCKETNET_VERSION_MINOR                        4
+    #define ROCKETNET_VERSION_MINOR                        5
 
     /// The patch component of the SDK version.
 
-    #define ROCKETNET_VERSION_PATCH                        1
+    #define ROCKETNET_VERSION_PATCH                        0
 
 #else // !ROCKETNET_DEV
 
@@ -139,6 +157,10 @@
 /// and server configs).
 
 #define ROCKETNET_MAX_LINK_MTUS                            8
+
+/// Maximum requested server payload ring size, in packets.
+
+#define ROCKETNET_SERVER_MAX_PAYLOAD_RING_PACKETS          32768
 
 /// Maximum application payload bytes per packet, excluding RocketNet overhead.
 /// A multiple of eight. This is the value at ROCKETNET_MAX_PACKET_BYTES, the
@@ -857,6 +879,41 @@ struct rocketnet_client_stats_t
 
     uint64_t thread_priority_refusals;
 
+#if ROCKETNET_FIXED_POINT
+    /// Round-trip time, rocketnet_time_t (Q32.32 seconds).
+
+    rocketnet_time_t rtt;
+
+    /// Round-trip jitter, rocketnet_time_t (Q32.32 seconds).
+    /// Mean excess of retained positive first-ACK RTT samples over their
+    /// minimum. Zero without positive samples; samples do not expire with time.
+
+    rocketnet_time_t jitter;
+
+    /// Outbound session packets not yet acknowledged, as a percentage of
+    /// eligible retained sends, rocketnet_fixed_t (Q48.16). Excludes the newest
+    /// half-window of sequences; zero without eligible sends. Delayed or lost
+    /// ACKs affect this estimate. The window advances with sent sequences, not
+    /// elapsed time.
+
+    rocketnet_fixed_t packet_loss_percent_q16;
+
+    /// Packets per second sent, rocketnet_fixed_t (Q48.16).
+
+    rocketnet_fixed_t packets_sent_per_second_q16;
+
+    /// Packets per second received, rocketnet_fixed_t (Q48.16).
+
+    rocketnet_fixed_t packets_received_per_second_q16;
+
+    /// Kilobits per second sent, rocketnet_fixed_t (Q48.16).
+
+    rocketnet_fixed_t bandwidth_sent_kbps_q16;
+
+    /// Kilobits per second received, rocketnet_fixed_t (Q48.16).
+
+    rocketnet_fixed_t bandwidth_received_kbps_q16;
+#else // #if ROCKETNET_FIXED_POINT
     /// Round-trip time in milliseconds.
 
     double rtt_ms;
@@ -889,6 +946,7 @@ struct rocketnet_client_stats_t
     /// Kilobits per second received.
 
     double bandwidth_received_kbps;
+#endif // #if ROCKETNET_FIXED_POINT
 };
 
 /// rocketnet_server_stats fills this struct for all clients.
@@ -976,6 +1034,23 @@ struct rocketnet_server_stats_t
 
     uint64_t thread_priority_refusals;
 
+#if ROCKETNET_FIXED_POINT
+    /// Packets per second sent, rocketnet_fixed_t (Q48.16).
+
+    rocketnet_fixed_t packets_sent_per_second_q16;
+
+    /// Packets per second received, rocketnet_fixed_t (Q48.16).
+
+    rocketnet_fixed_t packets_received_per_second_q16;
+
+    /// Kilobits per second sent, rocketnet_fixed_t (Q48.16).
+
+    rocketnet_fixed_t bandwidth_sent_kbps_q16;
+
+    /// Kilobits per second received, rocketnet_fixed_t (Q48.16).
+
+    rocketnet_fixed_t bandwidth_received_kbps_q16;
+#else // #if ROCKETNET_FIXED_POINT
     /// Packets per second sent.
 
     double packets_sent_per_second;
@@ -991,6 +1066,7 @@ struct rocketnet_server_stats_t
     /// Kilobits per second received.
 
     double bandwidth_received_kbps;
+#endif // #if ROCKETNET_FIXED_POINT
 };
 
 /// rocketnet_server_client_stats fills this struct for one client slot.
@@ -1016,6 +1092,31 @@ struct rocketnet_server_client_stats_t
 
     uint64_t bytes_received;
 
+#if ROCKETNET_FIXED_POINT
+    /// Round-trip time, the smallest recent sample, rocketnet_time_t (Q32.32 seconds).
+
+    rocketnet_time_t rtt;
+
+    /// Round-trip jitter, rocketnet_time_t (Q32.32 seconds).
+
+    rocketnet_time_t jitter;
+
+    /// The loss estimate, as a percentage, rocketnet_fixed_t (Q48.16).
+
+    rocketnet_fixed_t packet_loss_percent_q16;
+
+    /// Kilobits per second sent to this client, rocketnet_fixed_t (Q48.16).
+
+    rocketnet_fixed_t bandwidth_sent_kbps_q16;
+
+    /// Kilobits per second received from this client, rocketnet_fixed_t (Q48.16).
+
+    rocketnet_fixed_t bandwidth_received_kbps_q16;
+
+    /// Kilobits per second of sent packets this client acknowledged, rocketnet_fixed_t (Q48.16).
+
+    rocketnet_fixed_t bandwidth_acked_kbps_q16;
+#else // #if ROCKETNET_FIXED_POINT
     /// Round-trip time in milliseconds, the smallest recent sample.
 
     double rtt_ms;
@@ -1039,6 +1140,7 @@ struct rocketnet_server_client_stats_t
     /// Kilobits per second of sent packets this client acknowledged.
 
     double bandwidth_acked_kbps;
+#endif // #if ROCKETNET_FIXED_POINT
 };
 
 /// Network conditions of one connection, for the game's own policy
@@ -1049,6 +1151,19 @@ struct rocketnet_server_client_stats_t
 
 struct rocketnet_conditions_t
 {
+#if ROCKETNET_FIXED_POINT
+    /// Time since the remote endpoint was last heard from, rocketnet_time_t (Q32.32
+    /// seconds); -ROCKETNET_TIME_ONE (-1 second) when it has not been heard from.
+
+    rocketnet_time_t since_heard;
+
+    /// Time since a reliable message was last acknowledged, counted from
+    /// the oldest waiting message's first send when that is later, rocketnet_time_t
+    /// (Q32.32 seconds); -ROCKETNET_TIME_ONE (-1 second) when no reliable
+    /// message is waiting for its acknowledgement.
+
+    rocketnet_time_t since_progress;
+#else // #if ROCKETNET_FIXED_POINT
     /// Seconds since the remote endpoint was last heard from; -1 when it has
     /// not been heard from.
 
@@ -1059,6 +1174,7 @@ struct rocketnet_conditions_t
     /// no reliable message is waiting for its acknowledgement.
 
     double seconds_since_progress;
+#endif // #if ROCKETNET_FIXED_POINT
 
     /// Reliable message pieces (a fragmented message counts once per piece)
     /// from the oldest unacknowledged to the newest numbered, acknowledged
@@ -1334,12 +1450,20 @@ ROCKETNET_EXPORT void rocketnet_log_function( rocketnet_log_function_t function,
 /// - Create runs before rocketnet_init, or init refuses its allocator: one
 ///   function NULL, live allocations, or a library already initialized with
 ///   another allocator.
+#if ROCKETNET_FIXED_POINT
+/// - Update receives a negative time (every one, not only the first), a time
+///   above 2^29 seconds, or a time below the time before it, with or without
+///   a connection. The last good time is kept, and the call logs. A negative
+///   time or one above 2^29 seconds never moves the clock; later times move it
+///   on by the caller's steps.
+#else // #if ROCKETNET_FIXED_POINT
 /// - Update receives a non-finite time, a negative time (every one, not only
 ///   the first), a time above 2^52 seconds, or a time below the time before
 ///   it, with or without a connection. The last good time is kept, and the
 ///   call logs. A negative time or one above 2^52 seconds never moves the
 ///   clock; later times move it on by the caller's
 ///   steps.
+#endif // #if ROCKETNET_FIXED_POINT
 /// - A started message stays open at update or send_packets. On the server
 ///   every open message is aborted there. On the client an in-place start is
 ///   aborted there (an unreliable message of at most
@@ -1414,14 +1538,13 @@ ROCKETNET_EXPORT void rocketnet_log_function( rocketnet_log_function_t function,
 /// sending the connection response on, the timeout alone ends it (TRANSPORT.md
 /// t11 rule 6).
 
-ROCKETNET_EXPORT double rocketnet_time( void );
+ROCKETNET_EXPORT rocketnet_time_t rocketnet_time( void );
 
-/// Sleeps for seconds. Negative, zero or NaN returns immediately. Values
-/// above 2000 sleep for 2000 seconds.
+/// Sleeps for at most 2000 seconds. Non-positive durations and NaN return immediately.
 ///
-/// @param seconds How long to sleep, in seconds.
+/// @param seconds Duration in seconds in the selected clock format.
 
-ROCKETNET_EXPORT void rocketnet_sleep( double seconds );
+ROCKETNET_EXPORT void rocketnet_sleep( rocketnet_time_t seconds );
 
 /// Loopback hub
 
@@ -1700,15 +1823,19 @@ struct rocketnet_client_config_t
 
     struct rocketnet_loopback_hub_t * loopback_hub;
 
-    /// Development builds only: the clock that stamps each receive time, in
+    /// Development and browser builds only: the clock that stamps each receive time, in
     /// seconds. NULL, the default, is the platform clock. A threaded
     /// client calls it on its network thread, a step-driven client on the
-    /// caller's thread. A production build (ROCKETNET_DEV=0) refuses a
+    /// caller's thread. A native production build (ROCKETNET_DEV=0) refuses a
     /// non-NULL value at create with ROCKETNET_STATUS_CONFIG_OUT_OF_RANGE.
 
+#if ROCKETNET_FIXED_POINT
+    rocketnet_time_t ( *time_callback )( void * context );
+#else // #if ROCKETNET_FIXED_POINT
     double ( *time_callback )( void * context );
+#endif // #if ROCKETNET_FIXED_POINT
 
-    /// Development builds only: ROCKETNET_CLIENT_STEP_DRIVEN. True runs the
+    /// Development and browser builds only: ROCKETNET_CLIENT_STEP_DRIVEN. True runs the
     /// client with no network thread: update and send_packets do its I/O on
     /// the caller's thread, so over the loopback transport a message sent in
     /// one update arrives in the next update on that thread. For
@@ -2239,6 +2366,16 @@ struct rocketnet_server_config_t
     /// Set by ROCKETNET_SERVER_LINK_MTUS with the list. Default is 1.
 
     int num_link_mtus;
+#if ROCKETNET_FIXED_POINT
+
+    /// ROCKETNET_SERVER_PAYLOAD_RING_PACKETS sets a minimum number of game
+    /// packets per flush on buffered transports. Range 0 .. 32768. Zero
+    /// keeps the default of one per configured client with a floor of 256.
+    /// Storage is reserved at create. Control batches, per-client budgets
+    /// and transports with their own staging retain their usual limits.
+
+    int payload_ring_packets;
+#endif // #if ROCKETNET_FIXED_POINT
 };
 
 /// Messages
@@ -2515,6 +2652,54 @@ static inline enum rocketnet_status_t rocketnet_connect_token_default_config( st
 /// @return ROCKETNET_STATUS_OK, or one of the failures above.
 
 ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_create_connect_token( const struct rocketnet_connect_token_config_t * config, char * connect_token );
+
+/// Decoded and authenticated fields of a connect token returned by
+/// rocketnet_verify_connect_token.
+
+struct rocketnet_verified_connect_token_t
+{
+    uint32_t version;
+    uint64_t protocol_id;
+    uint64_t create_timestamp;
+    uint64_t expire_timestamp;
+    int32_t timeout_seconds;
+    uint64_t client_id;
+    uint8_t user_data[ROCKETNET_CONNECT_TOKEN_USER_DATA_BYTES];
+    uint8_t address_flags;
+    uint8_t has_ipv4;
+    uint8_t has_ipv6;
+};
+
+/// Decodes, validates, and authenticates a base64 connect token against
+/// server_key, filling out on success. Checks exact base64 length, wire
+/// version, zero pad bytes, server key id, AEAD seal, matching session keys,
+/// and address flags. Reads no clock, opens no socket, and allocates nothing.
+/// On failure a non-NULL output is cleared. The caller checks expiry and protocol ID.
+///
+/// @param connect_token NUL-terminated base64 connect token string.
+/// @param server_key ROCKETNET_SERVER_KEY_BYTES server key.
+/// @param out Receives the verified fields on ROCKETNET_STATUS_OK.
+/// @return ROCKETNET_STATUS_OK, ROCKETNET_STATUS_INVALID_ARGUMENT, or
+/// ROCKETNET_STATUS_INVALID_CONNECT_TOKEN.
+
+ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_verify_connect_token( const char * connect_token,
+                                                                         const uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES],
+                                                                         struct rocketnet_verified_connect_token_t * out );
+
+#if ROCKETNET_DEV
+
+/// Test-only network lookup seam (development builds only). Setting a non-NULL
+/// table replaces the IPv6 availability probe so socket-free unit tests open no
+/// OS sockets; NULL restores the default probe.
+
+struct rocketnet_network_lookups_t
+{
+    bool ( *ipv6_available )( void );
+};
+
+ROCKETNET_EXPORT void rocketnet_set_network_lookups_for_testing( const struct rocketnet_network_lookups_t * lookups );
+
+#endif // #if ROCKETNET_DEV
 
 /// Message sizing
 
@@ -2871,6 +3056,15 @@ ROCKETNET_EXPORT void rocketnet_client_destroy( struct rocketnet_client_t * clie
 /// thread-safe; the caller owns the client one thread at a time.
 ///
 /// @param client The client. NULL counts as API misuse and does nothing.
+#if ROCKETNET_FIXED_POINT
+/// @param time The game clock, a rocketnet_time_t (Q32.32 seconds), the same clock on
+/// every call, non-negative and at most 2^29 seconds (about 17 years). A
+/// negative time (every one, not only the first), a time above 2^29 seconds,
+/// or a time below the time before it is clamped to the last good time and
+/// counted as API misuse. A negative time or one above 2^29 seconds never
+/// moves the clock: the first valid time starts it. The time the library runs
+/// on saturates at 2^30 seconds, so no deadline sum overflows.
+#else // #if ROCKETNET_FIXED_POINT
 /// @param time The game clock in seconds, the same clock on every call,
 /// finite, non-negative and at most 2^52 seconds (about 143 million years).
 /// A time that is not finite, a negative time (every one, not only the
@@ -2878,8 +3072,9 @@ ROCKETNET_EXPORT void rocketnet_client_destroy( struct rocketnet_client_t * clie
 /// clamped to the last good time and counted as API misuse. A negative time
 /// or one above 2^52 seconds never moves the clock: the first valid time
 /// starts it.
+#endif // #if ROCKETNET_FIXED_POINT
 
-ROCKETNET_EXPORT void rocketnet_client_update( struct rocketnet_client_t * client, double time );
+ROCKETNET_EXPORT void rocketnet_client_update( struct rocketnet_client_t * client, rocketnet_time_t time );
 
 /// Sends queued messages in packets, subject to the send budget.
 ///
@@ -3468,6 +3663,15 @@ ROCKETNET_EXPORT void rocketnet_server_destroy( struct rocketnet_server_t * serv
 /// thread-safe; the caller owns the server one thread at a time.
 ///
 /// @param server The server. NULL counts as API misuse and does nothing.
+#if ROCKETNET_FIXED_POINT
+/// @param time The game clock, a rocketnet_time_t (Q32.32 seconds), the same clock on
+/// every call, non-negative and at most 2^29 seconds (about 17 years). A
+/// negative time (every one, not only the first), a time above 2^29 seconds,
+/// or a time below the time before it is clamped to the last good time and
+/// counted as API misuse. A negative time or one above 2^29 seconds never
+/// moves the clock: the first valid time starts it. The time the library runs
+/// on saturates at 2^30 seconds, so no deadline sum overflows.
+#else // #if ROCKETNET_FIXED_POINT
 /// @param time The game clock in seconds, the same clock on every call,
 /// finite, non-negative and at most 2^52 seconds (about 143 million years).
 /// A time that is not finite, a negative time (every one, not only the
@@ -3475,8 +3679,9 @@ ROCKETNET_EXPORT void rocketnet_server_destroy( struct rocketnet_server_t * serv
 /// clamped to the last good time and counted as API misuse. A negative time
 /// or one above 2^52 seconds never moves the clock: the first valid time
 /// starts it.
+#endif // #if ROCKETNET_FIXED_POINT
 
-ROCKETNET_EXPORT void rocketnet_server_update( struct rocketnet_server_t * server, double time );
+ROCKETNET_EXPORT void rocketnet_server_update( struct rocketnet_server_t * server, rocketnet_time_t time );
 
 /// By default a server is updated by one call, rocketnet_server_update, on
 /// one thread, and needs nothing below.
@@ -3519,7 +3724,7 @@ ROCKETNET_EXPORT void rocketnet_server_update( struct rocketnet_server_t * serve
 /// @param server The server. NULL counts as API misuse and does nothing.
 /// @param time As rocketnet_server_update's.
 
-ROCKETNET_EXPORT void rocketnet_server_update_receive( struct rocketnet_server_t * server, double time );
+ROCKETNET_EXPORT void rocketnet_server_update_receive( struct rocketnet_server_t * server, rocketnet_time_t time );
 
 /// Applies one client's received acknowledgements. See
 /// rocketnet_server_update_receive.

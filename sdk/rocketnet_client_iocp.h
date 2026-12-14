@@ -39,6 +39,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_CLIENT_IOCP_H
 #define ROCKETNET_SDK_ROCKETNET_CLIENT_IOCP_H
 
+#include "rocketnet_time.h"
 #include "rocketnet_internal.h"
 #include "rocketnet_address.h"
 #include "rocketnet_wire.h"
@@ -61,7 +62,7 @@ struct rocketnet_client_transport_io_operations_t;
 // ROCKETNET_CLIENT_IOCP_DRAIN_SECONDS leaks its buffers rather than free
 // memory the kernel may still write
 #define ROCKETNET_CLIENT_IOCP_DRAIN_WAITS                                   10
-#define ROCKETNET_CLIENT_IOCP_DRAIN_SECONDS                                1.0
+#define ROCKETNET_CLIENT_IOCP_DRAIN_SECONDS                                ROCKETNET_TIME_SECONDS( 1 )
 
 enum rocketnet_client_iocp_completion_kind_t
 {
@@ -92,7 +93,7 @@ struct rocketnet_client_iocp_completion_t
 struct rocketnet_client_iocp_port_t
 {
     bool ( *post_receive )( void * context, int receive, uint8_t * buffer, int buffer_bytes );
-    int ( *dequeue )( void * context, rocketnet_client_iocp_completion_t * completions, int max_completions, double timeout_seconds );
+    int ( *dequeue )( void * context, rocketnet_client_iocp_completion_t * completions, int max_completions, rocketnet_time_t timeout_seconds );
     bool ( *post_wake )( void * context );
     void ( *close )( void * context );
 };
@@ -148,7 +149,7 @@ int rocketnet_client_iocp_receive_batch( rocketnet_client_iocp_t * iocp, rocketn
 
 // Waits up to timeout_seconds for the wake, or (readable true) a completed
 // receive. Consumes the wake. Returns true when woken or readable.
-bool rocketnet_client_iocp_wait( rocketnet_client_iocp_t * iocp, bool readable, double timeout_seconds );
+bool rocketnet_client_iocp_wait( rocketnet_client_iocp_t * iocp, bool readable, rocketnet_time_t timeout_seconds );
 
 // Sets the level-triggered wake; any thread.
 void rocketnet_client_iocp_wake( rocketnet_client_iocp_t * iocp );
@@ -156,7 +157,7 @@ void rocketnet_client_iocp_wake( rocketnet_client_iocp_t * iocp );
 // Closes the socket and dequeues until no receive is posted, at most
 // max_waits dequeues of wait_seconds each. Returns true when drained: only
 // then may the buffers be freed.
-bool rocketnet_client_iocp_close( rocketnet_client_iocp_t * iocp, int max_waits, double wait_seconds );
+bool rocketnet_client_iocp_close( rocketnet_client_iocp_t * iocp, int max_waits, rocketnet_time_t wait_seconds );
 
 // The iocp client transport operations, the client column of the iocp row.
 #if ROCKETNET_PLATFORM == ROCKETNET_PLATFORM_WINDOWS

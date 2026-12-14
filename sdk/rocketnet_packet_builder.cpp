@@ -681,14 +681,14 @@ int rn_packet_builder_write( struct rn_packet_builder_t * builder, struct rn_pac
     return (int) builder->packets;
 }
 
-static double rn_builder_refused_resend( const struct rn_window_ack_t * ack )
+static rocketnet_time_t rn_builder_refused_resend( const struct rn_window_ack_t * ack )
 {
     // a refused resend's send time: a second due-now sentinel, below the one
     // rn_window_ack_packet_failed writes (-(resend_delay_max + 1)), so the number
     // is due now like any failed send (rn_send_number_unsent_due) and still known
     // to have gone out before. Neither sentinel is a real send time.
 
-    return -( ack->resend_delay_max + 2.0 );
+    return -( ack->resend_delay_max + ROCKETNET_TIME_SECONDS( 2 ) );
 }
 
 static bool rn_builder_sent_before( const struct rn_packet_builder_t * builder, uint64_t number )
@@ -696,16 +696,20 @@ static bool rn_builder_sent_before( const struct rn_packet_builder_t * builder, 
     // a number that went out before: a real send time, or a refused resend
 
     const rn_region_t * region = builder->region;
-    const double last_send = region->send_numbers[(uint32_t) ( number & ( region->window - 1 ) )].last_send;
+    const rocketnet_time_t last_send = region->send_numbers[(uint32_t) ( number & ( region->window - 1 ) )].last_send;
+#if ROCKETNET_FIXED_POINT
+    if ( last_send >= 0 )
+#else // #if ROCKETNET_FIXED_POINT
     if ( last_send >= 0.0 )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         return true;
     }
 
-    return !rn_send_number_never_sent( last_send ) && last_send < -( builder->ack->resend_delay_max + 1.5 );
+    return !rn_send_number_never_sent( last_send ) && last_send < -( builder->ack->resend_delay_max + ROCKETNET_TIME_MS( 1500 ) );
 }
 
-void rn_packet_builder_commit( struct rn_packet_builder_t * builder, int packet_index, uint64_t packet_id, double now )
+void rn_packet_builder_commit( struct rn_packet_builder_t * builder, int packet_index, uint64_t packet_id, rocketnet_time_t now )
 {
     if ( !builder || packet_index < 0 || packet_index >= (int) builder->packets || !builder->ack )
     {
@@ -736,7 +740,7 @@ void rn_packet_builder_commit( struct rn_packet_builder_t * builder, int packet_
     rn_window_ack_commit_packet( builder->ack, packet_id, numbers, count, now );
 }
 
-void rn_packet_builder_packet_failed( struct rn_packet_builder_t * builder, int packet_index, double now )
+void rn_packet_builder_packet_failed( struct rn_packet_builder_t * builder, int packet_index, rocketnet_time_t now )
 {
     if ( !builder || packet_index < 0 || packet_index >= (int) builder->packets || !builder->ack )
     {

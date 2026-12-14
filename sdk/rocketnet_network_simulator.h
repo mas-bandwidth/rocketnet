@@ -8,6 +8,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_NETWORK_SIMULATOR_H
 #define ROCKETNET_SDK_ROCKETNET_NETWORK_SIMULATOR_H
 
+#include "rocketnet_time.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include "rocketnet_address.h"
@@ -38,14 +39,24 @@ struct rocketnet_network_simulator_t * rocketnet_network_simulator_create( void 
 
 void rocketnet_network_simulator_destroy( struct rocketnet_network_simulator_t * simulator );
 
+#if ROCKETNET_FIXED_POINT
+// configuration, adjustable at any time. latency and jitter are rocketnet_time_t;
+// loss and duplicate are percentages 0 to 100 in rocketnet_fixed_t (Q48.16).
+#else // #if ROCKETNET_FIXED_POINT
 // configuration, adjustable at any time. latency and jitter in seconds;
 // loss and duplicate as percentages 0..100.
+#endif // #if ROCKETNET_FIXED_POINT
 
 void rocketnet_network_simulator_config( struct rocketnet_network_simulator_t * simulator,
-                                         double latency,
-                                         double jitter,
+                                         rocketnet_time_t latency,
+                                         rocketnet_time_t jitter,
+#if ROCKETNET_FIXED_POINT
+                                         rocketnet_fixed_t packet_loss_percent_q16,
+                                         rocketnet_fixed_t duplicate_percent_q16 );
+#else // #if ROCKETNET_FIXED_POINT
                                          float packet_loss_percent,
                                          float duplicate_percent );
+#endif // #if ROCKETNET_FIXED_POINT
 
 // Deterministic loss and reorder patterns, adjustable at any time.
 // drop_every_nth: 0 = disabled, 2..1000000 = drop every Nth send on this link.
@@ -75,7 +86,7 @@ void rocketnet_network_simulator_send( struct rocketnet_network_simulator_t * si
                                        const struct rocketnet_address_t * to,
                                        const uint8_t * packet_data,
                                        int packet_bytes,
-                                       double current_time );
+                                       rocketnet_time_t current_time );
 
 // Delivers a prepared list of packets in the order given: receive() returns
 // packet_data[0] first, then packet_data[1], and so on. Loss, latency, jitter
@@ -93,7 +104,7 @@ int rocketnet_network_simulator_deliver_packets( struct rocketnet_network_simula
                                                  const uint8_t * const * packet_data,
                                                  const int * packet_bytes,
                                                  int packet_count,
-                                                 double delivery_time );
+                                                 rocketnet_time_t delivery_time );
 
 // Receives the next packet due for this destination at this time, removing
 // it from the wire. Returns the packet size, or 0 when nothing is due.
@@ -101,7 +112,7 @@ int rocketnet_network_simulator_deliver_packets( struct rocketnet_network_simula
 
 int rocketnet_network_simulator_receive( struct rocketnet_network_simulator_t * simulator,
                                          const struct rocketnet_address_t * to,
-                                         double current_time,
+                                         rocketnet_time_t current_time,
                                          struct rocketnet_address_t * out_from,
                                          uint8_t * out_packet );
 
@@ -109,7 +120,7 @@ int rocketnet_network_simulator_receive( struct rocketnet_network_simulator_t * 
 // transport-facing drain: it preserves simulator slot order while also
 // returning the destination the transport must send to.
 int rocketnet_network_simulator_receive_any( struct rocketnet_network_simulator_t * simulator,
-                                             double current_time,
+                                             rocketnet_time_t current_time,
                                              struct rocketnet_address_t * out_from,
                                              struct rocketnet_address_t * out_to,
                                              uint8_t * out_packet );
@@ -185,7 +196,11 @@ void rocketnet_network_simulator_test_reset_index_stats( struct rocketnet_networ
 struct rocketnet_platform_mutex_t;
 
 bool rocketnet_network_simulator_take_setting( struct rocketnet_network_simulator_t * simulator, struct rocketnet_platform_mutex_t * mutex );
+#if ROCKETNET_FIXED_POINT
+void rocketnet_network_simulator_reconfigure( struct rocketnet_network_simulator_t * simulator, struct rocketnet_platform_mutex_t * mutex, rocketnet_time_t latency, rocketnet_time_t jitter, rocketnet_fixed_t loss_percent_q16, rocketnet_fixed_t duplicate_percent_q16 );
+#else // #if ROCKETNET_FIXED_POINT
 void rocketnet_network_simulator_reconfigure( struct rocketnet_network_simulator_t * simulator, struct rocketnet_platform_mutex_t * mutex, double latency, double jitter, float loss_percent, float duplicate_percent );
+#endif // #if ROCKETNET_FIXED_POINT
 bool rocketnet_network_simulator_created_active( const struct rocketnet_network_simulator_t * simulator );
 uint64_t rocketnet_network_simulator_memory_bytes( int capacity, int reverse_window );
 bool rocketnet_network_simulator_holds_any( struct rocketnet_network_simulator_t * simulator );
@@ -200,13 +215,17 @@ uint64_t rocketnet_network_simulator_store_refused( struct rocketnet_network_sim
 
 static inline struct rocketnet_network_simulator_t * rocketnet_network_simulator_create( void *, int, uint64_t ) { return NULL; }
 static inline void rocketnet_network_simulator_destroy( struct rocketnet_network_simulator_t * ) {}
+#if ROCKETNET_FIXED_POINT
+static inline void rocketnet_network_simulator_config( struct rocketnet_network_simulator_t *, rocketnet_time_t, rocketnet_time_t, rocketnet_fixed_t, rocketnet_fixed_t ) {}
+#else // #if ROCKETNET_FIXED_POINT
 static inline void rocketnet_network_simulator_config( struct rocketnet_network_simulator_t *, double, double, float, float ) {}
+#endif // #if ROCKETNET_FIXED_POINT
 static inline bool rocketnet_network_simulator_patterns( struct rocketnet_network_simulator_t *, int, int ) { return false; }
 static inline bool rocketnet_network_simulator_patterns_active( const struct rocketnet_network_simulator_t * ) { return false; }
 static inline void rocketnet_network_simulator_flush_window( struct rocketnet_network_simulator_t * ) {}
-static inline void rocketnet_network_simulator_send( struct rocketnet_network_simulator_t *, const struct rocketnet_address_t *, const struct rocketnet_address_t *, const uint8_t *, int, double ) {}
-static inline int rocketnet_network_simulator_receive_any( struct rocketnet_network_simulator_t *, double, struct rocketnet_address_t *, struct rocketnet_address_t *, uint8_t * ) { return 0; }
-static inline int rocketnet_network_simulator_deliver_packets( struct rocketnet_network_simulator_t *, const struct rocketnet_address_t *, const struct rocketnet_address_t *, const uint8_t * const *, const int *, int, double ) { return 0; }
+static inline void rocketnet_network_simulator_send( struct rocketnet_network_simulator_t *, const struct rocketnet_address_t *, const struct rocketnet_address_t *, const uint8_t *, int, rocketnet_time_t ) {}
+static inline int rocketnet_network_simulator_receive_any( struct rocketnet_network_simulator_t *, rocketnet_time_t, struct rocketnet_address_t *, struct rocketnet_address_t *, uint8_t * ) { return 0; }
+static inline int rocketnet_network_simulator_deliver_packets( struct rocketnet_network_simulator_t *, const struct rocketnet_address_t *, const struct rocketnet_address_t *, const uint8_t * const *, const int *, int, rocketnet_time_t ) { return 0; }
 static inline bool rocketnet_network_simulator_take_setting( struct rocketnet_network_simulator_t *, struct rocketnet_platform_mutex_t * ) { return false; }
 static inline bool rocketnet_network_simulator_created_active( const struct rocketnet_network_simulator_t * ) { return false; }
 static inline uint64_t rocketnet_network_simulator_memory_bytes( int, int ) { return 0; }

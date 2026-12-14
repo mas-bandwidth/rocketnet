@@ -2083,7 +2083,7 @@ static void test_iocp_release_send_retries_while_pop_sequence_store_stalls()
     rocketnet_unit_check( send_idle );
     rocketnet_unit_check( yields == 0 );
 
-    auto * transport = rocketnet_server_transport_allocate( NULL, ROCKETNET_DEFAULT_MAX_CLIENTS );
+    auto * transport = rocketnet_server_transport_allocate( NULL, ROCKETNET_DEFAULT_MAX_CLIENTS, 0 );
     rocketnet_unit_check( transport != NULL );
     if ( !transport )
     {

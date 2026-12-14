@@ -984,7 +984,11 @@ static bool rocketnet_server_uring_ring_create( struct rocketnet_server_uring_qu
         if ( *retries == ROCKETNET_URING_SETUP_ENOMEM_RETRIES )
         {
             rocketnet_warn( "io_uring transport: queue %d: io_uring_queue_init_params failed: %s; trying again, up to %d retries %d ms apart for this server create", queue->index,
+#if ROCKETNET_FIXED_POINT
+                            rocketnet_platform_socket_error_text( -result ).text, ROCKETNET_URING_SETUP_ENOMEM_RETRIES, (int) rocketnet_time_to_ms( ROCKETNET_URING_SETUP_ENOMEM_WAIT_SECONDS ) );
+#else // #if ROCKETNET_FIXED_POINT
                             rocketnet_platform_socket_error_text( -result ).text, ROCKETNET_URING_SETUP_ENOMEM_RETRIES, (int) ( ROCKETNET_URING_SETUP_ENOMEM_WAIT_SECONDS * 1000.0 ) );
+#endif // #if ROCKETNET_FIXED_POINT
         }
         ( *retries )--;
         rocketnet_platform_sleep( ROCKETNET_URING_SETUP_ENOMEM_WAIT_SECONDS );

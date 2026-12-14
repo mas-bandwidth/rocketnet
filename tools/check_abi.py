@@ -248,9 +248,17 @@ def read_exports(path):
 
 
 def measured_lines(header, exports, compiler):
-    header_text = Path(header).read_text()
+    # The baseline covers the default ABI. Read the same branch as the
+    # compiled layout probe, retaining all platform and DEV declarations.
+    header_text = re.sub(r"^#if ROCKETNET_FIXED_POINT\n(.*?)^#endif // #if ROCKETNET_FIXED_POINT$",
+                         lambda m: m[1].partition("#else // #if ROCKETNET_FIXED_POINT")[2],
+                         Path(header).read_text(), flags=re.M | re.S)
     structs = public_structs(header_text)
     prototypes, typedefs, enums = declarations(header_text)
+    # The public clock alias is itself recorded. Compare prototypes using
+    # its underlying default type to keep the original ABI 2 records.
+    if typedefs.get("rocketnet_time_t") == {"typedef double rocketnet_time_t"}:
+        prototypes = {name: {text.replace("rocketnet_time_t", "double") for text in types} for name, types in prototypes.items()}
     found_macros = macros(header_text)
     integer_macros = sorted({name for name, kind, _ in found_macros if kind == "int"})
     string_macros = sorted({name for name, kind, _ in found_macros if kind == "string"})

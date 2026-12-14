@@ -8,7 +8,9 @@
 #include "rocketnet_packet_builder.h"
 #include "rocketnet_platform.h"
 
+#if !ROCKETNET_FIXED_POINT
 #include <math.h>
+#endif // #if !ROCKETNET_FIXED_POINT
 #include <string.h>
 
 #if ROCKETNET_DEV
@@ -509,7 +511,11 @@ static void rn_window_ack_refresh_oldest( rn_window_ack_t * ack )
     if ( send->U >= send->next )
     {
         ack->has_oldest = 0;
+#if ROCKETNET_FIXED_POINT
+        ack->oldest_first_send = 0;
+#else // #if ROCKETNET_FIXED_POINT
         ack->oldest_first_send = 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
         return;
     }
 
@@ -517,7 +523,11 @@ static void rn_window_ack_refresh_oldest( rn_window_ack_t * ack )
     if ( rn_send_number_never_sent( region->send_numbers[slot_index].last_send ) )
     {
         ack->has_oldest = 0;
+#if ROCKETNET_FIXED_POINT
+        ack->oldest_first_send = 0;
+#else // #if ROCKETNET_FIXED_POINT
         ack->oldest_first_send = 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
         return;
     }
 
@@ -525,7 +535,7 @@ static void rn_window_ack_refresh_oldest( rn_window_ack_t * ack )
     ack->oldest_first_send = region->send_first_sends[slot_index];
 }
 
-static void rn_window_ack_record_first_send( rn_window_ack_t * ack, rn_send_number_t * slot, double now )
+static void rn_window_ack_record_first_send( rn_window_ack_t * ack, rn_send_number_t * slot, rocketnet_time_t now )
 {
     rn_region_t * region = ack->region;
     region->send_first_sends[slot->number & ( region->window - 1 )] = now;
@@ -572,10 +582,17 @@ void rn_window_ack_init( rn_window_ack_t * ack, rn_window_send_t * send, rn_regi
     }
 #endif // #if ROCKETNET_DEV
 
+#if ROCKETNET_FIXED_POINT
+    ack->resend_delay_initial = rocketnet_time_from_ms( config->message_resend_delay_initial_ms );
+    ack->resend_delay_min = rocketnet_time_from_ms( config->message_resend_delay_min_ms );
+    ack->resend_delay_max = rocketnet_time_from_ms( config->message_resend_delay_max_ms );
+    ack->reliable_timeout = rocketnet_time_from_ms( config->reliable_message_timeout_ms );
+#else // #if ROCKETNET_FIXED_POINT
     ack->resend_delay_initial = (double) config->message_resend_delay_initial_ms / 1000.0;
     ack->resend_delay_min = (double) config->message_resend_delay_min_ms / 1000.0;
     ack->resend_delay_max = (double) config->message_resend_delay_max_ms / 1000.0;
     ack->reliable_timeout = (double) config->reliable_message_timeout_ms / 1000.0;
+#endif // #if ROCKETNET_FIXED_POINT
 
     ack->resend_delay = ack->resend_delay_initial;                // proofs/tla/RNResendTiming.tla Init: rto = RtoInitial
 
@@ -591,17 +608,24 @@ void rn_window_ack_init( rn_window_ack_t * ack, rn_window_send_t * send, rn_regi
 #if ROCKETNET_DEV
     for ( int c = 0; c < 2; c++ )
     {
+#if ROCKETNET_FIXED_POINT
+        ack->gaps.gap_min[c] = ROCKETNET_TIME_MAX;              // was 1e30 s: "none yet"
+        ack->gaps.gap_max[c] = 0;
+        ack->gaps.early_min[c] = ROCKETNET_TIME_MAX;
+        ack->gaps.late_max[c] = -ROCKETNET_TIME_MAX;
+#else // #if ROCKETNET_FIXED_POINT
         ack->gaps.gap_min[c] = 1.0e30;
         ack->gaps.gap_max[c] = 0.0;
         ack->gaps.early_min[c] = 1.0e30;
         ack->gaps.late_max[c] = -1.0e30;
+#endif // #if ROCKETNET_FIXED_POINT
     }
 #endif // #if ROCKETNET_DEV
 }
 
 #if ROCKETNET_DEV
 
-void rn_window_ack_gaps_update( rn_window_ack_t * ack, double now )
+void rn_window_ack_gaps_update( rn_window_ack_t * ack, rocketnet_time_t now )
 {
     rocketnet_assert( ack );
     rn_resend_gaps_t * gaps = &ack->gaps;
@@ -622,18 +646,22 @@ void rn_window_ack_gaps_update( rn_window_ack_t * ack, double now )
 
 // The measure of one resend (struct rn_resend_gaps_t): `last_send` is the
 // number's previous send, `now` this one.
-static void rn_window_ack_gaps_measure( rn_window_ack_t * ack, uint32_t slot_index, double last_send, double now )
+static void rn_window_ack_gaps_measure( rn_window_ack_t * ack, uint32_t slot_index, rocketnet_time_t last_send, rocketnet_time_t now )
 {
     rn_resend_gaps_t * gaps = &ack->gaps;
+#if ROCKETNET_FIXED_POINT
+    if ( gaps->prev_now <= 0 || gaps->update_now != now )
+#else // #if ROCKETNET_FIXED_POINT
     if ( gaps->prev_now <= 0.0 || gaps->update_now != now )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         return;                                             // no update before this one to measure against
     }
 
     const int c = rn_window_ack_slot_is_chunk( ack, slot_index ) ? 1 : 0;
-    const double gap = now - last_send;
-    const double early = gap - rn_window_ack_class_delay( ack, c == 1 );
-    const double late = gap - gaps->prev_delay[c];
+    const rocketnet_time_t gap = now - last_send;
+    const rocketnet_time_t early = gap - rn_window_ack_class_delay( ack, c == 1 );
+    const rocketnet_time_t late = gap - gaps->prev_delay[c];
     gaps->count[c]++;
     if ( gap < gaps->gap_min[c] )
     {
@@ -710,7 +738,7 @@ static void rn_window_ack_receipt_resolve( rn_window_ack_t * ack, rn_sent_packet
 // proofs/tla/RNSentMap.tla WriteAny: records the packet in the ring in send order, reclaiming the head past holes; the oldest entry is evicted only when the ring spans packets_in_flight
 // proofs/tla/RNSentRingLayout.tla Commit: the eviction tests (>= P, + total > max_refs) and the writes at pkt_tail % P and ref_tail % max_refs.
 static void rn_window_ack_commit( rn_window_ack_t * ack, uint64_t packet_id, const uint64_t * numbers, uint32_t count,
-                                  const uint32_t * serials, uint32_t receipt_count, double now )
+                                  const uint32_t * serials, uint32_t receipt_count, rocketnet_time_t now )
 {
     rocketnet_assert( ack );
     if ( ( count == 0 && receipt_count == 0 ) || packet_id == 0 )
@@ -749,7 +777,11 @@ static void rn_window_ack_commit( rn_window_ack_t * ack, uint64_t packet_id, con
         }
 
 #if ROCKETNET_DEV
+#if ROCKETNET_FIXED_POINT
+        if ( slot->last_send >= 0 )                         // a resend: not a first send, not a failed send's retry
+#else // #if ROCKETNET_FIXED_POINT
         if ( slot->last_send >= 0.0 )                       // a resend: not a first send, not a failed send's retry
+#endif // #if ROCKETNET_FIXED_POINT
         {
             rn_window_ack_gaps_measure( ack, slot_index, slot->last_send, now );
         }
@@ -831,24 +863,28 @@ static void rn_window_ack_commit( rn_window_ack_t * ack, uint64_t packet_id, con
 }
 
 // proofs/tla/RNReceipts.tla WritePacket
-void rn_window_ack_commit_packet( rn_window_ack_t * ack, uint64_t packet_id, const uint64_t * numbers, uint32_t count, double now )
+void rn_window_ack_commit_packet( rn_window_ack_t * ack, uint64_t packet_id, const uint64_t * numbers, uint32_t count, rocketnet_time_t now )
 {
     rn_window_ack_commit( ack, packet_id, numbers, count, NULL, 0, now );
 }
 
 // proofs/tla/RNSentMap.tla WriteReceipt: a receipt-only packet takes a ring entry like any write
-void rn_window_ack_commit_receipt_packet( rn_window_ack_t * ack, uint64_t packet_id, const uint32_t * serials, uint32_t count, double now )
+void rn_window_ack_commit_receipt_packet( rn_window_ack_t * ack, uint64_t packet_id, const uint32_t * serials, uint32_t count, rocketnet_time_t now )
 {
     rn_window_ack_commit( ack, packet_id, NULL, 0, serials, count, now );
 }
 
 // proofs/tla/RNResendTiming.tla Seed: the transport's measured round trip is
 // the first sample, taken only while the estimator has none of its own.
-int rn_window_ack_seed_rtt( rn_window_ack_t * ack, double rtt )
+int rn_window_ack_seed_rtt( rn_window_ack_t * ack, rocketnet_time_t rtt )
 {
     rocketnet_assert( ack );
 
+#if ROCKETNET_FIXED_POINT
+    if ( ack->has_rtt || !( rtt > 0 ) )
+#else // #if ROCKETNET_FIXED_POINT
     if ( ack->has_rtt || !( rtt > 0.0 ) )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         return 0;
     }
@@ -861,7 +897,7 @@ int rn_window_ack_seed_rtt( rn_window_ack_t * ack, double rtt )
     return 1;
 }
 
-int rn_window_ack_seed_rtt_from( rn_window_ack_t * ack, double ( *rtt )( void * transport, int client_index ), void * transport, int client_index )
+int rn_window_ack_seed_rtt_from( rn_window_ack_t * ack, rocketnet_time_t ( *rtt )( void * transport, int client_index ), void * transport, int client_index )
 {
     rocketnet_assert( ack );
     rocketnet_assert( rtt );
@@ -881,7 +917,7 @@ int rn_window_ack_seed_rtt_from( rn_window_ack_t * ack, double ( *rtt )( void * 
 // proofs/tla/RNChannelTypes.tla AckAny: one acked packet id retires that packet's reliable send.
 // proofs/tla/RNSentMap.tla Ack: an id the ring still holds marks its numbers acked and leaves a hole; an id it no longer holds is ignored.
 // proofs/tla/RNSentRingLayout.tla Ack: the entry becomes a hole and the head is reclaimed.
-int rn_window_ack_on_ack( rn_window_ack_t * ack, uint64_t packet_id, double now )
+int rn_window_ack_on_ack( rn_window_ack_t * ack, uint64_t packet_id, rocketnet_time_t now )
 {
     rocketnet_assert( ack );
 
@@ -967,7 +1003,11 @@ int rn_window_ack_on_ack( rn_window_ack_t * ack, uint64_t packet_id, double now 
 
     if ( entry->ref_count == 0 || acked > 0 )
     {
+#if ROCKETNET_FIXED_POINT
+        const rocketnet_time_t rtt = now >= entry->send_time ? ( now - entry->send_time ) : 0;
+#else // #if ROCKETNET_FIXED_POINT
         const double rtt = now >= entry->send_time ? ( now - entry->send_time ) : 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
         if ( !ack->has_rtt )
         {
             ack->srtt = rtt;
@@ -976,14 +1016,30 @@ int rn_window_ack_on_ack( rn_window_ack_t * ack, uint64_t packet_id, double now 
         }
         else if ( entry->send_time >= ack->silence_end - ack->srtt )
         {
+#if ROCKETNET_FIXED_POINT
+            // 0.95 * x + 0.05 * y as x + ( y - x ) / 20, the step rounded to
+            // nearest (half away from zero) in integers: no product overflows
+            const rocketnet_time_t diff = ack->srtt > rtt ? ack->srtt - rtt : rtt - ack->srtt;
+            ack->rttvar = ack->rttvar + rocketnet_time_scale( diff - ack->rttvar, 1, 20 );
+            ack->srtt = ack->srtt + rocketnet_time_scale( rtt - ack->srtt, 1, 20 );
+#else // #if ROCKETNET_FIXED_POINT
             const double diff = fabs( ack->srtt - rtt );
             ack->rttvar = 0.95 * ack->rttvar + 0.05 * diff;
             ack->srtt = 0.95 * ack->srtt + 0.05 * rtt;
+#endif // #if ROCKETNET_FIXED_POINT
         }
 
         // The resend delay is min(2*RTT + 4*deviation + 30 ms, configured max).
         // The first deviation is the first sample; the optional configured floor applies
+#if ROCKETNET_FIXED_POINT
+        // (standard/MESSAGES.md m9.2). The 5% step is integer, half away from zero
+        // (proofs/tla/RNRttFilter.tla FilterStep, rocketnet_time_scale by 1/20).
+        // proofs/tla/RNResendTiming.tla ResendDelay is that delay on millisecond
+        // counts; this code runs the same formula on the Q32.32 values.
+#else // #if ROCKETNET_FIXED_POINT
+
         // (standard/MESSAGES.md m9.2; proofs/tla/RNResendTiming.tla Sample).
+#endif // #if ROCKETNET_FIXED_POINT
 
         ack->resend_delay = rn_window_ack_compute_resend_delay( ack->srtt, ack->rttvar, ack->resend_delay_min, ack->resend_delay_max );
     }
@@ -1030,7 +1086,7 @@ void rn_window_ack_receipt_end_update( rn_window_ack_t * ack )
 }
 
 // proofs/tla/RNSentRingLayout.tla Sweep: the cursor clamped at pkt_head before any read.
-void rn_window_ack_receipt_sweep( rn_window_ack_t * ack, double now )
+void rn_window_ack_receipt_sweep( rn_window_ack_t * ack, rocketnet_time_t now )
 {
     rocketnet_assert( ack );
 
@@ -1090,7 +1146,7 @@ int rn_window_ack_receipts( const rn_window_ack_t * ack, rocketnet_message_recei
     return (int) available;
 }
 
-uint32_t rn_window_ack_on_acks( rn_window_ack_t * ack, const uint64_t * packet_ids, uint32_t count, double now )
+uint32_t rn_window_ack_on_acks( rn_window_ack_t * ack, const uint64_t * packet_ids, uint32_t count, rocketnet_time_t now )
 {
     rocketnet_assert( ack );
     if ( count == 0 || !packet_ids )
@@ -1104,9 +1160,13 @@ uint32_t rn_window_ack_on_acks( rn_window_ack_t * ack, const uint64_t * packet_i
     // nothing on the wire owed no ack, so a gap with nothing sent is not a silence. Like probe pacing it is
     // off when the game opted in, so an opted-in connection samples as v1.0 does
     // (proofs/tla/RNRttFilter.tla Ack, EndsSilence)
+#if ROCKETNET_FIXED_POINT
+    if ( ack->reliable_timeout <= 0 && ack->has_oldest && ack->send->U < ack->send->next )
+#else // #if ROCKETNET_FIXED_POINT
     if ( ack->reliable_timeout <= 0.0 && ack->has_oldest && ack->send->U < ack->send->next )
+#endif // #if ROCKETNET_FIXED_POINT
     {
-        const double owed = ack->has_last_ack && ack->last_ack > ack->oldest_first_send ? ack->last_ack : ack->oldest_first_send;
+        const rocketnet_time_t owed = ack->has_last_ack && ack->last_ack > ack->oldest_first_send ? ack->last_ack : ack->oldest_first_send;
         if ( now - owed >= RN_PROBE_SECONDS )
         {
             ack->silence_end = now;
@@ -1168,7 +1228,7 @@ uint32_t rn_window_ack_on_acks( rn_window_ack_t * ack, const uint64_t * packet_i
 
 // Recovers reliable numbers from a packet refused by finish_packet
 // (standard/MESSAGES.md m9.1).
-void rn_window_ack_packet_failed( rn_window_ack_t * ack, const uint64_t * numbers, uint32_t count, double now )
+void rn_window_ack_packet_failed( rn_window_ack_t * ack, const uint64_t * numbers, uint32_t count, rocketnet_time_t now )
 {
     rocketnet_assert( ack );
     (void) now;
@@ -1181,9 +1241,13 @@ void rn_window_ack_packet_failed( rn_window_ack_t * ack, const uint64_t * number
     const uint32_t W = region->window;
 
     // Negative sentinel: guarantees now >= last_send + rn_window_ack_resend_delay
+#if ROCKETNET_FIXED_POINT
+    // for all now >= 0, while marking a failed-send retry apart from a resend.
+#else // #if ROCKETNET_FIXED_POINT
     // for all now >= 0.0, while marking a failed-send retry apart from a resend.
+#endif // #if ROCKETNET_FIXED_POINT
 
-    const double due_now_sentinel = -( ack->resend_delay_max + 1.0 );
+    const rocketnet_time_t due_now_sentinel = -( ack->resend_delay_max + ROCKETNET_TIME_ONE );
 
     for ( uint32_t i = count; i > 0; i-- )
     {
@@ -1223,18 +1287,22 @@ void rn_window_ack_packet_failed( rn_window_ack_t * ack, const uint64_t * number
 // (the probe would change what the timeout measures).
 // proofs/tla/RNResendTiming.tla Probing and Held: the hold Walk honours
 // (ProbeOnlyU), released by the first Ack of a reliable number.
-bool rn_window_ack_probing( const rn_window_ack_t * ack, double now )
+bool rn_window_ack_probing( const rn_window_ack_t * ack, rocketnet_time_t now )
 {
+#if ROCKETNET_FIXED_POINT
+    if ( ack->reliable_timeout > 0 || !ack->has_oldest || ack->send->U >= ack->send->next )
+#else // #if ROCKETNET_FIXED_POINT
     if ( ack->reliable_timeout > 0.0 || !ack->has_oldest || ack->send->U >= ack->send->next )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         return false;
     }
-    const double from = ack->last_progress > ack->oldest_first_send ? ack->last_progress : ack->oldest_first_send;
+    const rocketnet_time_t from = ack->last_progress > ack->oldest_first_send ? ack->last_progress : ack->oldest_first_send;
     return now - from >= RN_PROBE_SECONDS;
 }
 
 // proofs/tla/RNResendTiming.tla Held: the hold Walk and the due test share
-bool rn_window_ack_held( const rn_window_ack_t * ack, uint64_t number, double now )
+bool rn_window_ack_held( const rn_window_ack_t * ack, uint64_t number, rocketnet_time_t now )
 {
     return number != ack->send->U && rn_window_ack_probing( ack, now );
 }
@@ -1255,7 +1323,7 @@ const rn_send_number_t * rn_window_ack_probe_slot( const rn_window_ack_t * ack, 
 // Checks the per-connection reliable timeout (standard/MESSAGES.md m9.3); off, it ends nothing and only
 // the silence timeout ends the connection (proofs/tla/RNResendTiming.tla SilenceEnd, NoEndBeforeT).
 // proofs/tla/RNReceipts.tla Disconnect: ends the connection when the oldest unacked number reaches the reliable timeout
-int rn_window_ack_check_timeout( rn_window_ack_t * ack, double now )
+int rn_window_ack_check_timeout( rn_window_ack_t * ack, rocketnet_time_t now )
 {
     rocketnet_assert( ack );
     if ( ack->error != ROCKETNET_DISCONNECT_REASON_NONE )
@@ -1271,7 +1339,11 @@ int rn_window_ack_check_timeout( rn_window_ack_t * ack, double now )
 
     rn_window_ack_refresh_oldest( ack );
 
+#if ROCKETNET_FIXED_POINT
+    if ( ack->reliable_timeout > 0 && ack->has_oldest && ( now - ack->oldest_first_send ) >= ack->reliable_timeout )
+#else // #if ROCKETNET_FIXED_POINT
     if ( ack->reliable_timeout > 0.0 && ack->has_oldest && ( now - ack->oldest_first_send ) >= ack->reliable_timeout )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         ack->error = ROCKETNET_DISCONNECT_REASON_RELIABLE_TIMED_OUT;
         return 1;

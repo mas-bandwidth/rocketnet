@@ -8,6 +8,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_LINK_MTU_H
 #define ROCKETNET_SDK_ROCKETNET_LINK_MTU_H
 
+#include "rocketnet_time.h"
 #include "rocketnet_wire.h"
 
 // The link MTU list (standard/TRANSPORT.md t2.3, t11.4, t12 rule 15): the
@@ -196,10 +197,10 @@ static inline int rocketnet_link_mtu_first_packet_bytes( const int * link_mtus, 
 // most, none while the walk waits and none once it ends. An unechoed confirm
 // is resent every CONFIRM_INTERVAL.
 
-#define ROCKETNET_LINK_MTU_PROBE_FIRST_INTERVAL_SECONDS 0.1
-#define ROCKETNET_LINK_MTU_PROBE_MAX_INTERVAL_SECONDS   1.0
+#define ROCKETNET_LINK_MTU_PROBE_FIRST_INTERVAL_SECONDS ROCKETNET_TIME_MS( 100 )
+#define ROCKETNET_LINK_MTU_PROBE_MAX_INTERVAL_SECONDS   ROCKETNET_TIME_SECONDS( 1 )
 #define ROCKETNET_LINK_MTU_PROBE_STRIKES                4
-#define ROCKETNET_LINK_MTU_CONFIRM_INTERVAL_SECONDS     1.0
+#define ROCKETNET_LINK_MTU_CONFIRM_INTERVAL_SECONDS     ROCKETNET_TIME_SECONDS( 1 )
 
 // The re-try of a ruled-out size (proofs/tla/RNPathProbe.tla ClientRetry;
 // the arithmetic in proofs/tla/RNPathProbeRetryLayout.tla). A size ruled out
@@ -223,9 +224,9 @@ static inline int rocketnet_link_mtu_first_packet_bytes( const int * link_mtus, 
 // 1200 link. The waits count re-tries to RETRY_SATURATE, the first whose gap
 // is RETRY_MAX, and no further.
 
-#define ROCKETNET_LINK_MTU_RETRY_FIRST_SECONDS          10.0
+#define ROCKETNET_LINK_MTU_RETRY_FIRST_SECONDS          ROCKETNET_TIME_SECONDS( 10 )
 #define ROCKETNET_LINK_MTU_RETRY_FLAT_COUNT             3
-#define ROCKETNET_LINK_MTU_RETRY_MAX_SECONDS            300.0
+#define ROCKETNET_LINK_MTU_RETRY_MAX_SECONDS            ROCKETNET_TIME_SECONDS( 300 )
 #define ROCKETNET_LINK_MTU_RETRY_SATURATE               8
 
 // the wait before re-try number retry (1 for the first) of a ruled-out
@@ -233,9 +234,9 @@ static inline int rocketnet_link_mtu_first_packet_bytes( const int * link_mtus, 
 // RETRY_FIRST for the first RETRY_FLAT, then twice the one before, never
 // above RETRY_MAX
 
-static inline double rocketnet_link_mtu_retry_gap_seconds( int retry )
+static inline rocketnet_time_t rocketnet_link_mtu_retry_gap_seconds( int retry )
 {
-    double gap = ROCKETNET_LINK_MTU_RETRY_FIRST_SECONDS;
+    rocketnet_time_t gap = ROCKETNET_LINK_MTU_RETRY_FIRST_SECONDS;
 #if !defined( ROCKETNET_LINK_MTU_RETRY_PLANT )
     for ( int i = ROCKETNET_LINK_MTU_RETRY_FLAT_COUNT; i < retry && gap < ROCKETNET_LINK_MTU_RETRY_MAX_SECONDS; i++ )
 #else  // #if !defined( ROCKETNET_LINK_MTU_RETRY_PLANT )
@@ -244,7 +245,11 @@ static inline double rocketnet_link_mtu_retry_gap_seconds( int retry )
     for ( int i = ROCKETNET_LINK_MTU_RETRY_FLAT_COUNT - 1; i < retry && gap < ROCKETNET_LINK_MTU_RETRY_MAX_SECONDS; i++ )
 #endif // #if !defined( ROCKETNET_LINK_MTU_RETRY_PLANT )
     {
+#if ROCKETNET_FIXED_POINT
+        gap *= 2;
+#else // #if ROCKETNET_FIXED_POINT
         gap *= 2.0;
+#endif // #if ROCKETNET_FIXED_POINT
     }
     return gap < ROCKETNET_LINK_MTU_RETRY_MAX_SECONDS ? gap : ROCKETNET_LINK_MTU_RETRY_MAX_SECONDS;
 }
@@ -258,7 +263,7 @@ static inline double rocketnet_link_mtu_retry_gap_seconds( int retry )
 // its CodeGap rocketnet_link_mtu_retry_gap_seconds; the trace check's
 // path-probe-retry layer binds them).
 
-static inline double rocketnet_link_mtu_retry_next( int * retry, double * retry_time, double current_time )
+static inline rocketnet_time_t rocketnet_link_mtu_retry_next( int * retry, rocketnet_time_t * retry_time, rocketnet_time_t current_time )
 {
     do
     {
@@ -269,7 +274,11 @@ static inline double rocketnet_link_mtu_retry_next( int * retry, double * retry_
         else if ( *retry_time + ROCKETNET_LINK_MTU_RETRY_MAX_SECONDS <= current_time )
         {
             // at the cap the gap is fixed: skip every passed slot at once
+#if ROCKETNET_FIXED_POINT
+            const int64_t passed = ( current_time - *retry_time ) / ROCKETNET_LINK_MTU_RETRY_MAX_SECONDS;   // whole gaps, rounded down
+#else // #if ROCKETNET_FIXED_POINT
             const double passed = (double) (int64_t) ( ( current_time - *retry_time ) / ROCKETNET_LINK_MTU_RETRY_MAX_SECONDS );
+#endif // #if ROCKETNET_FIXED_POINT
             *retry_time += passed * ROCKETNET_LINK_MTU_RETRY_MAX_SECONDS;
             if ( *retry_time > current_time )
             {

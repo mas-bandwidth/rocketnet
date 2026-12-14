@@ -8,6 +8,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_SERVER_PROTOCOL_H
 #define ROCKETNET_SDK_ROCKETNET_SERVER_PROTOCOL_H
 
+#include "rocketnet_time.h"
 #include <stdint.h>
 #include "rocketnet_address.h"
 #include "rocketnet_connect_token.h"
@@ -104,7 +105,11 @@ static inline int rocketnet_server_cookie_reply_source_words( int max_clients )
 struct rocketnet_server_protocol_t
 {
     uint64_t protocol_id;
+#if ROCKETNET_FIXED_POINT
+    int send_rate;                                           // keep-alives per second per client, default style: 10
+#else // #if ROCKETNET_FIXED_POINT
     double send_rate;                                       // keep-alives per second per client, default style: 10
+#endif // #if ROCKETNET_FIXED_POINT
     uint8_t packet_filter[ROCKETNET_FILTER_VALUE_BYTES];
 
     uint8_t server_key[ROCKETNET_TOKEN_SERVER_KEY_BYTES];          // secret: the key tokens for this server are sealed under (t6.6)
@@ -118,10 +123,10 @@ struct rocketnet_server_protocol_t
     int has_previous_cookie_key;
     int cookie_lifetime_seconds;                            // default 3
     int cookie_rotation_seconds;                            // default 60; 0 means no rotation
-    double cookie_key_rotation_time;                        // when the current key is next replaced
-    double previous_cookie_key_expire_time;                 // when the previous key stops being accepted
+    rocketnet_time_t cookie_key_rotation_time;                       // when the current key is next replaced
+    rocketnet_time_t previous_cookie_key_expire_time;                // when the previous key stops being accepted
 
-    double handshake_deadline_seconds;                      // default 5
+    rocketnet_time_t handshake_deadline_seconds;                     // default 5
 
     // the link MTU list (sdk/rocketnet_link_mtu.h): the packet sizes a probe
     // is answered at and a connection response may carry. 0 entries is the
@@ -238,7 +243,7 @@ int rocketnet_server_protocol_mapping_packet_bytes( const struct rocketnet_encry
 // message layer takes it as a connection's first RTT sample
 // (standard/MESSAGES.md m9.2).
 
-double rocketnet_server_protocol_client_rtt( const struct rocketnet_server_protocol_t * server, int client_index );
+rocketnet_time_t rocketnet_server_protocol_client_rtt( const struct rocketnet_server_protocol_t * server, int client_index );
 
 // Processes one connection request packet, full wire bytes including the
 // prefilter header, from this source address. current_timestamp is unix
@@ -256,7 +261,7 @@ int rocketnet_server_protocol_process_connection_request( struct rocketnet_serve
                                                           const uint8_t * packet_data,
                                                           int packet_bytes,
                                                           uint64_t current_timestamp,
-                                                          double current_time,
+                                                          rocketnet_time_t current_time,
                                                           uint8_t * response_packet,
                                                           int * response_bytes );
 
@@ -276,7 +281,7 @@ int rocketnet_server_protocol_process_packet( struct rocketnet_server_protocol_t
                                               const uint8_t * packet_data,
                                               int packet_bytes,
                                               uint64_t current_timestamp,
-                                              double current_time,
+                                              rocketnet_time_t current_time,
                                               uint8_t * response_packet,
                                               int * response_bytes,
                                               uint8_t * out_payload,
@@ -302,7 +307,7 @@ int rocketnet_server_protocol_process_received( struct rocketnet_server_protocol
                                                 const uint8_t * packet_data,
                                                 int packet_bytes,
                                                 uint64_t current_timestamp,
-                                                double current_time,
+                                                rocketnet_time_t current_time,
                                                 uint8_t * response_packet,
                                                 int * response_bytes,
                                                 uint8_t * opened,
@@ -317,7 +322,7 @@ int rocketnet_server_protocol_process_received( struct rocketnet_server_protocol
 // stall past the whole window the previous key is zeroed and cleared.
 
 void rocketnet_server_protocol_rotate_cookie_key_if_due( struct rocketnet_server_protocol_t * server,
-                                                         double current_time );
+                                                         rocketnet_time_t current_time );
 
 // The server's per-frame update: cookie key rotation and the sweep. Call once
 // per frame with the mocked or real clocks -- nothing in here reads a clock.
@@ -327,7 +332,7 @@ void rocketnet_server_protocol_rotate_cookie_key_if_due( struct rocketnet_server
 // because the decision touches the slots.
 
 void rocketnet_server_protocol_update( struct rocketnet_server_protocol_t * server,
-                                       double current_time );
+                                       rocketnet_time_t current_time );
 
 // Builds a keep-alive for a connected client at the mapping's next session
 // sequence, and stamps the send. The sealed plaintext opens with the ack
@@ -338,7 +343,7 @@ void rocketnet_server_protocol_update( struct rocketnet_server_protocol_t * serv
 
 int rocketnet_server_write_keep_alive( struct rocketnet_server_protocol_t * server,
                                        int client_index,
-                                       double current_time,
+                                       rocketnet_time_t current_time,
                                        uint8_t * out_packet );
 
 // The reference an inbound ack block's 32-bit largest is reconstructed
@@ -358,7 +363,7 @@ uint64_t rocketnet_server_protocol_highest_sent_session( struct rocketnet_server
 
 int rocketnet_server_protocol_write_ack_if_due( struct rocketnet_server_protocol_t * server,
                                                 int client_index,
-                                                double current_time,
+                                                rocketnet_time_t current_time,
                                                 uint8_t * out_packet );
 
 // The paced form, and which clock it reads turns on whether this client has
@@ -379,14 +384,14 @@ int rocketnet_server_protocol_write_ack_if_due( struct rocketnet_server_protocol
 
 int rocketnet_server_protocol_write_keep_alive_if_due( struct rocketnet_server_protocol_t * server,
                                                        int client_index,
-                                                       double current_time,
+                                                       rocketnet_time_t current_time,
                                                        uint8_t * out_packet );
 
 // Read-only preflight for the update sweep. True when the keep-alive or
 // standalone ACK writer may need a frame; the writers retain priority and
 // all packet/state changes. Also leaves a missing mapping for the transport's diagnostic.
 int rocketnet_server_protocol_maintenance_due( const struct rocketnet_server_protocol_t * server,
-                                               int client_index, double current_time );
+                                               int client_index, rocketnet_time_t current_time );
 
 // Records the same missing-mapping diagnostic as the protocol writers when
 // the transport cannot look up an address for an internally allowed -1 slot.
@@ -429,14 +434,14 @@ int rocketnet_server_protocol_seal_payload_frame( struct rocketnet_server_protoc
                                                   uint64_t packet_id,
                                                   uint8_t * wire_start,
                                                   int payload_bytes,
-                                                  double current_time );
+                                                  rocketnet_time_t current_time );
 
 #if ROCKETNET_DEV
 int rocketnet_server_protocol_write_payload( struct rocketnet_server_protocol_t * server,
                                              int client_index,
                                              const uint8_t * payload_data,
                                              int payload_bytes,
-                                             double current_time,
+                                             rocketnet_time_t current_time,
                                              uint8_t * out_packet );
 #endif // #if ROCKETNET_DEV
 

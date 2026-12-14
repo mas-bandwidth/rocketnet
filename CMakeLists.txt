@@ -5,10 +5,10 @@ cmake_minimum_required(VERSION 3.20)
 if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum supported macOS version" FORCE)
 endif()
-# CMake's VERSION holds numbers only, so it is the 1.4.1 of v1.4.1;
+# CMake's VERSION holds numbers only, so it is the 1.5.0 of v1.5.0;
 # the release label, prerelease included, is ROCKETNET_VERSION_STRING below,
 # read from sdk/rocketnet.h, and the installed package carries both.
-project(rocketnet VERSION 1.4.1 LANGUAGES C CXX)
+project(rocketnet VERSION 1.5.0 LANGUAGES C CXX)
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/sdk/rocketnet.h" ROCKETNET_VERSION_FULL_LINE
     REGEX "^ *#define ROCKETNET_VERSION_FULL +\"v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?\"$")
 list(LENGTH ROCKETNET_VERSION_FULL_LINE ROCKETNET_VERSION_FULL_COUNT)
@@ -43,9 +43,15 @@ option(ROCKETNET_USE_SYSTEM_SODIUM "Use an external libsodium instead of the pin
 option(ROCKETNET_HARDEN "Enable hardening flags for optimized builds (Release, RelWithDebInfo, MinSizeRel)" ON)
 option(ROCKETNET_BUILD_SHARED "Build the shared libraries (rocketnet_shared and rocketnet_shared_dev)" ON)
 option(ROCKETNET_BUILD_DEV_LIBRARIES "Build the build-tree development libraries (rocketnet_dev and rocketnet_shared_dev)" ON)
+option(ROCKETNET_FIXED_POINT "Use Q32.32 seconds and Q48.16 rates throughout the SDK" OFF)
+option(ROCKETNET_BUILD_BROWSER_ECHO "Build the native browser echo fixture" OFF)
+set(rocketnet_float_harnesses ${ROCKETNET_TOP_LEVEL})
+if(ROCKETNET_FIXED_POINT)
+    set(rocketnet_float_harnesses OFF)
+endif()
 option(ROCKETNET_BUILD_TESTS "Build the native tests and ABI fixtures" ${ROCKETNET_TOP_LEVEL})
-option(ROCKETNET_BUILD_EXAMPLES "Build the client/server examples" ${ROCKETNET_TOP_LEVEL})
-option(ROCKETNET_BUILD_TOOLS "Build keygen and soak tools" ${ROCKETNET_TOP_LEVEL})
+option(ROCKETNET_BUILD_EXAMPLES "Build the client/server examples" ${rocketnet_float_harnesses})
+option(ROCKETNET_BUILD_TOOLS "Build keygen and soak tools" ${rocketnet_float_harnesses})
 option(ROCKETNET_XDP "Build the Linux XDP transport and embed its BPF program" ON)
 option(ROCKETNET_IO_URING "Build the io_uring server transport against liburing when it is found (Linux)" ON)
 option(ROCKETNET_SANITIZE_ADDRESS "Build every target with AddressSanitizer" OFF)
@@ -502,6 +508,10 @@ if(TARGET rocketnet_shared_dev)
     target_compile_definitions(rocketnet_shared_dev PUBLIC ROCKETNET_SHARED PRIVATE ROCKETNET_BUILDING_DLL)
 endif()
 foreach(target IN LISTS rocketnet_static_targets rocketnet_shared_targets)
+    if(ROCKETNET_FIXED_POINT)
+        target_compile_definitions(${target} PUBLIC ROCKETNET_FIXED_POINT=1)
+        set_target_properties(${target} PROPERTIES OUTPUT_NAME "${target}_fixed" ARCHIVE_OUTPUT_NAME "${target}_fixed")
+    endif()
     add_dependencies(${target} rocketnet_xdp_header)
     set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
     target_compile_features(${target} PRIVATE cxx_std_11)
@@ -607,6 +617,10 @@ else()
         -Wshadow -Wconversion -Wsign-conversion -Wcast-qual -Wformat=2 -Wundef -Wdouble-promotion)
 endif()
 
+if(ROCKETNET_BUILD_BROWSER_ECHO)
+    add_executable(rn_echo proxy/test/echo.cpp)
+    target_link_libraries(rn_echo PRIVATE rocketnet_dev)
+endif()
 if(ROCKETNET_BUILD_EXAMPLES)
     add_executable(client tests/client_server/client.c)
     target_link_libraries(client PRIVATE rocketnet_dev)
@@ -633,7 +647,13 @@ if(ROCKETNET_BUILD_EXAMPLES)
     endif()
     add_subdirectory(examples)
 endif()
-if(ROCKETNET_BUILD_TESTS)
+if(ROCKETNET_BUILD_TESTS AND ROCKETNET_FIXED_POINT)
+    add_executable(test_fixed tests/test_fixed.cpp sdk/rocketnet_tests.cpp tests/c_caller.c)
+    target_link_libraries(test_fixed PRIVATE rocketnet_dev)
+    target_include_directories(test_fixed PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/sdk")
+    rocketnet_use_sodium(test_fixed)
+    rocketnet_warning_floor(test_fixed)
+elseif(ROCKETNET_BUILD_TESTS)
     # tests/oss-fuzz/build.sh is the one build path that does not go through this
     # file, so the -ffp-contract=off floor has to be pinned there separately:
     # this holds every $CC/$CXX compile line in it to the flag. A build target,
@@ -1610,8 +1630,8 @@ endif()
 configure_package_config_file(cmake/RocketNetConfig.cmake.in
     "${CMAKE_CURRENT_BINARY_DIR}/RocketNetConfig.cmake"
     INSTALL_DESTINATION ${ROCKETNET_PACKAGE_DIR})
-# find_package compares numbers, so the package version is 1.4.1; the label
-# v1.4.1 rides beside it as RocketNet_VERSION_STRING; the prerelease string
+# find_package compares numbers, so the package version is 1.5.0; the label
+# v1.5.0 rides beside it as RocketNet_VERSION_STRING; the prerelease string
 # is empty for this release (cmake/RocketNetConfig.cmake.in).
 write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/RocketNetConfigVersion.cmake"
     VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)

@@ -185,14 +185,14 @@ static inline int rocketnet_power_of_two_at_least( int n )
     return p;
 }
 
-// Portable and msgx buffered batch sizes (the payload ring and the control
-// batch): one packet per configured client, and never fewer than
+// Portable and msgx control batch and default payload ring sizes:
+// one packet per configured client, and never fewer than
 // ROCKETNET_SERVER_MIN_SEND_PACKETS slots. That minimum is one connection's
 // default update (packets_per_update, 256, sdk/rocketnet_internal.h): a
 // single client can send its default update in one server update. It was the
-// ring's fixed size before the ring scaled with clients. The transport's send
-// capacity is max_clients with the same 256-slot minimum, so it never passes
-// the ring.
+// ring's fixed size before the ring scaled with clients. An explicit
+// payload_ring_packets floor grows the payload ring independently of the
+// control batch and receive budget.
 #define ROCKETNET_SERVER_MIN_SEND_PACKETS                                  256
 #define ROCKETNET_SERVER_MAX_RECEIVE_PACKETS                               256
 
@@ -206,7 +206,7 @@ static inline int rocketnet_server_send_batch_packets( int max_clients )
 // configured client (16 * 1000 = 16000 at the default), bounding its work,
 // and never fewer than ROCKETNET_SERVER_MIN_RECEIVE_PACKETS_PER_UPDATE: twice
 // the send batch's minimum, so the receive budget holds twice the portable
-// send batch at every count (the twice-send rule). Every receive batch in one
+// control batch at every count (the twice-send rule). Every receive batch in one
 // update (the socket process batch, the per-update receive budget and the
 // payload batch) shares this one bound and one storage cap.
 #define ROCKETNET_SERVER_MIN_RECEIVE_PACKETS_PER_UPDATE   ( 2 * ROCKETNET_SERVER_MIN_SEND_PACKETS )
@@ -221,7 +221,7 @@ static inline int rocketnet_server_receive_packets_per_update( int max_clients )
 // (n >= 256) the budget is at least 16n >= 2n; where it is its 256 minimum the
 // budget is at least its own minimum, 512.
 ROCKETNET_STATIC_ASSERT( ROCKETNET_RECEIVE_PACKETS_PER_CLIENT >= 2,
-                         "receive budget twice send: per-update receive budget holds at least twice the portable send batch" );
+                         "receive budget twice send: per-update receive budget holds at least twice the portable control batch" );
 ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_MIN_RECEIVE_PACKETS_PER_UPDATE >= 2 * ROCKETNET_SERVER_MIN_SEND_PACKETS,
                          "receive budget twice send: the receive budget's minimum holds twice the send batch's minimum" );
 ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_MIN_RECEIVE_PACKETS_PER_UPDATE <= ROCKETNET_RECEIVE_PACKETS_PER_CLIENT * 512 &&

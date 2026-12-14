@@ -1392,12 +1392,12 @@ struct rocketnet_gso_affinity_calls_t
 
 static int rocketnet_gso_affinity_get_real( cpu_set_t * mask )
 {
-    return pthread_getaffinity_np( pthread_self(), sizeof( cpu_set_t ), mask );
+    return rocketnet_get_affinity( pthread_self(), mask );
 }
 
 static int rocketnet_gso_affinity_set_real( const cpu_set_t * mask )
 {
-    return pthread_setaffinity_np( pthread_self(), sizeof( cpu_set_t ), mask );
+    return rocketnet_set_current_affinity( mask );
 }
 
 static int rocketnet_gso_set_round_robin_real( int priority )
@@ -1611,7 +1611,11 @@ static void rocketnet_server_gso_worker( rocketnet_platform_thread_t *, void * d
         fds[1].events = POLLIN;
         fds[1].revents = 0;
 
+#if ROCKETNET_FIXED_POINT
+        poll( fds, 2, (int) rocketnet_time_to_units_wait( ROCKETNET_GSO_SEND_RETRY_SECONDS, 1000 ) );
+#else // #if ROCKETNET_FIXED_POINT
         poll( fds, 2, (int) ( ROCKETNET_GSO_SEND_RETRY_SECONDS * 1000.0 ) );
+#endif // #if ROCKETNET_FIXED_POINT
 
         if ( fds[1].revents & POLLIN )
         {
@@ -1650,7 +1654,7 @@ static void rocketnet_server_gso_abort_create( rocketnet_server_gso_t * gso )
     rocketnet_server_gso_stop( gso );
     while ( !rocketnet_server_gso_stopped( gso ) )
     {
-        rocketnet_platform_sleep( 0.001 );
+        rocketnet_platform_sleep( ROCKETNET_TIME_MS( 1 ) );
     }
     rocketnet_server_gso_destroy( gso );
 }
@@ -3203,7 +3207,7 @@ int rocketnet_server_gso_test_worker_allows_cpu0( struct rocketnet_server_gso_t 
     }
     cpu_set_t mask;
     CPU_ZERO( &mask );
-    if ( pthread_getaffinity_np( gso->queues[queue_index].thread->handle, sizeof( mask ), &mask ) != 0 )
+    if ( rocketnet_get_affinity( gso->queues[queue_index].thread->handle, &mask ) != 0 )
     {
         return -1;
     }

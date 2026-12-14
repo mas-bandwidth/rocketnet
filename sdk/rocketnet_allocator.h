@@ -8,12 +8,15 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_ALLOCATOR_H
 #define ROCKETNET_SDK_ROCKETNET_ALLOCATOR_H
 
+#include "rocketnet_time.h"
 #include "rocketnet_internal.h"
 #include "rocketnet_counters.h"
 
 #include <stdint.h>
 #include <stddef.h>
+#if !ROCKETNET_FIXED_POINT
 #include <float.h>
+#endif // #if !ROCKETNET_FIXED_POINT
 
 // Layer 1 of the message layer: the region (proofs/tla/RNConnectionMemory.tla, sized per docs/LOAD.md Table 3).
 //
@@ -81,24 +84,40 @@ struct rn_send_number_t                 // 32 bytes: the sender's per-number tab
 {
     uint64_t number;                    // the message number, reconstructed u64
     uint64_t ring_start;                // absolute ring position of this fragment
+#if ROCKETNET_FIXED_POINT
+    rocketnet_time_t last_send;                  // RN_SEND_NUMBER_NEVER_SENT: never sent; else the last send time (>= 0), or a negative failed-send sentinel
+#else // #if ROCKETNET_FIXED_POINT
     double last_send;                   // RN_SEND_NUMBER_NEVER_SENT: never sent; else the last send time (>= 0.0), or a negative failed-send sentinel
+#endif // #if ROCKETNET_FIXED_POINT
     uint32_t descriptor;                // the send descriptor, or RN_DESCRIPTOR_NONE
     uint16_t fragment;                  // index within its block
     uint8_t acked;
 };
 
+#if ROCKETNET_FIXED_POINT
+// A real send time is >= 0, so no real send can equal this sentinel (or a
+#else // #if ROCKETNET_FIXED_POINT
 // A real send time is >= 0.0, so no real send can equal this sentinel (or a
+#endif // #if ROCKETNET_FIXED_POINT
 // negative sentinel). Whether a number has been sent is never inferred from a
 // send time a real send can have (RNResendTiming!Due reads lastSend as a real
 // tick, 0 included).
+#if ROCKETNET_FIXED_POINT
+#define RN_SEND_NUMBER_NEVER_SENT   ( -ROCKETNET_TIME_MAX )
+#else // #if ROCKETNET_FIXED_POINT
 #define RN_SEND_NUMBER_NEVER_SENT   ( -DBL_MAX )
+#endif // #if ROCKETNET_FIXED_POINT
 
 // the number was never sent
-static inline bool rn_send_number_never_sent( double last_send ) { return last_send == RN_SEND_NUMBER_NEVER_SENT; }
+static inline bool rn_send_number_never_sent( rocketnet_time_t last_send ) { return last_send == RN_SEND_NUMBER_NEVER_SENT; }
 
 // unsent (never sent) or a failed send (negative sentinel): due now as a first
 // write, in the same class's FIFO
+#if ROCKETNET_FIXED_POINT
+static inline bool rn_send_number_unsent_due( rocketnet_time_t last_send ) { return last_send < 0; }
+#else // #if ROCKETNET_FIXED_POINT
 static inline bool rn_send_number_unsent_due( double last_send ) { return last_send < 0.0; }
+#endif // #if ROCKETNET_FIXED_POINT
 
 struct rn_receive_descriptor_t          // 32 bytes: the receiver's descriptors, indexed number % W (6.1)
 {
@@ -159,7 +178,7 @@ struct rn_send_descriptor_t             // 72 bytes: one queued or in-flight sen
 struct rn_sent_packet_t                 // 32 bytes: the sent-packet ring, P entries (6.4)
 {
     uint64_t packet_id;
-    double send_time;
+    rocketnet_time_t send_time;
     uint32_t ref_first;                 // first of this packet's references in the reference ring
     uint16_t ref_count;
     uint16_t unreliable_receipts;
@@ -421,7 +440,7 @@ struct rn_region_t
     rn_channel_send_t * channel_send;
     rn_channel_receive_t * channel_receive;
     rn_send_number_t * send_numbers;
-    double * send_first_sends;          // each number's first send time, indexed number % W like send_numbers; valid once its last_send is not RN_SEND_NUMBER_NEVER_SENT
+    rocketnet_time_t * send_first_sends;         // each number's first send time, indexed number % W like send_numbers; valid once its last_send is not RN_SEND_NUMBER_NEVER_SENT
     rn_receive_descriptor_t * receive_descriptors;
     uint64_t * received_bits;
     rn_held_entry_t * held_index;

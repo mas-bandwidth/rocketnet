@@ -90,6 +90,7 @@ export rocketnet_status_name
 export rocketnet_term
 export rocketnet_thread_priority
 export rocketnet_time
+export rocketnet_verify_connect_token
 export rocketnet_version
 prototype rocketnet_assert_function void rocketnet_assert_function(rocketnet_assert_function_t)
 prototype rocketnet_client_abort_message void rocketnet_client_abort_message(struct rocketnet_client_t*)
@@ -182,14 +183,17 @@ prototype rocketnet_server_update void rocketnet_server_update(struct rocketnet_
 prototype rocketnet_server_update_client int rocketnet_server_update_client(struct rocketnet_server_t*, int)
 prototype rocketnet_server_update_finish void rocketnet_server_update_finish(struct rocketnet_server_t*)
 prototype rocketnet_server_update_receive void rocketnet_server_update_receive(struct rocketnet_server_t*, double)
+prototype rocketnet_set_network_lookups_for_testing void rocketnet_set_network_lookups_for_testing(const struct rocketnet_network_lookups_t*)
 prototype rocketnet_sleep void rocketnet_sleep(double)
 prototype rocketnet_status_name const char*rocketnet_status_name(enum rocketnet_status_t)
 prototype rocketnet_term enum rocketnet_status_t rocketnet_term(void)
 prototype rocketnet_thread_priority void rocketnet_thread_priority(bool)
 prototype rocketnet_time double rocketnet_time(void)
+prototype rocketnet_verify_connect_token enum rocketnet_status_t rocketnet_verify_connect_token(const char*, const uint8_t[ROCKETNET_SERVER_KEY_BYTES], struct rocketnet_verified_connect_token_t*)
 prototype rocketnet_version uint32_t rocketnet_version(void)
 typedef rocketnet_assert_function_t typedef void(*rocketnet_assert_function_t)(const char*, const char*, const char*, int)
 typedef rocketnet_log_function_t typedef void(*rocketnet_log_function_t)(void*, enum rocketnet_log_level_t, const char*, size_t)
+typedef rocketnet_time_t typedef double rocketnet_time_t
 fieldtype rocketnet_client_stats_t packets_sent uint64_t
 fieldtype rocketnet_client_stats_t packets_received uint64_t
 fieldtype rocketnet_client_stats_t bytes_sent uint64_t
@@ -330,6 +334,17 @@ fieldtype rocketnet_connect_token_config_t user_data uint8_t[ROCKETNET_CONNECT_T
 fieldtype rocketnet_connect_token_config_t expire_seconds int
 fieldtype rocketnet_connect_token_config_t timeout_seconds int
 fieldtype rocketnet_connect_token_config_t unix_timestamp uint64_t
+fieldtype rocketnet_verified_connect_token_t version uint32_t
+fieldtype rocketnet_verified_connect_token_t protocol_id uint64_t
+fieldtype rocketnet_verified_connect_token_t create_timestamp uint64_t
+fieldtype rocketnet_verified_connect_token_t expire_timestamp uint64_t
+fieldtype rocketnet_verified_connect_token_t timeout_seconds int32_t
+fieldtype rocketnet_verified_connect_token_t client_id uint64_t
+fieldtype rocketnet_verified_connect_token_t user_data uint8_t[ROCKETNET_CONNECT_TOKEN_USER_DATA_BYTES]
+fieldtype rocketnet_verified_connect_token_t address_flags uint8_t
+fieldtype rocketnet_verified_connect_token_t has_ipv4 uint8_t
+fieldtype rocketnet_verified_connect_token_t has_ipv6 uint8_t
+fieldtype rocketnet_network_lookups_t ipv6_available bool(*)(void)
 fieldtype rocketnet_message_batch_t num_messages int
 fieldtype rocketnet_message_batch_t client_index int[ROCKETNET_RECEIVE_BATCH_MESSAGES]
 fieldtype rocketnet_message_batch_t channel int[ROCKETNET_RECEIVE_BATCH_MESSAGES]
@@ -486,6 +501,19 @@ field rocketnet_connect_token_config_t user_data 136 64
 field rocketnet_connect_token_config_t expire_seconds 200 4
 field rocketnet_connect_token_config_t timeout_seconds 204 4
 field rocketnet_connect_token_config_t unix_timestamp 208 8
+struct rocketnet_verified_connect_token_t 120
+field rocketnet_verified_connect_token_t version 0 4
+field rocketnet_verified_connect_token_t protocol_id 8 8
+field rocketnet_verified_connect_token_t create_timestamp 16 8
+field rocketnet_verified_connect_token_t expire_timestamp 24 8
+field rocketnet_verified_connect_token_t timeout_seconds 32 4
+field rocketnet_verified_connect_token_t client_id 40 8
+field rocketnet_verified_connect_token_t user_data 48 64
+field rocketnet_verified_connect_token_t address_flags 112 1
+field rocketnet_verified_connect_token_t has_ipv4 113 1
+field rocketnet_verified_connect_token_t has_ipv6 114 1
+struct rocketnet_network_lookups_t 8
+field rocketnet_network_lookups_t ipv6_available 0 8
 struct rocketnet_message_batch_t 1572872
 field rocketnet_message_batch_t num_messages 0 4
 field rocketnet_message_batch_t client_index 4 262144
@@ -586,6 +614,7 @@ macro ROCKETNET_CPU_0_NOT_RESERVED 2
 macro ROCKETNET_CPU_0_RESERVED 1
 macro ROCKETNET_DEFAULT_CLIENT_TO_SERVER_KBPS 1000
 macro ROCKETNET_DEFAULT_SERVER_TO_CLIENT_KBPS 10000
+macro ROCKETNET_FIXED_POINT 0
 macro ROCKETNET_FLOW_ID_BIT 9223372036854775808
 macro ROCKETNET_MASTER_KEY_BYTES 32
 macro ROCKETNET_MAX_ADDRESS_STRING_BYTES 256
@@ -602,3 +631,5 @@ macro ROCKETNET_RECEIVE_BATCH_MESSAGES 65536
 macro ROCKETNET_SEND_KBPS_UNLIMITED 2147483647
 macro ROCKETNET_SERVER_ID_MAX_BYTES 64
 macro ROCKETNET_SERVER_KEY_BYTES 32
+macro ROCKETNET_SERVER_MAX_PAYLOAD_RING_PACKETS 32768
+macro ROCKETNET_TIME_ONE 1

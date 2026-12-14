@@ -8,6 +8,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_WINDOW_ACK_H
 #define ROCKETNET_SDK_ROCKETNET_WINDOW_ACK_H
 
+#include "rocketnet_time.h"
 #include "rocketnet_window_send.h"
 #include "rocketnet_constants.h"
 
@@ -43,7 +44,7 @@
 
 // probe pacing and the RTT filter: a path with no reliable progress (or no ack while a reliable number is owed one)
 // for this long is treated as not delivering (standard/MESSAGES.md m9.2, m9.3)
-#define RN_PROBE_SECONDS 1.0
+#define RN_PROBE_SECONDS ROCKETNET_TIME_SECONDS( 1 )
 
 #if ROCKETNET_DEV
 // Present only in the unit-test library; counts actual work, not ACK calls.
@@ -70,15 +71,15 @@ rn_ack_cost_t rn_window_ack_cost_read();
 // Nothing allocates; a resend costs a class lookup and a few compares.
 struct rn_resend_gaps_t
 {
-    double update_now;              // the update rn_window_ack_gaps_update last saw
-    double update_delay[2];         // each class's delay at that update
-    double prev_now;                // the update before it (0 before the second update)
-    double prev_delay[2];           // each class's delay at the update before
+    rocketnet_time_t update_now;             // the update rn_window_ack_gaps_update last saw
+    rocketnet_time_t update_delay[2];        // each class's delay at that update
+    rocketnet_time_t prev_now;               // the update before it (0 before the second update)
+    rocketnet_time_t prev_delay[2];          // each class's delay at the update before
     uint64_t count[2];              // resends measured
-    double gap_min[2];              // smallest gap, seconds
-    double gap_max[2];              // largest gap, seconds
-    double early_min[2];            // min over resends of gap - delay at the resend (>= 0 by the rule)
-    double late_max[2];             // max over resends of gap - delay at the update before (<= one update by the rule)
+    rocketnet_time_t gap_min[2];             // smallest gap, seconds
+    rocketnet_time_t gap_max[2];             // largest gap, seconds
+    rocketnet_time_t early_min[2];           // min over resends of gap - delay at the resend (>= 0 by the rule)
+    rocketnet_time_t late_max[2];            // max over resends of gap - delay at the update before (<= one update by the rule)
 };
 
 #endif // #if ROCKETNET_DEV
@@ -88,18 +89,18 @@ struct rn_window_ack_t
     rn_window_send_t * send;        // the sender's numbering window (U, U', next)
     rn_region_t * region;           // the connection's carved region
 
-    double resend_delay_initial;             // seconds (default 2.0)
-    double resend_delay_min;                 // optional resend delay floor (0.0 means no floor)
-    double resend_delay_max;                 // seconds (default 2.0)
-    double reliable_timeout;        // seconds; 0.0 is off (the default)
-    double last_progress;           // the last update that newly acknowledged a reliable number (m9.3 probe)
-    double last_ack;                // the last update that acknowledged any message packet
-    double silence_end;             // the last ack after RN_PROBE_SECONDS owed none came (m9.2 RTT filter)
+    rocketnet_time_t resend_delay_initial;            // seconds (default 2.0)
+    rocketnet_time_t resend_delay_min;                // optional resend delay floor (0.0 means no floor)
+    rocketnet_time_t resend_delay_max;                // seconds (default 2.0)
+    rocketnet_time_t reliable_timeout;       // seconds; 0.0 is off (the default)
+    rocketnet_time_t last_progress;          // the last update that newly acknowledged a reliable number (m9.3 probe)
+    rocketnet_time_t last_ack;               // the last update that acknowledged any message packet
+    rocketnet_time_t silence_end;            // the last ack after RN_PROBE_SECONDS owed none came (m9.2 RTT filter)
     uint8_t has_last_ack;
 
-    double srtt;                    // 5% smoothed RTT
-    double rttvar;                  // deviation estimate
-    double resend_delay;                     // adaptive resend delay; retries do not back off (proofs/tla/RNResendTiming.tla)
+    rocketnet_time_t srtt;                   // 5% smoothed RTT
+    rocketnet_time_t rttvar;                 // deviation estimate
+    rocketnet_time_t resend_delay;                    // adaptive resend delay; retries do not back off (proofs/tla/RNResendTiming.tla)
     uint8_t has_rtt;                // 0 before the first valid ack sample, 1 after
     uint8_t has_oldest;             // 1 while oldest_number is tracked at U
     uint16_t pad;
@@ -134,7 +135,7 @@ struct rn_window_ack_t
     uint64_t receipt_visible_tail;  // this update's end; later send-side losses wait for the next update
 
     uint64_t oldest_number;         // message number U whose first_send is cached below
-    double oldest_first_send;       // first_send time of oldest_number
+    rocketnet_time_t oldest_first_send;      // first_send time of oldest_number
 
 #if ROCKETNET_DEV
     rn_resend_gaps_t gaps;          // test-visible resend gap record; development builds only
@@ -146,14 +147,31 @@ struct rn_window_ack_t
 // smoothed RTT moves 5% toward the ACK sample. Its resend delay is 2*srtt + 4*deviation + 30 ms,
 // bounded by the configured minimum and maximum; default minimum 0 applies
 // no floor (standard/MESSAGES.md m9.2).
-static inline double rn_window_ack_compute_resend_delay( double srtt, double rttvar, double resend_delay_min, double resend_delay_max )
+#if ROCKETNET_FIXED_POINT
+//
+// srtt and rttvar are round trips the update clock bounds only at 2^30 s, and
+// 2 * srtt + 4 * rttvar there is past what a rocketnet_time_t holds. The maximum is at
+// most 60 s (message_resend_delay_max_ms), so either term past it is the
+// maximum, before any product: srtt above max / 2 makes 2 * srtt alone exceed
+// max, and so does rttvar above max / 4. Below those, the sum is under 2 * max
+// + 30 ms, far inside a rocketnet_time_t. The minimum is never above the maximum.
+#endif // #if ROCKETNET_FIXED_POINT
+static inline rocketnet_time_t rn_window_ack_compute_resend_delay( rocketnet_time_t srtt, rocketnet_time_t rttvar, rocketnet_time_t resend_delay_min, rocketnet_time_t resend_delay_max )
 {
+#if ROCKETNET_FIXED_POINT
+    if ( srtt > resend_delay_max / 2 || rttvar > resend_delay_max / 4 )
+    {
+        return resend_delay_max;
+    }
+    const rocketnet_time_t candidate = 2 * srtt + 4 * rttvar + ROCKETNET_TIME_MS( 30 );
+#else // #if ROCKETNET_FIXED_POINT
     const double candidate = 2.0 * srtt + 4.0 * rttvar + 0.030;
+#endif // #if ROCKETNET_FIXED_POINT
     return candidate < resend_delay_min ? resend_delay_min : ( candidate > resend_delay_max ? resend_delay_max : candidate );
 }
 
 // A single-packet record waits for its adaptive resend delay on every resend.
-static inline double rn_window_ack_resend_delay( const rn_window_ack_t * ack )
+static inline rocketnet_time_t rn_window_ack_resend_delay( const rn_window_ack_t * ack )
 {
     return ack->resend_delay;
 }
@@ -165,10 +183,15 @@ static inline double rn_window_ack_resend_delay( const rn_window_ack_t * ack )
 // (ChunkCap) so the attempts rule holds for chunks under any accepted
 // resend_delay_max; at defaults the 2 s resend delay stays below the 2.5 s chunk cap.
 // The same for every resend, with no back-off.
-static inline double rn_window_ack_chunk_resend_delay( const rn_window_ack_t * ack )
+static inline rocketnet_time_t rn_window_ack_chunk_resend_delay( const rn_window_ack_t * ack )
 {
+#if ROCKETNET_FIXED_POINT
+    const rocketnet_time_t cap = ack->reliable_timeout / ROCKETNET_MESSAGE_MIN_RESEND_ATTEMPTS;    // rounded down, by a 2^-32 s unit at most
+    return ( ack->reliable_timeout <= 0 || ack->resend_delay < cap ) ? ack->resend_delay : cap;
+#else // #if ROCKETNET_FIXED_POINT
     const double cap = ack->reliable_timeout / (double) ROCKETNET_MESSAGE_MIN_RESEND_ATTEMPTS;
     return ( ack->reliable_timeout <= 0.0 || ack->resend_delay < cap ) ? ack->resend_delay : cap;
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 // Whether the number in send_numbers slot `slot_index` is a chunk of a block:
@@ -178,7 +201,7 @@ bool rn_window_ack_slot_is_chunk( const rn_window_ack_t * ack, uint32_t slot_ind
 
 // The delay of the FIFO a slot is in: rn_window_ack_chunk_resend_delay for a
 // chunk, rn_window_ack_resend_delay otherwise.
-static inline double rn_window_ack_class_delay( const rn_window_ack_t * ack, bool chunk )
+static inline rocketnet_time_t rn_window_ack_class_delay( const rn_window_ack_t * ack, bool chunk )
 {
     return chunk ? rn_window_ack_chunk_resend_delay( ack ) : rn_window_ack_resend_delay( ack );
 }
@@ -219,17 +242,17 @@ void rn_window_ack_init( rn_window_ack_t * ack, rn_window_send_t * send, rn_regi
 // sent-packet entry (counting MESSAGE_SENT_MAP_EVICTED) if the P-entry packet
 // ring or 16P-entry reference ring needs room, and inserts packet_id -> entry
 // into the 2P open-addressed sent_index.
-void rn_window_ack_commit_packet( rn_window_ack_t * ack, uint64_t packet_id, const uint64_t * numbers, uint32_t count, double now );
+void rn_window_ack_commit_packet( rn_window_ack_t * ack, uint64_t packet_id, const uint64_t * numbers, uint32_t count, rocketnet_time_t now );
 
 // RNReceipts WritePacket: commit a packet containing code-5 serials to the
 // same sent map as reliable numbers. Pure unreliable packets use count=0.
-void rn_window_ack_commit_receipt_packet( rn_window_ack_t * ack, uint64_t packet_id, const uint32_t * serials, uint32_t count, double now );
+void rn_window_ack_commit_receipt_packet( rn_window_ack_t * ack, uint64_t packet_id, const uint32_t * serials, uint32_t count, rocketnet_time_t now );
 
 // RNReceipts EmitAck/SweepLoss/TakeReceipt. Outcomes share the region's Rq
 // ring; they are listed for one update without allocating or resending.
 void rn_window_ack_receipt_begin_update( rn_window_ack_t * ack );
 void rn_window_ack_receipt_end_update( rn_window_ack_t * ack );
-void rn_window_ack_receipt_sweep( rn_window_ack_t * ack, double now );
+void rn_window_ack_receipt_sweep( rn_window_ack_t * ack, rocketnet_time_t now );
 void rn_window_ack_receipt_emit_loss( rn_window_ack_t * ack, uint32_t serial );
 // Returns the available count and copies at most capacity entries. NULL out
 // with zero capacity is a count query; invalid arguments return zero.
@@ -243,13 +266,13 @@ int rn_window_ack_receipts( const rn_window_ack_t * ack, rocketnet_message_recei
 // Does nothing and returns 0 once the estimator has a sample, or when `rtt`
 // is not positive (the transport has no measurement yet). Returns 1 when it
 // seeded.
-int rn_window_ack_seed_rtt( rn_window_ack_t * ack, double rtt );
+int rn_window_ack_seed_rtt( rn_window_ack_t * ack, rocketnet_time_t rtt );
 
 // rn_window_ack_seed_rtt with the transport's figure read through rtt( transport,
 // client_index ) only while the estimator has no sample: once it has one the
 // seed would ignore the figure, so it is not read. Returns as
 // rn_window_ack_seed_rtt.
-int rn_window_ack_seed_rtt_from( rn_window_ack_t * ack, double ( *rtt )( void * transport, int client_index ), void * transport, int client_index );
+int rn_window_ack_seed_rtt_from( rn_window_ack_t * ack, rocketnet_time_t ( *rtt )( void * transport, int client_index ), void * transport, int client_index );
 
 // Processes one acked transport sequence `packet_id` at time `now`
 // (standard/MESSAGES.md m9.1 and m9.2; proofs/tla/RNWindow.tla ReceiveAck,
@@ -263,11 +286,11 @@ int rn_window_ack_seed_rtt_from( rn_window_ack_t * ack, double ( *rtt )( void * 
 // FIFO, frees its chunk in region->store (and frees its send descriptor back to Q
 // when its last fragment is acked), advances U and U', and removes the entry
 // from sent_index. Returns 1.
-int rn_window_ack_on_ack( rn_window_ack_t * ack, uint64_t packet_id, double now );
+int rn_window_ack_on_ack( rn_window_ack_t * ack, uint64_t packet_id, rocketnet_time_t now );
 
 // Processes a batch of `count` acked transport sequence numbers at time `now`
 // (standard/MESSAGES.md m9.1). Returns the number of sent-packet entries matched.
-uint32_t rn_window_ack_on_acks( rn_window_ack_t * ack, const uint64_t * packet_ids, uint32_t count, double now );
+uint32_t rn_window_ack_on_acks( rn_window_ack_t * ack, const uint64_t * packet_ids, uint32_t count, rocketnet_time_t now );
 
 // Recovers reliable numbers from a packet that finish_packet refused
 // (standard/MESSAGES.md m9.1). The packet is not entered in the sent
@@ -278,25 +301,25 @@ uint32_t rn_window_ack_on_acks( rn_window_ack_t * ack, const uint64_t * packet_i
 // ahead of the numbers never sent (proofs/tla/RNResendTiming.tla
 // RetryPlanned). A number never sent stays never sent, with no clock, at
 // the head of its class ahead of the numbers never sent after it.
-void rn_window_ack_packet_failed( rn_window_ack_t * ack, const uint64_t * numbers, uint32_t count, double now );
+void rn_window_ack_packet_failed( rn_window_ack_t * ack, const uint64_t * numbers, uint32_t count, rocketnet_time_t now );
 
 // Checks the per-connection reliable timeout before resending (standard/MESSAGES.md
 // m9.3). If U < next and the oldest unacked number at U has
 // now - first_send >= reliable_timeout, sets ack->error to
 // ROCKETNET_DISCONNECT_REASON_RELIABLE_TIMED_OUT and returns 1. Otherwise returns
 // whether ack->error is already set.
-int rn_window_ack_check_timeout( rn_window_ack_t * ack, double now );
+int rn_window_ack_check_timeout( rn_window_ack_t * ack, rocketnet_time_t now );
 
 // Whether only U may be resent: no reliable number newly acknowledged for
 // RN_PROBE_SECONDS since the later of the last progress and U's first send (m9.3)
-bool rn_window_ack_probing( const rn_window_ack_t * ack, double now );
+bool rn_window_ack_probing( const rn_window_ack_t * ack, rocketnet_time_t now );
 
 // Whether probe pacing holds this number on the wire: every number but U
 // while probing. The one rule for both rn_ordered_walk, which skips a held
 // number, and rn_endpoint_ordered_due, which never reports one due, so no
 // frame is started for a held number (proofs/tla/RNResendTiming.tla Held,
 // DueMeansWritten).
-bool rn_window_ack_held( const rn_window_ack_t * ack, uint64_t number, double now );
+bool rn_window_ack_held( const rn_window_ack_t * ack, uint64_t number, rocketnet_time_t now );
 
 // U's send_numbers slot when U is in the class's resend FIFO, or NULL: while
 // probing, the only number of that class the walk may resend.
@@ -307,9 +330,9 @@ const rn_send_number_t * rn_window_ack_probe_slot( const rn_window_ack_t * ack, 
 // update's time, after its acks have moved the resend delay. It keeps this update's and
 // the previous update's class delays for rn_window_ack_commit's measure.
 #if ROCKETNET_DEV
-void rn_window_ack_gaps_update( rn_window_ack_t * ack, double now );
+void rn_window_ack_gaps_update( rn_window_ack_t * ack, rocketnet_time_t now );
 #else // #if ROCKETNET_DEV
-static inline void rn_window_ack_gaps_update( rn_window_ack_t *, double ) {}
+static inline void rn_window_ack_gaps_update( rn_window_ack_t *, rocketnet_time_t ) {}
 #endif // #if ROCKETNET_DEV
 
 #if ROCKETNET_DEV

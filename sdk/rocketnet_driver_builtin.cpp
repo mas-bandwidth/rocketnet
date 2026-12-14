@@ -26,7 +26,11 @@ static void * portable_socket_create( void * context, const char * name, rocketn
     // socket asks for rocketnet_server_receive_buffer_request at its max_clients.
 
     return rocketnet_platform_socket_create_with_pump( context, bind,
+#if ROCKETNET_FIXED_POINT
+                                                       ROCKETNET_PLATFORM_SOCKET_NON_BLOCKING, 0, ROCKETNET_SOCKET_SEND_BUFFER_SIZE,
+#else // #if ROCKETNET_FIXED_POINT
                                                        ROCKETNET_PLATFORM_SOCKET_NON_BLOCKING, 0.0f, ROCKETNET_SOCKET_SEND_BUFFER_SIZE,
+#endif // #if ROCKETNET_FIXED_POINT
                                                        receive_buffer_bytes, name, status );
 }
 
@@ -208,12 +212,12 @@ struct portable_affinity_calls_t
 
 static int portable_affinity_get_real( cpu_set_t * mask )
 {
-    return pthread_getaffinity_np( pthread_self(), sizeof( cpu_set_t ), mask );
+    return rocketnet_get_affinity( pthread_self(), mask );
 }
 
 static int portable_affinity_set_real( const cpu_set_t * mask )
 {
-    return pthread_setaffinity_np( pthread_self(), sizeof( cpu_set_t ), mask );
+    return rocketnet_set_current_affinity( mask );
 }
 
 static const struct portable_affinity_calls_t portable_affinity_real = { portable_affinity_get_real, portable_affinity_set_real };
@@ -686,11 +690,11 @@ static void portable_tx_worker( rocketnet_platform_thread_t *, void * arg )
 
         if ( step == PORTABLE_TX_WAIT )
         {
-            rocketnet_platform_wake_wait( server->wake, false, 0.1 );
+            rocketnet_platform_wake_wait( server->wake, false, ROCKETNET_TIME_MS( 100 ) );
         }
         else if ( step == PORTABLE_TX_WAIT_CARRY )
         {
-            rocketnet_platform_wake_wait_writable( server->wake, 0.001 );
+            rocketnet_platform_wake_wait_writable( server->wake, ROCKETNET_TIME_MS( 1 ) );
         }
     }
 
@@ -860,16 +864,16 @@ static void portable_rx_worker( rocketnet_platform_thread_t *, void * arg )
             // free FIFO or stop signals this wake; the bounded timeout also
             // tolerates a lost hint.
 
-            rocketnet_platform_wake_wait( server->rx_wake, false, 0.1 );
+            rocketnet_platform_wake_wait( server->rx_wake, false, ROCKETNET_TIME_MS( 100 ) );
         }
         else if ( step == PORTABLE_RX_WAIT_IDLE )
         {
 #if defined( ROCKETNET_PLATFORM_HAS_WAKE )
-            rocketnet_platform_wake_wait( server->rx_wake, true, 0.1 );
+            rocketnet_platform_wake_wait( server->rx_wake, true, ROCKETNET_TIME_MS( 100 ) );
 #else
             // BSD has event-only wakes; preserve its supported portable transport
 
-            rocketnet_platform_wake_wait( server->rx_wake, false, 0.001 );
+            rocketnet_platform_wake_wait( server->rx_wake, false, ROCKETNET_TIME_MS( 1 ) );
 #endif // #if defined( ROCKETNET_PLATFORM_HAS_WAKE )
         }
     }
@@ -1332,7 +1336,7 @@ int rocketnet_portable_server_test_worker_affinity( void * transport, int worker
     }
     cpu_set_t mask;
     CPU_ZERO( &mask );
-    if ( pthread_getaffinity_np( thread->handle, sizeof( mask ), &mask ) != 0 )
+    if ( rocketnet_get_affinity( thread->handle, &mask ) != 0 )
     {
         return -1;
     }
@@ -1540,7 +1544,11 @@ bool rocketnet_portable_tx_test_handoff()
     };
 
     valid &= portable_tx_step( race ) == PORTABLE_TX_WAIT;
+#if ROCKETNET_FIXED_POINT
+    valid &= race->quit.load() && rocketnet_platform_wake_wait( race->wake, false, 0 );
+#else // #if ROCKETNET_FIXED_POINT
     valid &= race->quit.load() && rocketnet_platform_wake_wait( race->wake, false, 0.0 );
+#endif // #if ROCKETNET_FIXED_POINT
     valid &= portable_tx_step( race ) == PORTABLE_TX_SENT;
     valid &= portable_tx_step( race ) == PORTABLE_TX_EXIT;
     valid &= race->test_sent_banks.load() == 1 && !race->stop_publish_saw_quit && race->dropped.load() == 0;
@@ -1966,7 +1974,11 @@ bool rocketnet_portable_rx_test_worker_steps()
 
     // a pending wake would end the full wait at once; there is none yet
 
+#if ROCKETNET_FIXED_POINT
+    valid &= !rocketnet_platform_wake_wait( server->rx_wake, false, 0 );
+#else // #if ROCKETNET_FIXED_POINT
     valid &= !rocketnet_platform_wake_wait( server->rx_wake, false, 0.0 );
+#endif // #if ROCKETNET_FIXED_POINT
 
     rocketnet_address_t from[2] = {};
     int bytes[2] = {};
@@ -1976,13 +1988,21 @@ bool rocketnet_portable_rx_test_worker_steps()
     // FIFO (the wake) and takes bank 1; bank 1 is returned in turn.
 
     valid &= portable_receive( server, from, &data[0][0], 8, bytes, 2 ) == 2 && from[0].port == 10 && from[1].port == 11;
+#if ROCKETNET_FIXED_POINT
+    valid &= rocketnet_platform_wake_wait( server->rx_wake, false, 0 );
+#else // #if ROCKETNET_FIXED_POINT
     valid &= rocketnet_platform_wake_wait( server->rx_wake, false, 0.0 );
+#endif // #if ROCKETNET_FIXED_POINT
     valid &= portable_receive( server, from, &data[0][0], 8, bytes, 1 ) == 0 &&
              server->rx_consumer == -1 && server->rx_free_count == 2;
 
     // a bank returned to a non-empty free FIFO needs no wake
 
+#if ROCKETNET_FIXED_POINT
+    valid &= !rocketnet_platform_wake_wait( server->rx_wake, false, 0 );
+#else // #if ROCKETNET_FIXED_POINT
     valid &= !rocketnet_platform_wake_wait( server->rx_wake, false, 0.0 );
+#endif // #if ROCKETNET_FIXED_POINT
 
     // the held producer is published now, and main receives it
 
@@ -1992,7 +2012,11 @@ bool rocketnet_portable_rx_test_worker_steps()
     // stop: quit, then the wake. Both waits end and the next pass exits.
 
     portable_stop( server );
+#if ROCKETNET_FIXED_POINT
+    valid &= server->quit.load() && rocketnet_platform_wake_wait( server->rx_wake, false, 0 );
+#else // #if ROCKETNET_FIXED_POINT
     valid &= server->quit.load() && rocketnet_platform_wake_wait( server->rx_wake, false, 0.0 );
+#endif // #if ROCKETNET_FIXED_POINT
     valid &= portable_rx_step( server ) == PORTABLE_RX_EXIT;
 
     portable_server_cleanup( server );
@@ -2226,11 +2250,20 @@ bool rocketnet_portable_tx_test_carry_wake()
     portable_carry_errno = EAGAIN;
     // drain the publishes' wake, then a publish refused for NO_FREE_BANK
     // while the bank is retained must wake the worker again
+#if ROCKETNET_FIXED_POINT
+    (void) rocketnet_platform_wake_wait( server->wake, false, 0 );
+#else // #if ROCKETNET_FIXED_POINT
     (void) rocketnet_platform_wake_wait( server->wake, false, 0.0 );
+#endif // #if ROCKETNET_FIXED_POINT
     portable_send( server, sends, 4 );
     valid &= server->publish_refusal == PORTABLE_TX_DROP_NO_FREE_BANK;
+#if ROCKETNET_FIXED_POINT
+    valid &= rocketnet_platform_wake_wait( server->wake, false, 0 );
+    valid &= !rocketnet_platform_wake_wait( server->wake, false, 0 );
+#else // #if ROCKETNET_FIXED_POINT
     valid &= rocketnet_platform_wake_wait( server->wake, false, 0.0 );
     valid &= !rocketnet_platform_wake_wait( server->wake, false, 0.0 );
+#endif // #if ROCKETNET_FIXED_POINT
     portable_carry_allow = 10;
     valid &= portable_tx_step( server ) == PORTABLE_TX_SENT;
     valid &= portable_tx_step( server ) == PORTABLE_TX_SENT;
@@ -2458,7 +2491,7 @@ static int portable_io_client_receive_batch( void * transport, rocketnet_address
 #endif // #if defined( __linux__ )
 }
 
-static bool portable_io_client_wait( void * transport, bool readable, double timeout_seconds )
+static bool portable_io_client_wait( void * transport, bool readable, rocketnet_time_t timeout_seconds )
 {
     // proofs/tla/RNClientIo.tla IoWait, IoWake, FullWaitsOnWake (rocketnet_client_io_step, operations->wake):
     // readable passes through, so with it false the socket is not polled and a

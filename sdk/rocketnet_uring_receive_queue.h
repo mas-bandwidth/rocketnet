@@ -57,6 +57,7 @@
 // liburing (ROCKETNET_IO_URING). Elsewhere the functions exist and create
 // refuses.
 
+#include "rocketnet_time.h"
 #include "rocketnet_address.h"
 #include "rocketnet_constants.h"
 #include "rocketnet_receive_prefilter.h"
@@ -294,7 +295,7 @@ void rocketnet_uring_receive_queue_test_buf_ring_enomem( int count );
 // limit were ruled out by measurement, and a transient kernel refusal is what
 // remains. 10 retries and 10 ms are chosen, not measured.
 #define ROCKETNET_URING_SETUP_ENOMEM_RETRIES 10
-#define ROCKETNET_URING_SETUP_ENOMEM_WAIT_SECONDS 0.01
+#define ROCKETNET_URING_SETUP_ENOMEM_WAIT_SECONDS ROCKETNET_TIME_MS( 10 )
 
 // the provided buffer ring's registration, with the fallback for kernels
 // whose resv check is inverted (Ubuntu 24.04 6.8.0-136 to 6.8.0-148): the

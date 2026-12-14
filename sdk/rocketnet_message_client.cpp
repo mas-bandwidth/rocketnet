@@ -75,7 +75,7 @@ static void rn_client_link_disconnect( void * transport, int client_index )
     rocketnet_client_transport_disconnect( (rocketnet_client_transport_t *) transport );
 }
 
-static double rn_client_link_rtt( void * transport, int client_index )
+static rocketnet_time_t rn_client_link_rtt( void * transport, int client_index )
 {
     (void) client_index;
     return rocketnet_client_transport_rtt( (rocketnet_client_transport_t *) transport );
@@ -258,7 +258,11 @@ static struct rocketnet_message_client_t * rn_message_client_create( void * cont
     // caller's time, rn_client_connect); 0 leaves it to the transport, which
     // reads the configured epoch plus 0.0, or the wall clock if the epoch is 0.
 
+#if ROCKETNET_FIXED_POINT
+    rocketnet_client_transport_t * transport = ( resolved_memory_budget && transport_config ) ? rocketnet_client_transport_create_resolved( context, connect_token, transport_config, 0, *resolved_memory_budget, token_timestamp, status ) : rocketnet_client_transport_create_current_internal( context, connect_token, transport_config, 0, status );
+#else // #if ROCKETNET_FIXED_POINT
     rocketnet_client_transport_t * transport = ( resolved_memory_budget && transport_config ) ? rocketnet_client_transport_create_resolved( context, connect_token, transport_config, 0.0, *resolved_memory_budget, token_timestamp, status ) : rocketnet_client_transport_create_current_internal( context, connect_token, transport_config, 0.0, status );
+#endif // #if ROCKETNET_FIXED_POINT
     if ( !transport )
     {
         if ( *status == ROCKETNET_STATUS_OK )
@@ -271,7 +275,11 @@ static struct rocketnet_message_client_t * rn_message_client_create( void * cont
     rn_message_link_t link;
     rn_message_client_link( &link, transport );
 
+#if ROCKETNET_FIXED_POINT
+    rocketnet_message_client_t * client = (rocketnet_message_client_t *) rn_message_object_create( context, &link, 0, 1, message_config, memory, memory_bytes, kbps, 0, reserve_unlimited != 0 );
+#else // #if ROCKETNET_FIXED_POINT
     rocketnet_message_client_t * client = (rocketnet_message_client_t *) rn_message_object_create( context, &link, 0, 1, message_config, memory, memory_bytes, kbps, 0.0, reserve_unlimited != 0 );
+#endif // #if ROCKETNET_FIXED_POINT
     *status = client ? ROCKETNET_STATUS_OK : ROCKETNET_STATUS_OUT_OF_MEMORY;
 
     return client;
@@ -347,7 +355,7 @@ int rocketnet_message_client_max_unreliable_message_bytes( struct rocketnet_mess
     return rocketnet_message_client_state( client ) == ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECTED ? rn_message_object_max_unreliable_message_bytes( &client->object, 0 ) : 0;
 }
 
-int rocketnet_message_client_update( struct rocketnet_message_client_t * client, double time )
+int rocketnet_message_client_update( struct rocketnet_message_client_t * client, rocketnet_time_t time )
 {
     if ( !rocketnet_api_null_guard( client ) )
     {
