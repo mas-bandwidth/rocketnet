@@ -4627,6 +4627,26 @@ rocketnet_time_t rocketnet_client_transport_rtt( rocketnet_client_transport_t * 
     return rocketnet_client_protocol_rtt( &client_transport->protocol );
 }
 
+void rocketnet_client_transport_set_ack_of_ack( struct rocketnet_client_transport_t * client_transport, bool enabled )
+{
+    if ( !rocketnet_api_null_guard( client_transport ) )
+    {
+        return;
+    }
+    client_transport->protocol.ack_of_ack = enabled;
+}
+
+void rocketnet_client_transport_ack_stats( struct rocketnet_client_transport_t * client_transport, struct rocketnet_ack_stats_t * stats )
+{
+    if ( !rocketnet_api_null_guard( client_transport ) || !rocketnet_api_null_guard( stats ) )
+    {
+        return;
+    }
+    const struct rocketnet_ack_endpoint_t * endpoint = &client_transport->protocol.ack;
+    stats->standalone_acks_sent = endpoint->standalone_acks_sent;
+    stats->ack_block_bytes_sent = endpoint->ack_block_bytes_sent;
+}
+
 void rocketnet_client_transport_stats( rocketnet_client_transport_t * client_transport, struct rocketnet_client_transport_stats_t * stats )
 {
     if ( !rocketnet_api_null_guard( client_transport ) )

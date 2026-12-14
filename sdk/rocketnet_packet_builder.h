@@ -124,6 +124,8 @@ struct rn_packet_builder_t
     uint32_t packets;                           // packets written by the last call
     uint32_t unreliable_dropped;                // unreliable items dropped over budget by the last call
 
+    uint64_t messages_resent;                   // committed reliable resends since this connection's reset
+
     uint64_t level_clock[ROCKETNET_PACKET_BUILDER_LEVELS];     // RNScheduler's clock per priority level (the level weights)
     uint64_t clock_base;                        // the clock of the level taken last: a clock behind it is pulled forward to it
 

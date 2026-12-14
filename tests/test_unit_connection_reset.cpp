@@ -210,7 +210,7 @@ static void test_connection_reset_inventory_covers_every_field()
     }
 
     check( reset_fields == 54 );
-    check( keep_fields == 10 );
+    check( keep_fields == 11 );
 
     reset_walk_passes( rocketnet_reset_inventory_matches( "rocketnet_encryption_mapping_t",
                                                           encryption_mapping_layout, RESET_COUNT( encryption_mapping_layout ),
@@ -1947,6 +1947,7 @@ static void test_connection_reset_connect_from_each_failure_state()
         counters.values[0] = 17;
         memset( client.packet_filter, 0x3C, sizeof( client.packet_filter ) );
         client.send_rate = 20.0;
+        client.ack_of_ack = true;
 
         rocketnet_counters_t kept_counters;
         memcpy( &kept_counters, &counters, sizeof( kept_counters ) );
@@ -2028,6 +2029,7 @@ static void test_connection_reset_connect_from_each_failure_state()
         check( memcmp( &counters, &kept_counters, sizeof( counters ) ) == 0 );
         check( memcmp( client.packet_filter, kept_filter, sizeof( kept_filter ) ) == 0 );
         check( client.send_rate == 20.0 );
+        check( client.ack_of_ack );
 
         rocketnet_client_connection_reset( &client );
     }

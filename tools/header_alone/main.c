@@ -489,7 +489,7 @@ int main( void )
     CHECK( exchange.client_got == 1 );
     CHECK( client_acked && server_acked );
 
-    // ---- the queries and the three stats structs, each one call into a
+    // ---- the queries and the stats structs, each one call into a
     // copy the caller owns
 
     CHECK( rocketnet_server_num_connected_clients( server ) == 1 );
@@ -517,6 +517,14 @@ int main( void )
     CHECK( server_stats.receipts_dropped == 0 );
     CHECK( server_stats.api_misuses == client_stats.api_misuses );
 
+    struct rocketnet_ack_stats_t ack_stats;
+    rocketnet_client_ack_stats( client, &ack_stats );
+    CHECK( ack_stats.ack_block_bytes_sent > 0 && ack_stats.messages_resent == client_stats.messages_resent );
+    rocketnet_server_client_ack_stats( server, 0, &ack_stats );
+    CHECK( ack_stats.ack_block_bytes_sent > 0 && ack_stats.messages_resent == server_stats.messages_resent );
+    rocketnet_server_client_ack_stats( server, 1, &ack_stats );
+    CHECK( ack_stats.messages_resent == 0 && ack_stats.ack_block_bytes_sent == 0 && ack_stats.standalone_acks_sent == 0 );
+
     struct rocketnet_server_client_stats_t slot_stats;
     rocketnet_server_client_stats( server, 0, &slot_stats );
     CHECK( slot_stats.packets_sent > 0 && slot_stats.bytes_received > 0 );
@@ -537,6 +545,9 @@ int main( void )
     CHECK( server_stats.connections_accepted == 0 && server_stats.receipts_dropped == 0 );
     CHECK( server_stats.api_misuses == client_stats.api_misuses );
 #endif // #if ROCKETNET_DEV
+
+    rocketnet_client_set_ack_of_ack( client, false );
+    rocketnet_server_set_ack_of_ack( server, false );
 
     // ---- api misuse is a stats field: two deliberate NULL calls count two
     // (a debug library also calls the installed assert function for each)

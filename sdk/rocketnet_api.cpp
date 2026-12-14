@@ -665,6 +665,7 @@ struct rn_client_head_t
     struct rocketnet_client_transport_config_t transport;   // resolved once at create; connect reads no environment
     struct rocketnet_message_config_t message;
     uint32_t kbps;
+    bool ack_of_ack;                                    // retained between connections
     uint64_t memory_budget_bytes;                       // ROCKETNET_CLIENT_MEMORY_BUDGET_BYTES as create read it; 0 is none
     int owns_block;                                     // 1: this struct and the block are one rocketnet_malloc
     uint8_t * block;                                    // the connection's memory, ROCKETNET_ALLOCATION_ALIGNMENT aligned
@@ -1436,6 +1437,7 @@ static struct rocketnet_client_t * rn_client_create_current( void * context, con
     client->transport = transport;
     client->message = message;
     client->kbps = kbps;
+    client->ack_of_ack = true;
     client->memory_budget_bytes = memory_budget;
 
     // the public client reports rocketnet_client_state to the callback
@@ -1790,6 +1792,7 @@ static enum rocketnet_status_t rn_client_connect( struct rocketnet_client_t * cl
 
     if ( client->connection )
     {
+        rocketnet_client_transport_set_ack_of_ack( rocketnet_message_client_transport( client->connection ), client->ack_of_ack );
         return ROCKETNET_STATUS_OK;
     }
 
@@ -2458,6 +2461,37 @@ static void rn_client_connection_counts( struct rocketnet_message_client_t * mes
     }
 }
 
+void rocketnet_client_set_ack_of_ack( struct rocketnet_client_t * client, bool enabled )
+{
+    if ( !rocketnet_api_null_guard( client ) || !rn_client_reentry_guard( client, "rocketnet_client_set_ack_of_ack" ) )
+    {
+        return;
+    }
+
+    client->ack_of_ack = enabled;
+    if ( client->connection )
+    {
+        rocketnet_client_transport_set_ack_of_ack( rocketnet_message_client_transport( client->connection ), enabled );
+    }
+}
+
+void rocketnet_client_ack_stats( const struct rocketnet_client_t * client, struct rocketnet_ack_stats_t * stats )
+{
+    if ( !rocketnet_api_null_guard( stats ) )
+    {
+        return;
+    }
+
+    memset( stats, 0, sizeof( *stats ) );
+    if ( !rocketnet_api_null_guard( client ) || rn_client_state( client ) != ROCKETNET_CLIENT_STATE_CONNECTED )
+    {
+        return;
+    }
+
+    rocketnet_client_transport_ack_stats( rocketnet_message_client_transport( client->connection ), stats );
+    stats->messages_resent = client->connection->object.connections[0].ordered.builder.messages_resent;
+}
+
 void rocketnet_client_stats( const struct rocketnet_client_t * client, struct rocketnet_client_stats_t * stats )
 {
     if ( !rocketnet_api_null_guard( stats ) )
@@ -2562,6 +2596,7 @@ struct rocketnet_server_t
     struct rocketnet_server_transport_config_t transport;   // holds the secret key: wiped at destroy; resolved once at create
     struct rocketnet_message_config_t message;
     uint32_t kbps;
+    bool ack_of_ack;                                    // retained between server runs
     uint32_t one_thread_a_client;                           // 1: an earlier run's check was armed (main thread only); each start arms the new transport's check
     uint64_t memory_budget_bytes;                           // ROCKETNET_SERVER_MEMORY_BUDGET_BYTES as create read it; 0 is none
     int max_clients;
@@ -3222,6 +3257,7 @@ static struct rocketnet_server_t * rn_server_create_current( void * context, con
     server->transport = transport;
     server->message = message;
     server->kbps = kbps;
+    server->ack_of_ack = true;
     server->memory_budget_bytes = memory_budget;
     server->max_clients = transport.max_clients;
     server->owns_block = memory ? 0 : 1;
@@ -3314,6 +3350,7 @@ enum rocketnet_status_t rocketnet_server_start( struct rocketnet_server_t * serv
                                                                 server->memory_budget_bytes, &server->failed_start );
     if ( server->running )
     {
+        rocketnet_server_transport_set_ack_of_ack( rn_server_transport( server ), server->ack_of_ack );
         if ( server->one_thread_a_client )
         {
             rn_server_arm_one_thread_a_client( rn_server( server ) );
@@ -4717,6 +4754,45 @@ bool rocketnet_client_conditions( const struct rocketnet_client_t * client, stru
 #endif // #if ROCKETNET_FIXED_POINT
     }
     return rn_conditions_out( &full, ok, conditions, conditions_bytes );
+}
+
+void rocketnet_server_set_ack_of_ack( struct rocketnet_server_t * server, bool enabled )
+{
+    if ( !rocketnet_api_null_guard( server ) )
+    {
+        return;
+    }
+
+    struct rocketnet_message_server_t * running = rn_server_sending( server );
+    rocketnet_fill_phase_main_scope_t phase( rn_server_fill_phase( running ) );
+    if ( !phase.entered || rn_server( server ) != running )
+    {
+        return;
+    }
+
+    server->ack_of_ack = enabled;
+    if ( running )
+    {
+        rocketnet_server_transport_set_ack_of_ack( rocketnet_message_server_transport( running ), enabled );
+    }
+}
+
+void rocketnet_server_client_ack_stats( const struct rocketnet_server_t * server, int client_index, struct rocketnet_ack_stats_t * stats )
+{
+    if ( !rocketnet_api_null_guard( stats ) )
+    {
+        return;
+    }
+
+    memset( stats, 0, sizeof( *stats ) );
+    if ( !rocketnet_server_client_connected( server, client_index ) )
+    {
+        return;
+    }
+
+    struct rocketnet_message_server_t * running = rn_server( server );
+    rocketnet_server_transport_client_ack_stats( rocketnet_message_server_transport( running ), client_index, stats );
+    stats->messages_resent = running->object.connections[client_index].ordered.builder.messages_resent;
 }
 
 void rocketnet_server_client_stats( const struct rocketnet_server_t * server, int client_index, struct rocketnet_server_client_stats_t * stats )

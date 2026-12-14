@@ -4,6 +4,7 @@
 # only added.
 export rocketnet_assert_function
 export rocketnet_client_abort_message
+export rocketnet_client_ack_stats
 export rocketnet_client_can_send_message
 export rocketnet_client_conditions
 export rocketnet_client_connect
@@ -22,6 +23,7 @@ export rocketnet_client_receipts
 export rocketnet_client_receive_messages
 export rocketnet_client_required_memory
 export rocketnet_client_send_packets
+export rocketnet_client_set_ack_of_ack
 export rocketnet_client_set_send_kbps
 export rocketnet_client_start_message
 export rocketnet_client_state
@@ -45,6 +47,7 @@ export rocketnet_quiet
 export rocketnet_server_abort_client_message
 export rocketnet_server_abort_message
 export rocketnet_server_can_send_message
+export rocketnet_server_client_ack_stats
 export rocketnet_server_client_address
 export rocketnet_server_client_conditions
 export rocketnet_server_client_connected
@@ -74,6 +77,7 @@ export rocketnet_server_receive_messages
 export rocketnet_server_required_memory
 export rocketnet_server_running
 export rocketnet_server_send_packets
+export rocketnet_server_set_ack_of_ack
 export rocketnet_server_set_send_kbps
 export rocketnet_server_start
 export rocketnet_server_start_message
@@ -94,6 +98,7 @@ export rocketnet_verify_connect_token
 export rocketnet_version
 prototype rocketnet_assert_function void rocketnet_assert_function(rocketnet_assert_function_t)
 prototype rocketnet_client_abort_message void rocketnet_client_abort_message(struct rocketnet_client_t*)
+prototype rocketnet_client_ack_stats void rocketnet_client_ack_stats(const struct rocketnet_client_t*, struct rocketnet_ack_stats_t*)
 prototype rocketnet_client_can_send_message bool rocketnet_client_can_send_message(const struct rocketnet_client_t*, int, enum rocketnet_reliability_t, int)
 prototype rocketnet_client_conditions bool rocketnet_client_conditions(const struct rocketnet_client_t*, struct rocketnet_conditions_t*, int)
 prototype rocketnet_client_connect enum rocketnet_status_t rocketnet_client_connect(struct rocketnet_client_t*, const char*)
@@ -115,6 +120,7 @@ prototype rocketnet_client_receipts int rocketnet_client_receipts(struct rocketn
 prototype rocketnet_client_receive_messages const struct rocketnet_message_batch_t*rocketnet_client_receive_messages(struct rocketnet_client_t*)
 prototype rocketnet_client_required_memory size_t rocketnet_client_required_memory(const struct rocketnet_client_config_t*)
 prototype rocketnet_client_send_packets void rocketnet_client_send_packets(struct rocketnet_client_t*)
+prototype rocketnet_client_set_ack_of_ack void rocketnet_client_set_ack_of_ack(struct rocketnet_client_t*, bool)
 prototype rocketnet_client_set_send_kbps enum rocketnet_status_t rocketnet_client_set_send_kbps(struct rocketnet_client_t*, int)
 prototype rocketnet_client_start_message uint8_t*rocketnet_client_start_message(struct rocketnet_client_t*, int, enum rocketnet_reliability_t, int)
 prototype rocketnet_client_state enum rocketnet_client_state_t rocketnet_client_state(const struct rocketnet_client_t*)
@@ -140,6 +146,7 @@ prototype rocketnet_quiet void rocketnet_quiet(bool)
 prototype rocketnet_server_abort_client_message void rocketnet_server_abort_client_message(struct rocketnet_server_t*, int)
 prototype rocketnet_server_abort_message void rocketnet_server_abort_message(struct rocketnet_server_t*)
 prototype rocketnet_server_can_send_message bool rocketnet_server_can_send_message(const struct rocketnet_server_t*, int, int, enum rocketnet_reliability_t, int)
+prototype rocketnet_server_client_ack_stats void rocketnet_server_client_ack_stats(const struct rocketnet_server_t*, int, struct rocketnet_ack_stats_t*)
 prototype rocketnet_server_client_address bool rocketnet_server_client_address(const struct rocketnet_server_t*, int, char*, size_t)
 prototype rocketnet_server_client_conditions bool rocketnet_server_client_conditions(const struct rocketnet_server_t*, int, struct rocketnet_conditions_t*, int)
 prototype rocketnet_server_client_connected bool rocketnet_server_client_connected(const struct rocketnet_server_t*, int)
@@ -172,6 +179,7 @@ prototype rocketnet_server_receive_messages const struct rocketnet_message_batch
 prototype rocketnet_server_required_memory size_t rocketnet_server_required_memory(const struct rocketnet_server_config_t*)
 prototype rocketnet_server_running bool rocketnet_server_running(const struct rocketnet_server_t*)
 prototype rocketnet_server_send_packets void rocketnet_server_send_packets(struct rocketnet_server_t*)
+prototype rocketnet_server_set_ack_of_ack void rocketnet_server_set_ack_of_ack(struct rocketnet_server_t*, bool)
 prototype rocketnet_server_set_send_kbps enum rocketnet_status_t rocketnet_server_set_send_kbps(struct rocketnet_server_t*, int, int)
 prototype rocketnet_server_start enum rocketnet_status_t rocketnet_server_start(struct rocketnet_server_t*)
 prototype rocketnet_server_start_message uint8_t*rocketnet_server_start_message(struct rocketnet_server_t*, uint64_t, int, enum rocketnet_reliability_t, int)
@@ -193,6 +201,9 @@ prototype rocketnet_version uint32_t rocketnet_version(void)
 typedef rocketnet_assert_function_t typedef void(*rocketnet_assert_function_t)(const char*, const char*, const char*, int)
 typedef rocketnet_log_function_t typedef void(*rocketnet_log_function_t)(void*, enum rocketnet_log_level_t, const char*, size_t)
 typedef rocketnet_time_t typedef double rocketnet_time_t
+fieldtype rocketnet_ack_stats_t messages_resent uint64_t
+fieldtype rocketnet_ack_stats_t standalone_acks_sent uint64_t
+fieldtype rocketnet_ack_stats_t ack_block_bytes_sent uint64_t
 fieldtype rocketnet_client_stats_t packets_sent uint64_t
 fieldtype rocketnet_client_stats_t packets_received uint64_t
 fieldtype rocketnet_client_stats_t bytes_sent uint64_t
@@ -351,6 +362,10 @@ fieldtype rocketnet_message_batch_t bytes int[ROCKETNET_RECEIVE_BATCH_MESSAGES]
 fieldtype rocketnet_message_batch_t data const uint8_t*[ROCKETNET_RECEIVE_BATCH_MESSAGES]
 macro ROCKETNET_DEV_SERVER_KEY { 0xd7, 0x80, 0x35, 0x84, 0xca, 0x62, 0x86, 0x1b, 0x1f, 0x23, 0x22, 0x1b, 0xc1, 0xc0, 0xac, 0xde, 0xb0, 0x48, 0x17, 0x51, 0x11, 0xea, 0x1b, 0xda, 0x15, 0x4f, 0x74, 0x8e, 0x65, 0x08, 0x4e, 0x80 }
 pointer 8
+struct rocketnet_ack_stats_t 24
+field rocketnet_ack_stats_t messages_resent 0 8
+field rocketnet_ack_stats_t standalone_acks_sent 8 8
+field rocketnet_ack_stats_t ack_block_bytes_sent 16 8
 struct rocketnet_client_stats_t 168
 field rocketnet_client_stats_t packets_sent 0 8
 field rocketnet_client_stats_t packets_received 8 8

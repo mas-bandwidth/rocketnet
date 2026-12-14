@@ -731,6 +731,7 @@ void rn_packet_builder_commit( struct rn_packet_builder_t * builder, int packet_
     {
         if ( rn_builder_sent_before( builder, numbers[i] ) )
         {
+            builder->messages_resent++;
             rn_builder_count( builder->region->counters, ROCKETNET_COUNTER_MESSAGE_RESENT );
         }
     }

@@ -51,7 +51,8 @@ int rocketnet_ack_block_write( uint8_t * output, const struct rocketnet_ack_bloc
 // capacity must be at least the 7-byte minimum, which always fits. returns
 // the bytes written.
 
-int rocketnet_ack_block_build( uint8_t * output, int capacity, const struct rocketnet_replay_protection_t * replay );
+int rocketnet_ack_block_build( uint8_t * output, int capacity, const struct rocketnet_replay_protection_t * replay,
+                               uint64_t confirmed = 0, uint64_t * complete_through = nullptr );
 
 // Reconstruction of the block's largest received, per _Acks_: the wire
 // sequence's rule exactly, with expected = the sender's own highest sent
@@ -91,7 +92,7 @@ struct rocketnet_sent_packet_record_t
     uint8_t acked;
     uint8_t has_packet_id;
     uint8_t was_keep_alive;                 // a keep-alive's ack is the client's claim to hold its client index
-    uint8_t pad[1];
+    uint8_t complete_ack;
 };
 
 struct rocketnet_received_packet_record_t
@@ -278,6 +279,16 @@ struct rocketnet_ack_endpoint_t
     uint64_t highest_sequence;                  // highest session sequence recorded as sent
     uint64_t largest_acked_sequence;            // highest sent sequence the receiver has acknowledged; update thread only
     uint64_t highest_received_sequence;         // highest session sequence recorded as received
+    uint64_t standalone_acks_sent;
+    uint64_t ack_block_bytes_sent;
+
+    // The accepted history stays intact. Only optional older runs at or below
+    // confirmed can be omitted. One outstanding checkpoint per connection,
+    // with a bit in each sent record for blocks that covered the checkpoint.
+    uint64_t confirmed;
+    uint64_t checkpoint;
+    uint64_t checkpoint_sequence;
+
     uint64_t ack_debt;                          // eliciting packets received since the last block sent
 
     // published per-connection statistics. The running aggregates below keep
@@ -433,6 +444,9 @@ void rocketnet_ack_endpoint_reset( struct rocketnet_ack_endpoint_t * endpoint );
 // unwritten record is the empty record, whatever its bytes)
 bool rocketnet_ack_endpoint_state_equal( const struct rocketnet_ack_endpoint_t * a, const struct rocketnet_ack_endpoint_t * b );
 
+// A newly eligible packet may fill a hole below a previously reported run.
+void rocketnet_ack_endpoint_accept( struct rocketnet_ack_endpoint_t * endpoint, uint64_t sequence );
+
 // records one sent session packet. packet_id is surfaced on ack only when
 // has_packet_id is nonzero -- keep-alive, disconnect and standalone ack
 // sequences have none and surface nothing. Concurrent aliases are serialized, with the
@@ -473,7 +487,8 @@ enum rocketnet_ack_sent_result_t
 enum rocketnet_ack_sent_result_t rocketnet_ack_endpoint_record_sent_classified( struct rocketnet_ack_endpoint_t * endpoint,
                                                                                 uint64_t sequence, int wire_bytes,
                                                                                 uint64_t packet_id, int has_packet_id,
-                                                                                rocketnet_time_t time );
+                                                                                rocketnet_time_t time, int block_bytes = 0,
+                                                                                bool standalone = false, uint64_t complete_through = 0 );
 
 bool rocketnet_ack_endpoint_record_sent( struct rocketnet_ack_endpoint_t * endpoint,
                                          uint64_t sequence, int wire_bytes,
@@ -503,10 +518,9 @@ void rocketnet_ack_endpoint_record_received( struct rocketnet_ack_endpoint_t * e
 // unknown_sequence side counter and is otherwise ignored. Newly-acknowledged
 // packets are marked, sampled for rtt (the first block that acknowledges a
 // sequence yields the sample), and their packet ids appended to the batch.
-// A packet id that cannot fit the batch is deferred, never dropped: the
-// record stays unacknowledged, counted on batch_full, and a later block --
-// every block restates the recent interval -- surfaces it into a drained
-// batch. Returns the number of newly-acknowledged packets.
+// A packet id that cannot fit the batch stays unacknowledged, counted on
+// batch_full. A later block naming it can surface it into a drained batch.
+// Returns the number of newly-acknowledged packets.
 //
 // A block equal to the last one applied in full, with nothing sent since and
 // nothing deferred by that apply, only adds that apply's unknown count: the

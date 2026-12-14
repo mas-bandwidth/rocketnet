@@ -999,7 +999,12 @@ message limits or the number of outstanding receive batches.
 
 ## Counters and stats
 
-Three calls fill caller-owned structs:
+[ACK confirmation](ACKS.md) is on by default. The client and server can
+each disable it. In either mode, use `rocketnet_client_ack_stats` or
+`rocketnet_server_client_ack_stats` to measure reliable resends, standalone
+ACK packets and ACK block bytes for one connection.
+
+Three calls report general statistics in caller-owned structs.
 `rocketnet_client_stats` fills `struct rocketnet_client_stats_t`,
 `rocketnet_server_stats` fills `struct rocketnet_server_stats_t`, and
 `rocketnet_server_client_stats` fills `struct rocketnet_server_client_stats_t`

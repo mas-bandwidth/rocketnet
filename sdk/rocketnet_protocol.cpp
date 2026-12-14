@@ -507,7 +507,8 @@ bool rocketnet_session_elicits_ack( uint8_t packet_type )
     return packet_type != ROCKETNET_CONNECTION_ACK_PACKET && rocketnet_session_ack_eligible_on_open( packet_type );
 }
 
-int rocketnet_session_ack_block_build( uint8_t * output, int packet_bytes, int other_bytes, const struct rocketnet_replay_protection_t * accepted )
+int rocketnet_session_ack_block_build( uint8_t * output, int packet_bytes, int other_bytes, const struct rocketnet_replay_protection_t * accepted,
+                                       uint64_t confirmed, uint64_t * complete_through )
 {
     rocketnet_assert( packet_bytes >= ROCKETNET_CONNECTION_PAYLOAD_MIN_WIRE_BYTES && packet_bytes <= ROCKETNET_SEND_BUDGET );
 
@@ -516,7 +517,7 @@ int rocketnet_session_ack_block_build( uint8_t * output, int packet_bytes, int o
     {
         capacity = ROCKETNET_ACK_BLOCK_MAX_BYTES;
     }
-    return rocketnet_ack_block_build( output, capacity, accepted );
+    return rocketnet_ack_block_build( output, capacity, accepted, confirmed, complete_through );
 }
 
 uint64_t rocketnet_reconstruct_sequence( uint32_t wire_sequence, uint64_t highest_opened )

@@ -5954,7 +5954,8 @@ static void rocketnet_server_transport_defer_disconnect_burst( struct rocketnet_
     const int index = ( server_transport->disconnect_burst_head + server_transport->disconnect_burst_count ) % server_transport->disconnect_burst_capacity;
     struct rocketnet_server_disconnect_burst_t * burst = &server_transport->disconnect_bursts[index];
 
-    burst->plaintext_bytes = rocketnet_session_ack_block_build( burst->plaintext, rocketnet_server_protocol_mapping_packet_bytes( mapping ), 0, &mapping->accepted_session );
+    burst->plaintext_bytes = rocketnet_session_ack_block_build( burst->plaintext, rocketnet_server_protocol_mapping_packet_bytes( mapping ), 0, &mapping->accepted_session,
+                                                                protocol->ack_of_ack ? protocol->acks->endpoints[client_index].confirmed : 0 );
     burst->to = *client_address;
     // the whole burst's sequences are taken in one atomic add, so nothing
     // else sealed under this key can carry one of them
@@ -6692,6 +6693,30 @@ int rocketnet_server_transport_acked_connection_ids( struct rocketnet_server_tra
     *connection_id = server_transport->protocol.acked_connection_ids;
 
     return server_transport->protocol.acks->num_acked;
+}
+
+void rocketnet_server_transport_set_ack_of_ack( struct rocketnet_server_transport_t * server_transport, bool enabled )
+{
+    if ( !rocketnet_api_null_guard( server_transport ) )
+    {
+        return;
+    }
+    server_transport->protocol.ack_of_ack = enabled;
+}
+
+void rocketnet_server_transport_client_ack_stats( struct rocketnet_server_transport_t * server_transport, int client_index, struct rocketnet_ack_stats_t * stats )
+{
+    if ( !rocketnet_api_null_guard( server_transport ) || !rocketnet_api_null_guard( stats ) )
+    {
+        return;
+    }
+    if ( client_index < 0 || client_index >= server_transport->protocol.acks->max_clients )
+    {
+        return;
+    }
+    const struct rocketnet_ack_endpoint_t * endpoint = &server_transport->protocol.acks->endpoints[client_index];
+    stats->standalone_acks_sent = endpoint->standalone_acks_sent;
+    stats->ack_block_bytes_sent = endpoint->ack_block_bytes_sent;
 }
 
 void rocketnet_server_transport_client_stats( struct rocketnet_server_transport_t * server_transport, int client_index, struct rocketnet_server_transport_client_stats_t * stats )

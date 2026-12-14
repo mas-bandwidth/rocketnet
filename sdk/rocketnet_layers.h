@@ -737,6 +737,10 @@ struct rocketnet_client_transport_stats_t
 // a NULL client_transport or stats is a counted no-op
 void rocketnet_client_transport_stats( struct rocketnet_client_transport_t * client_transport, struct rocketnet_client_transport_stats_t * stats );
 
+void rocketnet_client_transport_set_ack_of_ack( struct rocketnet_client_transport_t * client_transport, bool enabled );
+
+void rocketnet_client_transport_ack_stats( struct rocketnet_client_transport_t * client_transport, struct rocketnet_ack_stats_t * stats );
+
 // the client's delivery notification batch: the packet ids newly
 // acknowledged by the last update, valid until the next update. The packet
 // id is the one handed out in rocketnet_packet_context_t at start_packet.
@@ -1616,6 +1620,10 @@ struct rocketnet_server_transport_client_stats_t
 
 // a NULL server_transport or stats is a counted no-op
 void rocketnet_server_transport_client_stats( struct rocketnet_server_transport_t * server_transport, int client_index, struct rocketnet_server_transport_client_stats_t * stats );
+
+void rocketnet_server_transport_set_ack_of_ack( struct rocketnet_server_transport_t * server_transport, bool enabled );
+
+void rocketnet_server_transport_client_ack_stats( struct rocketnet_server_transport_t * server_transport, int client_index, struct rocketnet_ack_stats_t * stats );
 
 // the delivery notification primitive: the batch of packet ids newly
 // acknowledged by the last update, as parallel arrays with the client index

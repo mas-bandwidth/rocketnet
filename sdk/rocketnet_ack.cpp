@@ -91,7 +91,8 @@ int rocketnet_ack_block_write( uint8_t * output, const struct rocketnet_ack_bloc
 // proofs/tla/RNSentHistory.tla ReceiverAck: restates the received set inside the window as one ack block
 
 // proofs/tla/RNAckBuildLayout.tla Step and Finish: the word load, the clz phases, the range cap and the run emitted at the floor
-int rocketnet_ack_block_build( uint8_t * output, int capacity, const struct rocketnet_replay_protection_t * replay )
+int rocketnet_ack_block_build( uint8_t * output, int capacity, const struct rocketnet_replay_protection_t * replay,
+                               uint64_t confirmed, uint64_t * complete_through )
 {
     rocketnet_assert( output );
     rocketnet_assert( replay );
@@ -99,6 +100,10 @@ int rocketnet_ack_block_build( uint8_t * output, int capacity, const struct rock
 
     struct rocketnet_ack_block_t block;
     block.largest = replay->highest_opened;
+    if ( complete_through )
+    {
+        *complete_through = block.largest;
+    }
     block.first_range_length = 0;
     block.num_ranges = 0;
 
@@ -136,9 +141,7 @@ int rocketnet_ack_block_build( uint8_t * output, int capacity, const struct rock
         uint32_t cur_gap = 0;
         uint32_t cur_run = 0;
         int phase = 0; // 0 = first run (ones), 1 = gap (zeros), 2 = run (ones)
-        bool done = false;
-
-        while ( remaining > 0 && !done )
+        while ( remaining > 0 )
         {
             if ( word_bits == 0 )
             {
@@ -170,6 +173,20 @@ int rocketnet_ack_block_build( uint8_t * output, int capacity, const struct rock
 
                 if ( zeros < word_before )
                 {
+                    // Stop only between runs. Always state the full newest
+                    // run, and never turn a confirmed packet into a gap.
+                    if ( cursor <= confirmed )
+                    {
+                        break;
+                    }
+                    if ( block.num_ranges >= max_ranges )
+                    {
+                        if ( complete_through )
+                        {
+                            *complete_through = 0;
+                        }
+                        break;
+                    }
                     phase = 2; // a received bit follows within this word
                 }
             }
@@ -198,11 +215,6 @@ int rocketnet_ack_block_build( uint8_t * output, int capacity, const struct rock
                     if ( phase == 0 )
                     {
                         phase = 1;
-
-                        if ( max_ranges == 0 )
-                        {
-                            done = true;
-                        }
                     }
                     else
                     {
@@ -212,11 +224,6 @@ int rocketnet_ack_block_build( uint8_t * output, int capacity, const struct rock
                         cur_gap = 0;
                         cur_run = 0;
                         phase = 1;
-
-                        if ( block.num_ranges >= max_ranges )
-                        {
-                            done = true;
-                        }
                     }
                 }
             }
@@ -362,7 +369,8 @@ static bool rocketnet_sent_record_state_equal( const rocketnet_sent_packet_recor
            a->wire_bytes == b->wire_bytes &&
            a->acked == b->acked &&
            a->has_packet_id == b->has_packet_id &&
-           a->was_keep_alive == b->was_keep_alive;
+           a->was_keep_alive == b->was_keep_alive &&
+           a->complete_ack == b->complete_ack;
 }
 
 static bool rocketnet_received_record_state_equal( const rocketnet_received_packet_record_t * a, const rocketnet_received_packet_record_t * b )
@@ -1419,6 +1427,21 @@ static void rocketnet_ack_stats_publish_received( struct rocketnet_ack_endpoint_
 #endif // #if ROCKETNET_FIXED_POINT
 }
 
+void rocketnet_ack_endpoint_accept( struct rocketnet_ack_endpoint_t * endpoint, uint64_t sequence )
+{
+    rocketnet_assert( sequence != 0 );
+    // No earlier block could have reported this late arrival. Reopen the
+    // suffix even if an old carrier is acknowledged after this point.
+    if ( sequence <= endpoint->confirmed )
+    {
+        endpoint->confirmed = sequence - 1;
+    }
+    if ( sequence <= endpoint->checkpoint )
+    {
+        endpoint->checkpoint = sequence - 1;
+    }
+}
+
 // proofs/tla/RNSentHistory.tla Send
 // proofs/tla/SessionAcks.tla StartPayload: writes the one sequence's record with its packet id and sets its held and unacked bits
 // proofs/tla/RNServerStats.tla Send: takes the sent sequence (past the high-water mark, or a refused stale one)
@@ -1428,7 +1451,8 @@ static void rocketnet_ack_stats_publish_received( struct rocketnet_ack_endpoint_
 enum rocketnet_ack_sent_result_t rocketnet_ack_endpoint_record_sent_classified( struct rocketnet_ack_endpoint_t * endpoint,
                                                                                 uint64_t sequence, int wire_bytes,
                                                                                 uint64_t packet_id, int has_packet_id,
-                                                                                rocketnet_time_t time )
+                                                                                rocketnet_time_t time, int block_bytes,
+                                                                                bool standalone, uint64_t complete_through )
 {
     rocketnet_assert( endpoint );
     rocketnet_assert( sequence != 0 );
@@ -1445,6 +1469,10 @@ enum rocketnet_ack_sent_result_t rocketnet_ack_endpoint_record_sent_classified( 
     rocketnet_platform_spin_lock_u64( &endpoint->sent_lock );
 
     struct rocketnet_sent_packet_record_t * record = &endpoint->sent[sequence % ROCKETNET_SENT_PACKET_BUFFER_SIZE];
+
+    // Count each sealed session packet, even if its history slot is stale.
+    endpoint->ack_block_bytes_sent += (uint64_t) block_bytes;
+    endpoint->standalone_acks_sent += standalone ? 1 : 0;
 
     // an unwritten slot is the empty record: sequence 0, nothing to evict
 
@@ -1485,6 +1513,15 @@ enum rocketnet_ack_sent_result_t rocketnet_ack_endpoint_record_sent_classified( 
     record->acked = 0;
     record->has_packet_id = (uint8_t) ( has_packet_id != 0 );
     record->was_keep_alive = 0;
+    record->complete_ack = complete_through != 0;
+    // Any later complete block also covers this prefix. So losing the
+    // first carrier cannot stall progress, and a truncated one cannot
+    // confirm packets for which it had no room.
+    if ( complete_through > endpoint->confirmed && !endpoint->checkpoint )
+    {
+        endpoint->checkpoint = complete_through;
+        endpoint->checkpoint_sequence = sequence;
+    }
 
     // RNSentHistory Send writes the record; the shadow bitmaps mark the slot
     // held and unacknowledged so the walk (ReceiveAck) can skip everything
@@ -1883,10 +1920,9 @@ static int rocketnet_ack_apply_run( struct rocketnet_ack_endpoint_t * endpoint,
             return;
         }
 
-        // a packet id that cannot fit the batch is deferred, never dropped:
-        // the record stays unacknowledged, so a later block -- every block
-        // restates the recent interval -- surfaces it into a drained batch.
-        // the counter records the deferral.
+        // Production batches hold all retained records. With a smaller
+        // batch, leave the record unacknowledged so a later block naming
+        // it can surface its id after the batch drains.
 
         if ( record->has_packet_id && *acked_count >= acked_capacity )
         {
@@ -1895,6 +1931,11 @@ static int rocketnet_ack_apply_run( struct rocketnet_ack_endpoint_t * endpoint,
         else
         {
             record->acked = 1;
+            if ( record->complete_ack && endpoint->checkpoint && sequence >= endpoint->checkpoint_sequence )
+            {
+                endpoint->confirmed = endpoint->checkpoint;
+                endpoint->checkpoint = 0;
+            }
             if ( sequence >= stats_base && sequence <= stats_top )
             {
                 rocketnet_ack_stats_sent_add_acked( endpoint, sequence, record );

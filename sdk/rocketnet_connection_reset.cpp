@@ -35,6 +35,7 @@ void rocketnet_client_connection_reset( struct rocketnet_client_protocol_t * cli
 #else // #if ROCKETNET_FIXED_POINT
     const double send_rate = client->send_rate;
 #endif // #if ROCKETNET_FIXED_POINT
+    const bool ack_of_ack = client->ack_of_ack;
     const int defer_payload_acks = client->defer_payload_acks;
     struct rocketnet_counters_t * counters = client->counters;
     const rocketnet_client_publish_keys_t publish_keys = client->publish_keys;
@@ -57,6 +58,7 @@ void rocketnet_client_connection_reset( struct rocketnet_client_protocol_t * cli
 
     memcpy( client->packet_filter, packet_filter, sizeof( packet_filter ) );
     client->send_rate = send_rate;
+    client->ack_of_ack = ack_of_ack;
     client->defer_payload_acks = defer_payload_acks;
     client->counters = counters;
     client->state = terminal_state;

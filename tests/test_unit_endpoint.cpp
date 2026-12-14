@@ -520,6 +520,8 @@ static void test_endpoint_back_to_back_over_lossy_array()
     check( stats.acks_lost > 0 );
     check( ep_counter( a, ROCKETNET_COUNTER_MESSAGE_RESENT ) > 0 );
     check( ep_counter( b, ROCKETNET_COUNTER_MESSAGE_RESENT ) > 0 );
+    check( a->endpoint.ordered.builder.messages_resent == ep_counter( a, ROCKETNET_COUNTER_MESSAGE_RESENT ) );
+    check( b->endpoint.ordered.builder.messages_resent == ep_counter( b, ROCKETNET_COUNTER_MESSAGE_RESENT ) );
     check( rn_endpoint_error( &a->endpoint ) == ROCKETNET_DISCONNECT_REASON_NONE );
     check( rn_endpoint_error( &b->endpoint ) == ROCKETNET_DISCONNECT_REASON_NONE );
 
@@ -561,6 +563,8 @@ static void test_endpoint_back_to_back_over_lossy_array()
     // a reset starts a fresh connection on the same region
 
     rn_endpoint_reset( &a->endpoint, 1000.0 + steps * EP_STEP );
+    check( a->endpoint.ordered.builder.messages_resent == 0 );
+    check( ep_counter( a, ROCKETNET_COUNTER_MESSAGE_RESENT ) > 0 );
     check( a->endpoint.ordered.send.next == 0 );
     check( a->endpoint.unreliable_count == 0 );
     check( rn_endpoint_next_packet_bytes( &a->endpoint, 1000.0 + steps * EP_STEP ) == 0 );
