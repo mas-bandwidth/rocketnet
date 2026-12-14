@@ -90,7 +90,7 @@ int rocketnet_client_iocp_init( rocketnet_client_iocp_t * iocp, const rocketnet_
 // proofs/tla/RNBankFifoLayout.tla Complete: a completed receive joins the ready tail
 // ( ready_head + ready_count ) % num_receives, MCRNBankFifoLayoutPosted.cfg.
 
-static void rocketnet_client_iocp_dequeue( rocketnet_client_iocp_t * iocp, double timeout_seconds )
+static void rocketnet_client_iocp_dequeue( rocketnet_client_iocp_t * iocp, rocketnet_time_t timeout_seconds )
 {
     const int max_completions = iocp->num_receives + 1;
     const int count = iocp->port->dequeue( iocp->port_context, iocp->completions, max_completions, timeout_seconds );
@@ -180,7 +180,11 @@ int rocketnet_client_iocp_receive_batch( rocketnet_client_iocp_t * iocp, rocketn
 
     if ( iocp->ready_count < max_packets )
     {
+#if ROCKETNET_FIXED_POINT
+        rocketnet_client_iocp_dequeue( iocp, 0 );
+#else // #if ROCKETNET_FIXED_POINT
         rocketnet_client_iocp_dequeue( iocp, 0.0 );
+#endif // #if ROCKETNET_FIXED_POINT
     }
 
     int num_packets = 0;
@@ -211,13 +215,17 @@ int rocketnet_client_iocp_receive_batch( rocketnet_client_iocp_t * iocp, rocketn
 
 // proofs/tla/RNClientIo.tla IoWait: the wait on the port; DequeueWake consumes the wake
 
-bool rocketnet_client_iocp_wait( rocketnet_client_iocp_t * iocp, bool readable, double timeout_seconds )
+bool rocketnet_client_iocp_wait( rocketnet_client_iocp_t * iocp, bool readable, rocketnet_time_t timeout_seconds )
 {
     rocketnet_assert( iocp );
 
     if ( !iocp->woken && !( readable && iocp->ready_count > 0 ) )
     {
+#if ROCKETNET_FIXED_POINT
+        rocketnet_client_iocp_dequeue( iocp, timeout_seconds > 0 ? timeout_seconds : 0 );
+#else // #if ROCKETNET_FIXED_POINT
         rocketnet_client_iocp_dequeue( iocp, timeout_seconds > 0.0 ? timeout_seconds : 0.0 );
+#endif // #if ROCKETNET_FIXED_POINT
     }
 
     if ( iocp->woken )
@@ -255,7 +263,7 @@ void rocketnet_client_iocp_wake( rocketnet_client_iocp_t * iocp )
 // all. Each other dequeue lowers num_posted, so the total stays bounded by
 // max_waits plus the receives posted at close.
 
-bool rocketnet_client_iocp_close( rocketnet_client_iocp_t * iocp, int max_waits, double wait_seconds )
+bool rocketnet_client_iocp_close( rocketnet_client_iocp_t * iocp, int max_waits, rocketnet_time_t wait_seconds )
 {
     rocketnet_assert( iocp );
 
@@ -371,7 +379,7 @@ static bool rocketnet_client_iocp_win32_post_receive( void * context, int receiv
     return false;
 }
 
-static int rocketnet_client_iocp_win32_dequeue( void * context, rocketnet_client_iocp_completion_t * completions, int max_completions, double timeout_seconds )
+static int rocketnet_client_iocp_win32_dequeue( void * context, rocketnet_client_iocp_completion_t * completions, int max_completions, rocketnet_time_t timeout_seconds )
 {
     rocketnet_client_iocp_io_t * client = (rocketnet_client_iocp_io_t *) context;
 
@@ -379,11 +387,20 @@ static int rocketnet_client_iocp_win32_dequeue( void * context, rocketnet_client
 
     DWORD timeout_ms = 0;
 
+#if ROCKETNET_FIXED_POINT
+    if ( timeout_seconds > 0 )
+    {
+        // whole milliseconds, rounded up, below INFINITE
+        const int64_t ms = rocketnet_time_to_units_wait( timeout_seconds, 1000 );
+        timeout_ms = ms >= (int64_t) 4294967294LL ? (DWORD) 4294967294UL : (DWORD) ms;
+    }
+#else // #if ROCKETNET_FIXED_POINT
     if ( timeout_seconds > 0.0 )
     {
         const double ms = timeout_seconds * 1000.0 + 0.999;
         timeout_ms = ms >= 4294967294.0 ? (DWORD) 4294967294UL : (DWORD) ms;
     }
+#endif // #if ROCKETNET_FIXED_POINT
 
     ULONG count = 0;
     if ( !GetQueuedCompletionStatusEx( client->port, client->entries, (ULONG) max_completions, &count, timeout_ms, FALSE ) )
@@ -478,7 +495,11 @@ static void * rocketnet_client_iocp_create( void * context, const rocketnet_clie
     client->context = context;
     client->ipv6 = bind->type == ROCKETNET_ADDRESS_IPV6;
 
+#if ROCKETNET_FIXED_POINT
+    client->socket = rocketnet_platform_socket_create( context, bind, ROCKETNET_PLATFORM_SOCKET_NON_BLOCKING, 0,
+#else // #if ROCKETNET_FIXED_POINT
     client->socket = rocketnet_platform_socket_create( context, bind, ROCKETNET_PLATFORM_SOCKET_NON_BLOCKING, 0.0f,
+#endif // #if ROCKETNET_FIXED_POINT
                                                        ROCKETNET_SOCKET_SEND_BUFFER_SIZE, ROCKETNET_SOCKET_RECEIVE_BUFFER_SIZE, config->status );
     if ( !client->socket )
     {
@@ -511,7 +532,11 @@ static void * rocketnet_client_iocp_create( void * context, const rocketnet_clie
     {
         rocketnet_warn( "iocp client: no receive could be posted" );
 
+#if ROCKETNET_FIXED_POINT
+        rocketnet_client_iocp_close( &client->core, 0, 0 );
+#else // #if ROCKETNET_FIXED_POINT
         rocketnet_client_iocp_close( &client->core, 0, 0.0 );
+#endif // #if ROCKETNET_FIXED_POINT
 
         CloseHandle( client->port );
 
@@ -530,7 +555,7 @@ static void * rocketnet_client_iocp_create( void * context, const rocketnet_clie
 // and no memory. A drain that does not finish within max_waits keeps the
 // port open, and destroy drains again.
 
-static bool rocketnet_client_iocp_close_handles( rocketnet_client_iocp_io_t * client, int max_waits, double wait_seconds )
+static bool rocketnet_client_iocp_close_handles( rocketnet_client_iocp_io_t * client, int max_waits, rocketnet_time_t wait_seconds )
 {
     if ( !rocketnet_client_iocp_close( &client->core, max_waits, wait_seconds ) )
     {
@@ -557,7 +582,11 @@ static bool rocketnet_client_iocp_close_handles( rocketnet_client_iocp_io_t * cl
 
 static void rocketnet_client_iocp_close_operation( void * transport )
 {
+#if ROCKETNET_FIXED_POINT
+    rocketnet_client_iocp_close_handles( (rocketnet_client_iocp_io_t *) transport, 0, 0 );
+#else // #if ROCKETNET_FIXED_POINT
     rocketnet_client_iocp_close_handles( (rocketnet_client_iocp_io_t *) transport, 0, 0.0 );
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 // RNClientIo Stop and destroy order (docs/CLIENT-IO.md): the I/O thread is
@@ -625,7 +654,7 @@ static int rocketnet_client_iocp_receive_batch_operation( void * transport, rock
 
 // RNClientIo IoWait / waitReadable and the wake (docs/CLIENT-IO.md The wake)
 
-static bool rocketnet_client_iocp_wait_operation( void * transport, bool readable, double timeout_seconds )
+static bool rocketnet_client_iocp_wait_operation( void * transport, bool readable, rocketnet_time_t timeout_seconds )
 {
     rocketnet_client_iocp_io_t * client = (rocketnet_client_iocp_io_t *) transport;
     return rocketnet_client_iocp_wait( &client->core, readable, timeout_seconds );

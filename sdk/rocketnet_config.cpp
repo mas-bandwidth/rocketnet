@@ -144,7 +144,7 @@ static const struct rocketnet_config_field_t rocketnet_message_config_field_tabl
 
 #define ROCKETNET_CLIENT_CONFIG_STRUCT_UINT64( name, def, flags )                                           \
     void (*state_change_callback)( void * context, enum rocketnet_client_state_t previous_state, enum rocketnet_client_state_t current_state );                 \
-    double (*time_callback)( void * context );                                                              \
+    rocketnet_time_t (*time_callback)( void * context );                                                              \
     uint64_t name;
 
 struct rocketnet_client_transport_config_table_t
@@ -169,6 +169,10 @@ struct rocketnet_server_transport_config_table_t
     ROCKETNET_SERVER_TRANSPORT_CONFIG_TABLE_V4( ROCKETNET_CONFIG_STRUCT_INT, ROCKETNET_CONFIG_STRUCT_UINT64, ROCKETNET_CONFIG_STRUCT_BYTES, ROCKETNET_CONFIG_STRUCT_STRING )
     int link_mtus[ROCKETNET_MAX_LINK_MTUS];
     int num_link_mtus;
+#if UINTPTR_MAX == UINT32_MAX
+    uint32_t revision_9_padding;
+#endif
+    ROCKETNET_SERVER_TRANSPORT_CONFIG_TABLE_V5( ROCKETNET_CONFIG_STRUCT_INT, ROCKETNET_CONFIG_STRUCT_UINT64, ROCKETNET_CONFIG_STRUCT_BYTES, ROCKETNET_CONFIG_STRUCT_STRING )
 };
 
 struct rocketnet_message_config_table_t

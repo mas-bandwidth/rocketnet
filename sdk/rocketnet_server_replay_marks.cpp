@@ -450,7 +450,7 @@ bool rocketnet_server_replay_marks_reset_witness_for_test()
     rocketnet_address_t address;
     const bool parsed = rocketnet_address_parse( &address, "198.51.100.91:4091" );
     uint8_t user[ROCKETNET_USER_DATA_BYTES] = {};
-    const int mapping = parsed ? rocketnet_encryption_map_add( map, &address, 1005.0 ) : -1;
+    const int mapping = parsed ? rocketnet_encryption_map_add( map, &address, ROCKETNET_TIME_SECONDS( 1005 ) ) : -1;
     const uint64_t owner_generation = mapping >= 0 ? rocketnet_encryption_map_owner_generation( map, mapping ) : 1;
     const int index = mapping >= 0 ? rocketnet_client_slots_assign( slots, 1, mapping, owner_generation, user ) : -1;
     if ( index == 0 )

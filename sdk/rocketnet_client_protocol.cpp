@@ -15,7 +15,9 @@
 #include "rocketnet_test_seams.h"
 
 #include <sodium.h>
+#if !ROCKETNET_FIXED_POINT
 #include <math.h>
+#endif // #if !ROCKETNET_FIXED_POINT
 #include <string.h>
 
 void rocketnet_client_protocol_pick_server_address( const struct rocketnet_connect_data_t * token_fields,
@@ -128,7 +130,7 @@ void rocketnet_client_protocol_init( struct rocketnet_client_protocol_t * client
     client->counters = counters;
     client->state = ROCKETNET_CLIENT_TRANSPORT_STATE_DISCONNECTED;
     client->client_index = -1;
-    client->state_first_send_time = -1.0;
+    client->state_first_send_time = -ROCKETNET_TIME_ONE;
     client->link_mtus[0] = ROCKETNET_LINK_MTU_MAX;
     client->num_link_mtus = 1;
     rocketnet_ack_endpoint_reset( &client->ack );
@@ -232,9 +234,13 @@ static int rocketnet_client_write_probe( struct rocketnet_client_protocol_t * cl
 // the first pairs' interval: FIRST_INTERVAL, or twice the handshake's round
 // trip when that is longer, never above MAX_INTERVAL
 
-static double rocketnet_client_probe_first_interval( const struct rocketnet_client_protocol_t * client )
+static rocketnet_time_t rocketnet_client_probe_first_interval( const struct rocketnet_client_protocol_t * client )
 {
+#if ROCKETNET_FIXED_POINT
+    rocketnet_time_t interval = 2 * client->rtt_estimate;
+#else // #if ROCKETNET_FIXED_POINT
     double interval = 2.0 * client->rtt_estimate;
+#endif // #if ROCKETNET_FIXED_POINT
     if ( interval < ROCKETNET_LINK_MTU_PROBE_FIRST_INTERVAL_SECONDS )
     {
         interval = ROCKETNET_LINK_MTU_PROBE_FIRST_INTERVAL_SECONDS;
@@ -264,7 +270,7 @@ static void rocketnet_client_probe_done( struct rocketnet_client_protocol_t * cl
 // proofs/tla/RNPathProbe.tla ClientRuleOut, and ClientRecvLarge at P0's
 // check): no pair is out or sent until then
 
-static void rocketnet_client_probe_wait( struct rocketnet_client_protocol_t * client, double current_time )
+static void rocketnet_client_probe_wait( struct rocketnet_client_protocol_t * client, rocketnet_time_t current_time )
 {
     rocketnet_assert( client->probe_ruled );
 
@@ -275,7 +281,11 @@ static void rocketnet_client_probe_wait( struct rocketnet_client_protocol_t * cl
     client->probe_pair_small = 0;
     client->probe_pair_large = 0;
 
+#if ROCKETNET_FIXED_POINT
+    rocketnet_debug( "client waits " ROCKETNET_TIME_FORMAT " seconds to re-try packet size %d bytes", ROCKETNET_TIME_PRINT( client->probe_next_time - current_time ),
+#else // #if ROCKETNET_FIXED_POINT
     rocketnet_debug( "client waits %.1f seconds to re-try packet size %d bytes", client->probe_next_time - current_time,
+#endif // #if ROCKETNET_FIXED_POINT
                      client->probe_candidates[client->probe_index] );
 }
 
@@ -285,7 +295,7 @@ static void rocketnet_client_probe_wait( struct rocketnet_client_protocol_t * cl
 // goes up one step at a time, so a raise moves it to the next size up, its
 // first pair due now, and a raise to the largest candidate ends it
 
-static void rocketnet_client_probe_raise( struct rocketnet_client_protocol_t * client, int packet_bytes, double current_time )
+static void rocketnet_client_probe_raise( struct rocketnet_client_protocol_t * client, int packet_bytes, rocketnet_time_t current_time )
 {
     rocketnet_assert( packet_bytes > rocketnet_client_protocol_packet_bytes( client ) );
 
@@ -307,7 +317,11 @@ static void rocketnet_client_probe_raise( struct rocketnet_client_protocol_t * c
     client->probe_ruled = 0;
     client->probe_waiting = 0;
     client->probe_retries = 0;
+#if ROCKETNET_FIXED_POINT
+    client->probe_retry_time = 0;
+#else // #if ROCKETNET_FIXED_POINT
     client->probe_retry_time = 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
     client->probe_interval = rocketnet_client_probe_first_interval( client );
     client->probe_next_time = current_time;
     client->probe_pair_out = 0;
@@ -319,23 +333,35 @@ static void rocketnet_client_probe_raise( struct rocketnet_client_protocol_t * c
 // answers it, folded as a running minimum. disarms until the next state's
 // first send, so each handshake exchange contributes at most one sample.
 
-static void rocketnet_client_rtt_sample( struct rocketnet_client_protocol_t * client, double current_time )
+static void rocketnet_client_rtt_sample( struct rocketnet_client_protocol_t * client, rocketnet_time_t current_time )
 {
+#if ROCKETNET_FIXED_POINT
+    if ( client->state_first_send_time < 0 )
+#else // #if ROCKETNET_FIXED_POINT
     if ( client->state_first_send_time < 0.0 )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         return;
     }
 
-    const double sample = current_time - client->state_first_send_time;
+    const rocketnet_time_t sample = current_time - client->state_first_send_time;
 
-    client->state_first_send_time = -1.0;
+    client->state_first_send_time = -ROCKETNET_TIME_ONE;
 
+#if ROCKETNET_FIXED_POINT
+    if ( sample < 0 )
+#else // #if ROCKETNET_FIXED_POINT
     if ( sample < 0.0 )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         return;
     }
 
+#if ROCKETNET_FIXED_POINT
+    if ( client->rtt_estimate == 0 || sample < client->rtt_estimate )
+#else // #if ROCKETNET_FIXED_POINT
     if ( client->rtt_estimate == 0.0 || sample < client->rtt_estimate )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         client->rtt_estimate = sample;
     }
@@ -392,7 +418,7 @@ void rocketnet_client_protocol_pick_server_address( const struct rocketnet_conne
 
 int rocketnet_client_protocol_connect( struct rocketnet_client_protocol_t * client,
                                        const uint8_t * connect_token,
-                                       double current_time,
+                                       rocketnet_time_t current_time,
                                        uint64_t current_timestamp )
 {
     rocketnet_assert( client );
@@ -486,7 +512,7 @@ int rocketnet_client_protocol_connect( struct rocketnet_client_protocol_t * clie
 
     client->attempt_start_time = current_time;
     client->last_receive_time = current_time;
-    client->last_send_time = current_time - 1000.0;         // the first update sends immediately
+    client->last_send_time = current_time - ROCKETNET_TIME_SECONDS( 1000 );         // the first update sends immediately
     client->total_deadline_seconds = client->token_fields.expire_timestamp - client->token_fields.create_timestamp;
     client->timeout_seconds = client->token_fields.timeout_seconds;
 
@@ -502,7 +528,18 @@ int rocketnet_client_protocol_connect( struct rocketnet_client_protocol_t * clie
 // proofs/tla/ClientConnection.tla Tick (TickRule with Erase TRUE): the deadline or the
 // timeout goes through rocketnet_client_set_state, which zeroes the keys.
 
-static void rocketnet_client_check_deadlines( struct rocketnet_client_protocol_t * client, double current_time )
+#if ROCKETNET_FIXED_POINT
+// a token lifetime as a rocketnet_time_t: a lifetime of 2^30 seconds or more (no
+// elapsed time on the clamped update clock reaches it) saturates there, so the
+// conversion cannot overflow
+
+rocketnet_time_t rocketnet_client_lifetime( uint64_t seconds )
+{
+    return seconds >= ( (uint64_t) 1 << 30 ) ? ROCKETNET_UPDATE_CLOCK_LIMIT : rocketnet_time_from_seconds( (int64_t) seconds );
+}
+
+#endif // #if ROCKETNET_FIXED_POINT
+static void rocketnet_client_check_deadlines( struct rocketnet_client_protocol_t * client, rocketnet_time_t current_time )
 {
     if ( client->state <= ROCKETNET_CLIENT_TRANSPORT_STATE_DISCONNECTED )
     {
@@ -514,7 +551,11 @@ static void rocketnet_client_check_deadlines( struct rocketnet_client_protocol_t
     // only the silence timeout below (T, proofs/tla/RNEndpoint.tla Elapse) ends the wait
 
     if ( client->state < ROCKETNET_CLIENT_TRANSPORT_STATE_SENDING_CONNECTION_RESPONSE &&
+#if ROCKETNET_FIXED_POINT
+         current_time - client->attempt_start_time >= rocketnet_client_lifetime( client->total_deadline_seconds ) )
+#else // #if ROCKETNET_FIXED_POINT
          current_time - client->attempt_start_time >= (double) client->total_deadline_seconds )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         rocketnet_debug( "client connect failed. connect token expired during handshake" );
 
@@ -523,7 +564,11 @@ static void rocketnet_client_check_deadlines( struct rocketnet_client_protocol_t
     }
 
     if ( client->timeout_seconds > 0 &&
+#if ROCKETNET_FIXED_POINT
+         current_time - client->last_receive_time >= rocketnet_time_from_seconds( client->timeout_seconds ) )
+#else // #if ROCKETNET_FIXED_POINT
          current_time - client->last_receive_time >= (double) client->timeout_seconds )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         int timed_out_state = -( client->state + 1 );
 
@@ -557,7 +602,7 @@ static int rocketnet_client_write_session_packet( struct rocketnet_client_protoc
                                                   uint8_t packet_type,
                                                   const uint8_t * type_data,
                                                   int type_data_bytes,
-                                                  double current_time,
+                                                  rocketnet_time_t current_time,
                                                   uint8_t * out_packet )
 {
     uint8_t plaintext[ROCKETNET_ACK_BLOCK_MAX_BYTES + 8];
@@ -615,15 +660,15 @@ static int rocketnet_client_write_session_packet( struct rocketnet_client_protoc
 // tolerance takes that rounding out and nothing else: no real clock schedules
 // an update within a microsecond of the boundary on purpose (TRANSPORT.md t17).
 
-static bool rocketnet_client_send_due( const struct rocketnet_client_protocol_t * client, double current_time )
+static bool rocketnet_client_send_due( const struct rocketnet_client_protocol_t * client, rocketnet_time_t current_time )
 {
-    return current_time - client->last_send_time >= 1.0 / client->send_rate - ROCKETNET_SEND_INTERVAL_TOLERANCE_SECONDS;
+    return current_time - client->last_send_time >= ROCKETNET_TIME_ONE / client->send_rate - ROCKETNET_SEND_INTERVAL_TOLERANCE_SECONDS;
 }
 
 // the early send counts only in the two states whose advance arms it
 // (proofs/tla/ClientConnection.tla ClientEarlySend; RNPathProbe.tla maySend)
 
-static inline bool rocketnet_client_send_ready( const struct rocketnet_client_protocol_t * client, double current_time )
+static inline bool rocketnet_client_send_ready( const struct rocketnet_client_protocol_t * client, rocketnet_time_t current_time )
 {
     const bool early_send = client->handshake_early_send &&
                             ( client->state == ROCKETNET_CLIENT_TRANSPORT_STATE_SENDING_CONNECTION_REQUEST ||
@@ -632,7 +677,7 @@ static inline bool rocketnet_client_send_ready( const struct rocketnet_client_pr
     return early_send || rocketnet_client_send_due( client, current_time );
 }
 
-bool rocketnet_client_protocol_send_ready( const struct rocketnet_client_protocol_t * client, double current_time )
+bool rocketnet_client_protocol_send_ready( const struct rocketnet_client_protocol_t * client, rocketnet_time_t current_time )
 {
     rocketnet_assert( client );
     return rocketnet_client_send_ready( client, current_time );
@@ -641,7 +686,7 @@ bool rocketnet_client_protocol_send_ready( const struct rocketnet_client_protoco
 // proofs/tla/ClientConnection.tla ClientSend and ClientEarlySend
 
 void rocketnet_client_protocol_update( struct rocketnet_client_protocol_t * client,
-                                       double current_time,
+                                       rocketnet_time_t current_time,
                                        uint8_t * out_packet,
                                        int * out_packet_bytes )
 {
@@ -696,7 +741,11 @@ void rocketnet_client_protocol_update( struct rocketnet_client_protocol_t * clie
 
     client->last_send_time = current_time;
 
+#if ROCKETNET_FIXED_POINT
+    if ( client->state_first_send_time < 0 )
+#else // #if ROCKETNET_FIXED_POINT
     if ( client->state_first_send_time < 0.0 )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         client->state_first_send_time = current_time;
     }
@@ -848,7 +897,7 @@ static int rocketnet_client_process_cookie( struct rocketnet_client_protocol_t *
 
     if ( client->state == ROCKETNET_CLIENT_TRANSPORT_STATE_REQUESTING_COOKIE )
     {
-        client->state_first_send_time = -1.0;
+        client->state_first_send_time = -ROCKETNET_TIME_ONE;
         rocketnet_client_set_state( client, ROCKETNET_CLIENT_TRANSPORT_STATE_SENDING_CONNECTION_REQUEST );
         client->handshake_early_send = 1;
     }
@@ -861,7 +910,7 @@ static int rocketnet_client_process_cookie( struct rocketnet_client_protocol_t *
 static int rocketnet_client_process_challenge( struct rocketnet_client_protocol_t * client,
                                                const uint8_t * packet_data,
                                                int packet_bytes,
-                                               double current_time )
+                                               rocketnet_time_t current_time )
 {
     uint64_t * counters = client->counters->values;
 
@@ -1009,7 +1058,7 @@ static int rocketnet_client_process_challenge( struct rocketnet_client_protocol_
 static int rocketnet_client_process_probe( struct rocketnet_client_protocol_t * client,
                                            const uint8_t * packet_data,
                                            int packet_bytes,
-                                           double current_time )
+                                           rocketnet_time_t current_time )
 {
     uint64_t * counters = client->counters->values;
 
@@ -1154,7 +1203,7 @@ static int rocketnet_client_process_probe( struct rocketnet_client_protocol_t * 
 // ClientFail, ClientRetry and ClientSendConfirm
 
 void rocketnet_client_protocol_probe_update( struct rocketnet_client_protocol_t * client,
-                                             double current_time,
+                                             rocketnet_time_t current_time,
                                              uint8_t * out_small,
                                              int * out_small_bytes,
                                              uint8_t * out_large,
@@ -1239,7 +1288,11 @@ int rocketnet_client_protocol_probe_resolve( struct rocketnet_client_protocol_t 
     else if ( !client->probe_pair_small )
     {
         client->probe_strikes = 0;
+#if ROCKETNET_FIXED_POINT
+        client->probe_interval *= 2;
+#else // #if ROCKETNET_FIXED_POINT
         client->probe_interval *= 2.0;
+#endif // #if ROCKETNET_FIXED_POINT
         if ( client->probe_interval > ROCKETNET_LINK_MTU_PROBE_MAX_INTERVAL_SECONDS )
         {
             client->probe_interval = ROCKETNET_LINK_MTU_PROBE_MAX_INTERVAL_SECONDS;
@@ -1262,7 +1315,7 @@ int rocketnet_client_protocol_probe_resolve( struct rocketnet_client_protocol_t 
 // of the connection's size are not (ClientFail); its large reply sends the
 // walk to the wait (rocketnet_client_process_probe)
 
-int rocketnet_client_protocol_probe_rule_out( struct rocketnet_client_protocol_t * client, double current_time )
+int rocketnet_client_protocol_probe_rule_out( struct rocketnet_client_protocol_t * client, rocketnet_time_t current_time )
 {
     rocketnet_assert( client );
     rocketnet_assert( client->probing );
@@ -1341,7 +1394,7 @@ int rocketnet_client_protocol_probe_retry( struct rocketnet_client_protocol_t * 
 // one new pair number (ClientSendPair)
 
 void rocketnet_client_protocol_probe_send_pair( struct rocketnet_client_protocol_t * client,
-                                                double current_time,
+                                                rocketnet_time_t current_time,
                                                 uint8_t * out_small,
                                                 int * out_small_bytes,
                                                 uint8_t * out_large,
@@ -1377,7 +1430,7 @@ void rocketnet_client_protocol_probe_send_pair( struct rocketnet_client_protocol
 static int rocketnet_client_process_denied( struct rocketnet_client_protocol_t * client,
                                             const uint8_t * packet_data,
                                             int packet_bytes,
-                                            double current_time )
+                                            rocketnet_time_t current_time )
 {
     uint64_t * counters = client->counters->values;
 
@@ -1534,7 +1587,7 @@ static int rocketnet_client_open_session( struct rocketnet_client_protocol_t * c
                                           const struct rocketnet_client_session_counters_t * type_counters,
                                           const uint8_t * packet_data,
                                           int packet_bytes,
-                                          double current_time,
+                                          rocketnet_time_t current_time,
                                           uint8_t * opened,
                                           int opened_capacity,
                                           int * out_type_data_offset,
@@ -1766,7 +1819,7 @@ static int rocketnet_client_validate_keep_alive( struct rocketnet_client_protoco
 static int rocketnet_client_process_keep_alive( struct rocketnet_client_protocol_t * client,
                                                 const uint8_t * packet_data,
                                                 int packet_bytes,
-                                                double current_time )
+                                                rocketnet_time_t current_time )
 {
     static const struct rocketnet_client_session_counters_t type_counters = {
         ROCKETNET_COUNTER_CLIENT_KEEP_ALIVE_RECEIVED, ROCKETNET_COUNTER_CLIENT_KEEP_ALIVE_WRONG_STATE,
@@ -1817,7 +1870,11 @@ static int rocketnet_client_process_keep_alive( struct rocketnet_client_protocol
             client->probe_ruled = 0;
             client->probe_waiting = 0;
             client->probe_retries = 0;
+#if ROCKETNET_FIXED_POINT
+            client->probe_retry_time = 0;
+#else // #if ROCKETNET_FIXED_POINT
             client->probe_retry_time = 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
             client->probe_pair = 0;
             client->probe_pair_out = 0;
             client->probe_next_time = current_time;
@@ -1831,7 +1888,7 @@ static int rocketnet_client_process_keep_alive( struct rocketnet_client_protocol
 static int rocketnet_client_process_payload( struct rocketnet_client_protocol_t * client,
                                              const uint8_t * packet_data,
                                              int packet_bytes,
-                                             double current_time,
+                                             rocketnet_time_t current_time,
                                              uint8_t * out_payload,
                                              int * out_payload_bytes )
 {
@@ -1876,7 +1933,7 @@ static int rocketnet_client_process_payload( struct rocketnet_client_protocol_t 
 static int rocketnet_client_process_ack( struct rocketnet_client_protocol_t * client,
                                          const uint8_t * packet_data,
                                          int packet_bytes,
-                                         double current_time )
+                                         rocketnet_time_t current_time )
 {
     static const struct rocketnet_client_session_counters_t type_counters = {
         ROCKETNET_COUNTER_CLIENT_ACK_RECEIVED, ROCKETNET_COUNTER_CLIENT_ACK_WRONG_STATE,
@@ -1909,7 +1966,7 @@ static int rocketnet_client_process_ack( struct rocketnet_client_protocol_t * cl
 static int rocketnet_client_process_disconnect( struct rocketnet_client_protocol_t * client,
                                                 const uint8_t * packet_data,
                                                 int packet_bytes,
-                                                double current_time )
+                                                rocketnet_time_t current_time )
 {
     static const struct rocketnet_client_session_counters_t type_counters = {
         ROCKETNET_COUNTER_CLIENT_DISCONNECT_RECEIVED, ROCKETNET_COUNTER_CLIENT_DISCONNECT_WRONG_STATE,
@@ -1942,7 +1999,7 @@ static int rocketnet_client_process_disconnect( struct rocketnet_client_protocol
 int rocketnet_client_protocol_process_packet( struct rocketnet_client_protocol_t * client,
                                               const uint8_t * packet_data,
                                               int packet_bytes,
-                                              double current_time,
+                                              rocketnet_time_t current_time,
                                               uint8_t * out_payload,
                                               int out_payload_capacity,
                                               int * out_payload_bytes )
@@ -2059,7 +2116,7 @@ int rocketnet_client_protocol_process_record( struct rocketnet_client_protocol_t
                                               int packet_bytes,
                                               uint8_t verdict,
                                               uint64_t sequence,
-                                              double current_time,
+                                              rocketnet_time_t current_time,
                                               uint8_t * out_payload,
                                               int out_payload_capacity,
                                               int * out_payload_bytes )
@@ -2110,7 +2167,7 @@ int rocketnet_client_protocol_seal_payload_frame( struct rocketnet_client_protoc
                                                   uint64_t packet_id,
                                                   uint8_t * wire_start,
                                                   int payload_bytes,
-                                                  double current_time )
+                                                  rocketnet_time_t current_time )
 {
     rocketnet_assert( client );
     rocketnet_assert( wire_start );
@@ -2150,7 +2207,11 @@ int rocketnet_client_protocol_seal_payload_frame( struct rocketnet_client_protoc
 
     rocketnet_platform_atomic_store_u64( &client->ack.ack_debt, 0 );        // fill-phase threads reset concurrently
 
+#if ROCKETNET_FIXED_POINT
+    rocketnet_platform_atomic_store_time( &client->last_send_time, current_time );
+#else // #if ROCKETNET_FIXED_POINT
     rocketnet_platform_atomic_store_double( &client->last_send_time, current_time );
+#endif // #if ROCKETNET_FIXED_POINT
 
     return wire_bytes;
 }
@@ -2159,7 +2220,7 @@ int rocketnet_client_protocol_seal_payload_frame( struct rocketnet_client_protoc
 int rocketnet_client_protocol_write_payload( struct rocketnet_client_protocol_t * client,
                                              const uint8_t * payload_data,
                                              int payload_bytes,
-                                             double current_time,
+                                             rocketnet_time_t current_time,
                                              uint8_t * out_packet )
 {
     rocketnet_assert( client );
@@ -2266,15 +2327,23 @@ void rocketnet_client_protocol_disconnect( struct rocketnet_client_protocol_t * 
     }
 }
 
-double rocketnet_client_protocol_rtt( const struct rocketnet_client_protocol_t * client )
+rocketnet_time_t rocketnet_client_protocol_rtt( const struct rocketnet_client_protocol_t * client )
 {
     rocketnet_assert( client );
 
     // the ack endpoint publishes its rtt, the minimum retained first-ack
+#if ROCKETNET_FIXED_POINT
+    // sample as a rocketnet_time_t (0 while there is none), on every block that
+#else // #if ROCKETNET_FIXED_POINT
     // sample in milliseconds (0 while there is none), on every block that
+#endif // #if ROCKETNET_FIXED_POINT
     // newly acks; the connection's reset clears it
 
+#if ROCKETNET_FIXED_POINT
+    return client->ack.rtt;
+#else // #if ROCKETNET_FIXED_POINT
     return (double) client->ack.rtt / 1000.0;
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 void rocketnet_client_protocol_accept_payload( struct rocketnet_client_protocol_t * client, uint64_t sequence )

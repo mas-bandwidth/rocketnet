@@ -253,7 +253,7 @@ bool rn_region_layout( const rocketnet_message_config_t * config, rn_region_layo
     layout->bytes[RN_PART_CHANNEL_SEND] = sizeof( rn_channel_send_t ) * C;
     layout->bytes[RN_PART_CHANNEL_RECEIVE] = sizeof( rn_channel_receive_t ) * C;
     layout->bytes[RN_PART_SEND_NUMBERS] = sizeof( rn_send_number_t ) * W;
-    layout->bytes[RN_PART_SEND_FIRST_SENDS] = sizeof( double ) * W;
+    layout->bytes[RN_PART_SEND_FIRST_SENDS] = sizeof( rocketnet_time_t ) * W;
     layout->bytes[RN_PART_RECEIVE_DESCRIPTORS] = sizeof( rn_receive_descriptor_t ) * W;
     layout->bytes[RN_PART_RECEIVED_BITS] = W / 8;                                   // W is a power of two, at least 64: whole u64 words
     layout->bytes[RN_PART_HELD_INDEX] = sizeof( rn_held_entry_t ) * 2 * W;
@@ -571,7 +571,9 @@ static void rn_region_point( rn_region_t * region, uint8_t * base, const rn_regi
     region->channel_send = (rn_channel_send_t *) ( base + layout->offset[RN_PART_CHANNEL_SEND] );
     region->channel_receive = (rn_channel_receive_t *) ( base + layout->offset[RN_PART_CHANNEL_RECEIVE] );
     region->send_numbers = (rn_send_number_t *) ( base + layout->offset[RN_PART_SEND_NUMBERS] );
-    region->send_first_sends = (double *) ( base + layout->offset[RN_PART_SEND_FIRST_SENDS] );
+    // A separately aligned array of clock samples in the arena.
+    void * first_sends = base + layout->offset[RN_PART_SEND_FIRST_SENDS];
+    region->send_first_sends = static_cast<rocketnet_time_t *>( first_sends );
     region->receive_descriptors = (rn_receive_descriptor_t *) ( base + layout->offset[RN_PART_RECEIVE_DESCRIPTORS] );
     region->received_bits = (uint64_t *) ( base + layout->offset[RN_PART_RECEIVED_BITS] );
     region->held_index = (rn_held_entry_t *) ( base + layout->offset[RN_PART_HELD_INDEX] );

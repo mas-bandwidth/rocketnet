@@ -5,6 +5,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_DRIVER_H
 #define ROCKETNET_SDK_ROCKETNET_DRIVER_H
 
+#include "rocketnet_time.h"
 #include "rocketnet_internal.h"
 #include "rocketnet_packet_batch.h"
 
@@ -247,7 +248,7 @@ struct rocketnet_client_transport_io_operations_t
     // the socket is readable (only when readable is true), or
     // timeout_seconds pass; consumes the wake. With readable false the
     // socket's readiness is ignored. Returns true when woken or readable.
-    bool ( *wait )( void * transport, bool readable, double timeout_seconds );
+    bool ( *wait )( void * transport, bool readable, rocketnet_time_t timeout_seconds );
 
     // optional, with wait; any thread. Sets the level-triggered wake, so a
     // wait in progress or the next wait returns at once. Called by shutdown

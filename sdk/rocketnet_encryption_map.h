@@ -8,6 +8,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_ENCRYPTION_MAP_H
 #define ROCKETNET_SDK_ROCKETNET_ENCRYPTION_MAP_H
 
+#include "rocketnet_time.h"
 #include <stdint.h>
 #include "rocketnet_history.h"
 #include "rocketnet_address.h"
@@ -34,7 +35,7 @@
 // whichever of its idle and handshake deadlines comes first. The idle clock
 // starts at creation. A request refreshes it only when its salt matches,
 // and a response that opens under the mapping refreshes it too.
-#define ROCKETNET_HALF_OPEN_IDLE_TIMEOUT_SECONDS 10.0
+#define ROCKETNET_HALF_OPEN_IDLE_TIMEOUT_SECONDS ROCKETNET_TIME_SECONDS( 10 )
 
 struct rocketnet_replay_protection_t
 {
@@ -46,8 +47,8 @@ struct rocketnet_replay_protection_t
 // index as the mapping's crypto/replay payload; the latter is never needed
 // for the common non-expiring timeout check.
 #define ROCKETNET_ENCRYPTION_MAPPING_CONTROL_LAYOUT_FIELDS( X ) \
-    X( handshake_deadline, double handshake_deadline ) \
-    X( last_receive_time, double last_receive_time ) \
+    X( handshake_deadline, rocketnet_time_t handshake_deadline ) \
+    X( last_receive_time, rocketnet_time_t last_receive_time ) \
     X( timeout_seconds, int32_t timeout_seconds ) \
     X( client_index, int client_index ) \
     X( established, int established )
@@ -79,8 +80,8 @@ static_assert( sizeof( struct rocketnet_encryption_mapping_control_t ) == 32, "t
     X( user_data, uint8_t user_data[ROCKETNET_USER_DATA_BYTES] )                                                                                                   \
     X( token_identifier, uint8_t token_identifier[ROCKETNET_TOKEN_IDENTIFIER_BYTES] )                                                                              \
     X( token_expire_timestamp, uint64_t token_expire_timestamp )                                                                                                   \
-    X( last_send_time, double last_send_time ) /* refreshed by every send; suppresses keep-alives once one has been acknowledged */                                \
-    X( last_keep_alive_send_time, double last_keep_alive_send_time ) /* refreshed by keep-alives alone; paces them until one has been acknowledged */              \
+    X( last_send_time, rocketnet_time_t last_send_time ) /* refreshed by every send; suppresses keep-alives once one has been acknowledged */                                \
+    X( last_keep_alive_send_time, rocketnet_time_t last_keep_alive_send_time ) /* refreshed by keep-alives alone; paces them until one has been acknowledged */              \
     X( send_sequence_handshake, uint64_t send_sequence_handshake ) /* next handshake-phase sequence to send */                                                     \
     X( send_sequence_session, uint64_t send_sequence_session ) /* next session-phase sequence to send */                                                           \
     X( handshake_highest_opened, uint64_t handshake_highest_opened )                                                                                              \
@@ -121,7 +122,7 @@ int rocketnet_encryption_map_full( const struct rocketnet_encryption_map_t * map
 
 int rocketnet_encryption_map_add( struct rocketnet_encryption_map_t * map,
                                   const struct rocketnet_address_t * address,
-                                  double handshake_deadline );
+                                  rocketnet_time_t handshake_deadline );
 
 // the cold payload for an index returned by find or add
 

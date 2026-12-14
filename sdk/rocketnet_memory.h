@@ -21,7 +21,11 @@
 // host RAM or authorize overcommit. Callers must leave room for other components,
 // allocator overhead, thread stacks, kernel buffers and their application.
 #if ROCKETNET_XDP_MEMORY_MIB < 1 || ROCKETNET_XDP_MEMORY_MIB > 1048576
+#if ROCKETNET_FIXED_POINT
+#error RocketNet memory budgets must be 1 to 1048576 MiB
+#else // #if ROCKETNET_FIXED_POINT
 #error RocketNet memory budgets must be 1..1048576 MiB
+#endif // #if ROCKETNET_FIXED_POINT
 #endif // #if ROCKETNET_XDP_MEMORY_MIB < 1 || ROCKETNET_XDP_MEMORY_MIB > 1048576
 
 inline bool rocketnet_memory_add( uint64_t & total, uint64_t count, uint64_t stride )

@@ -8,6 +8,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_CLIENT_IO_H
 #define ROCKETNET_SDK_ROCKETNET_CLIENT_IO_H
 
+#include "rocketnet_time.h"
 #include <atomic>
 #include <stdint.h>
 #include <stddef.h>
@@ -46,11 +47,11 @@ void rocketnet_client_io_wipe( void * data, size_t bytes );
 // an unrecorded observation (1000 clients on one host woke 340,000 times a
 // second and starved threads for seconds), not a docs/runs/ measurement;
 // 0.05 s is a chosen design value.
-#define ROCKETNET_CLIENT_IO_GUARD_TIMEOUT_SECONDS 0.05    // a guard, never a cadence
+#define ROCKETNET_CLIENT_IO_GUARD_TIMEOUT_SECONDS ROCKETNET_TIME_MS( 50 )    // a guard, never a cadence
 // The retry wait when a transient send refusal (EAGAIN/ENOBUFS) leaves
 // committed slots unsent: brief enough that the filling ring does not
 // overflow while the kernel send buffer drains.
-#define ROCKETNET_CLIENT_IO_SEND_RETRY_TIMEOUT_SECONDS 0.002
+#define ROCKETNET_CLIENT_IO_SEND_RETRY_TIMEOUT_SECONDS ROCKETNET_TIME_MS( 2 )
 
 // The receive buffers: the receive handoff of sdk/rocketnet_receive_handoff.h
 // (proofs/tla/RNReceiveHandoff.tla). The I/O thread appends to one and commits
@@ -107,7 +108,7 @@ struct rocketnet_client_receive_buffer_t
 {
     int num_packets;
     rocketnet_address_t from[ROCKETNET_NUM_CLIENT_PACKETS];
-    double receive_time[ROCKETNET_NUM_CLIENT_PACKETS];
+    rocketnet_time_t receive_time[ROCKETNET_NUM_CLIENT_PACKETS];
     uint8_t * packet_data[ROCKETNET_NUM_CLIENT_PACKETS];
     size_t packet_bytes[ROCKETNET_NUM_CLIENT_PACKETS];
     uint8_t verdict[ROCKETNET_NUM_CLIENT_PACKETS];
@@ -275,9 +276,9 @@ struct rocketnet_client_io_t
     struct rocketnet_receive_handoff_t receive;
     rocketnet_client_receive_buffer_t * buffer[ROCKETNET_CLIENT_IO_NUM_BUFFERS];
     int fill_slots;                             // data slots used in the I/O thread's buffer
-    double ( *time )( void * context );
+    rocketnet_time_t ( *time )( void * context );
     void * time_context;
-    double guard_timeout_seconds;               // ROCKETNET_CLIENT_IO_GUARD_TIMEOUT_SECONDS
+    rocketnet_time_t guard_timeout_seconds;              // ROCKETNET_CLIENT_IO_GUARD_TIMEOUT_SECONDS
     std::atomic<bool> quit;
     std::atomic<bool> stopped; // released only after the final core access
     std::atomic<bool> stop_woken; // stored by the main thread once stop's wake call has returned; the I/O thread's exit closes the wake handle only after it
@@ -297,7 +298,7 @@ struct rocketnet_client_io_t
 inline void rocketnet_client_io_init( rocketnet_client_io_t * io, const rocketnet_client_transport_io_t * transport,
                                       rocketnet_platform_mutex_t * mutex, const rocketnet_client_io_ring_view_t * views,
                                       rocketnet_client_receive_buffer_t * const * buffers,
-                                      double ( *time )( void * context ), void * time_context )
+                                      rocketnet_time_t ( *time )( void * context ), void * time_context )
 {
     io->transport = transport;
     io->mutex = mutex;
@@ -580,7 +581,7 @@ inline void rocketnet_client_io_decrypt_datagram( rocketnet_client_io_t * io, co
 // One received datagram becomes the next record of the buffer in hand.
 
 inline void rocketnet_client_io_fill_record( rocketnet_client_io_t * io, rocketnet_client_receive_buffer_t * buffer,
-                                             const rocketnet_address_t * from, double now, uint8_t * packet_data, size_t packet_bytes )
+                                             const rocketnet_address_t * from, rocketnet_time_t now, uint8_t * packet_data, size_t packet_bytes )
 {
     const int index = buffer->num_packets++;
     buffer->from[index] = *from;
@@ -939,7 +940,7 @@ inline void rocketnet_client_io_discard_at_stop( rocketnet_client_io_t * io )
             continue;
         }
 #endif // #if ROCKETNET_DEV
-        rocketnet_platform_sleep( 0.0001 );
+        rocketnet_platform_sleep( ROCKETNET_TIME_US( 100 ) );
     }
 
     if ( operations->close )
@@ -1045,7 +1046,7 @@ inline int rocketnet_client_io_step( rocketnet_client_io_t * io, bool block )
             const int max_packets = room < ROCKETNET_CLIENT_IO_BATCH ? room : ROCKETNET_CLIENT_IO_BATCH;
             rocketnet_address_t from[ROCKETNET_CLIENT_IO_BATCH];
             int packet_bytes[ROCKETNET_CLIENT_IO_BATCH];
-            const double now = io->time( io->time_context );
+            const rocketnet_time_t now = io->time( io->time_context );
             uint8_t * packet_data = buffer->data + (size_t) io->fill_slots * ROCKETNET_FRAME_SIZE;
             const int got = io->transport->operations->receive_batch( io->transport->instance, from, packet_data,
                                                                       ROCKETNET_FRAME_SIZE, packet_bytes, max_packets );
@@ -1112,7 +1113,7 @@ inline int rocketnet_client_io_step( rocketnet_client_io_t * io, bool block )
         else
         {
             rocketnet_address_t from;
-            const double now = io->time( io->time_context );
+            const rocketnet_time_t now = io->time( io->time_context );
             uint8_t * packet_data = buffer->data + (size_t) io->fill_slots * ROCKETNET_FRAME_SIZE;
             const int bytes = io->transport->operations->receive( io->transport->instance, &from, packet_data,
                                                                   ROCKETNET_RECEIVE_PACKET_BYTES );
@@ -1191,7 +1192,7 @@ inline int rocketnet_client_io_step( rocketnet_client_io_t * io, bool block )
         // (EAGAIN/ENOBUFS): retry in 1-2 ms instead of after the idle guard,
         // or the filling ring overflows while no inbound traffic wakes us.
         const bool send_pending = io->send_ring >= 0 && io->send_slot < io->committed[io->send_ring];
-        double timeout = io->guard_timeout_seconds;
+        rocketnet_time_t timeout = io->guard_timeout_seconds;
         if ( send_pending && ROCKETNET_CLIENT_IO_SEND_RETRY_TIMEOUT_SECONDS < timeout )
         {
             timeout = ROCKETNET_CLIENT_IO_SEND_RETRY_TIMEOUT_SECONDS;
@@ -1222,7 +1223,7 @@ inline void rocketnet_client_io_thread_function( rocketnet_platform_thread_t * t
 
         if ( result == ROCKETNET_CLIENT_IO_IDLE && !io->transport->operations->wait )
         {
-            rocketnet_platform_thread_sleep( thread, 0.001 );
+            rocketnet_platform_thread_sleep( thread, ROCKETNET_TIME_MS( 1 ) );
         }
     }
 }
@@ -1241,7 +1242,7 @@ bool rocketnet_client_transport_uses_io_thread( const rocketnet_client_transport
 // and destroy requires completion. Returns NULL on any create refusal.
 #if ROCKETNET_DEV
 struct rocketnet_client_transport_t * rocketnet_client_transport_create_step_driven( void * context, const uint8_t * connect_token,
-                                                                                     const struct rocketnet_client_transport_config_t * config, double time,
+                                                                                     const struct rocketnet_client_transport_config_t * config, rocketnet_time_t time,
                                                                                      const rocketnet_client_transport_io_operations_t * operations, void * transport_context );
 
 // Unit tests only: as create_step_driven, with the Unix timestamp supplied by
@@ -1249,26 +1250,26 @@ struct rocketnet_client_transport_t * rocketnet_client_transport_create_step_dri
 // reads the whole current config (rocketnet_client_transport_default_config_current),
 // so a loopback client carries its loopback_hub.
 struct rocketnet_client_transport_t * rocketnet_client_transport_create_step_driven_at_timestamp( void * context, const uint8_t * connect_token,
-                                                                                                  const struct rocketnet_client_transport_config_t * config, double time, uint64_t current_timestamp,
+                                                                                                  const struct rocketnet_client_transport_config_t * config, rocketnet_time_t time, uint64_t current_timestamp,
                                                                                                   const rocketnet_client_transport_io_operations_t * operations, void * transport_context );
 
 // As create_step_driven_at_timestamp, and when status is not NULL it is
 // written with ROCKETNET_STATUS_OK or the refusal's section-2.1 code.
 struct rocketnet_client_transport_t * rocketnet_client_transport_create_step_driven_at_timestamp_internal( void * context, const uint8_t * connect_token,
-                                                                                                           const struct rocketnet_client_transport_config_t * config, double time, uint64_t current_timestamp,
+                                                                                                           const struct rocketnet_client_transport_config_t * config, rocketnet_time_t time, uint64_t current_timestamp,
                                                                                                            const rocketnet_client_transport_io_operations_t * operations, void * transport_context, int * status );
 
 // As the step-driven create above, and when status is not NULL it is written
 // with ROCKETNET_STATUS_OK or the refusal's section-2.1 code (a config whose
 // step_driven field asks for a transport with no non-blocking step is refused).
 struct rocketnet_client_transport_t * rocketnet_client_transport_create_step_driven_internal( void * context, const uint8_t * connect_token,
-                                                                                              const struct rocketnet_client_transport_config_t * config, double time,
+                                                                                              const struct rocketnet_client_transport_config_t * config, rocketnet_time_t time,
                                                                                               const rocketnet_client_transport_io_operations_t * operations, void * transport_context, int * status );
 
 // Unit tests only: execute one legacy receive-worker iteration on a transport
 // created by the no-thread fixture, stamping receives with synthetic time.
 // Never use concurrently with a real worker.
-void rocketnet_client_transport_step_legacy_for_test( struct rocketnet_client_transport_t * client_transport, double time );
+void rocketnet_client_transport_step_legacy_for_test( struct rocketnet_client_transport_t * client_transport, rocketnet_time_t time );
 #endif // #if ROCKETNET_DEV
 
 // The transport's I/O core, or NULL on the BASE path.

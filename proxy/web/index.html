@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RocketNet • Browser transport check</title>
+<link rel="icon" href="data:,">
+<style>
+:root {color-scheme:dark; background:#091119; color:#e7eff9; font:16px system-ui}
+body {max-width:44rem; margin:12vh auto; padding:1.5rem}
+small {color:#b7cad8; letter-spacing:.16em; font:600 .78rem monospace}
+h1 {font-weight:500; letter-spacing:-.045em; font-size:clamp(32px,5vw,52px); margin:.5em 0 .25em}
+p {color:#b7cad8; line-height:1.6}
+form {display:flex; flex-wrap:wrap; gap:12px; align-items:end; margin:2rem 0}
+select,input,button {padding:.75rem; display:block; margin-top:.4rem; background:#162737; border:0; font:inherit}
+button {background:#ffe81a; color:#091119; cursor:pointer; font-weight:650}
+button:disabled {opacity:.55; cursor:progress}
+output {display:block; padding:1rem 0; border-top:1px solid #436076; font:15px/1.7 monospace; white-space:pre-wrap}
+</style>
+</head>
+<body>
+<small>ROCKETNET &nbsp; / &nbsp; LOCAL DEVELOPMENT</small>
+<h1>RocketNet in the browser</h1>
+<p>Send two messages through the proxy to a native UDP echo server. The browser checks the bytes returned on both the reliable and unreliable channels.</p>
+<form id="test">
+<label>Transport<select id="mode"><option value="auto">Automatic</option><option value="webtransport">WebTransport</option><option value="websocket">WebSocket</option><option value="http">HTTP polling</option></select></label>
+<label>WebSocket lanes<input id="lanes" type="number" min="1" max="64" value="64" required></label>
+<button id="run">Check connection</button>
+</form>
+<output id="result">Ready</output>
+<script type="module" src="demo.mjs"></script>
+</body>
+</html>

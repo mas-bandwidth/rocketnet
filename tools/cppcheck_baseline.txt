@@ -1,6 +1,5 @@
 # cppcheck findings recorded by tools/run_tidy.py --generate.
 # <tool> <file> <check> <hash>; the baseline only shrinks.
-cppcheck	sdk/rocketnet_allocator.cpp	invalidPointerCast	8946c191eb914875
 cppcheck	sdk/rocketnet_allocator.cpp	memsetClassFloat	4376ff4c8109d07b
 cppcheck	sdk/rocketnet_allocator.cpp	memsetClassFloat	8b4634cab5d07414
 cppcheck	sdk/rocketnet_api.cpp	memsetClassFloat	1bdeff165a34a7f0

@@ -304,7 +304,7 @@ void rn_endpoint_init( struct rn_endpoint_t * endpoint, rn_region_t * region, co
     endpoint->packet_bytes = ROCKETNET_MAX_PACKET_BYTES;
     endpoint->send_error = ROCKETNET_DISCONNECT_REASON_NONE;
     endpoint->send_refused = 0;
-    endpoint->config_wait_start = -1.0;
+    endpoint->config_wait_start = -ROCKETNET_TIME_ONE;
     endpoint->config_error = ROCKETNET_DISCONNECT_REASON_NONE;
     endpoint->pending_type = -1;
     endpoint->pending_in_place = 0;
@@ -313,7 +313,7 @@ void rn_endpoint_init( struct rn_endpoint_t * endpoint, rn_region_t * region, co
     endpoint->packet_written = 0;
 }
 
-void rn_endpoint_reset( struct rn_endpoint_t * endpoint, double now )
+void rn_endpoint_reset( struct rn_endpoint_t * endpoint, rocketnet_time_t now )
 {
     // proofs/tla/RNEndpoint.tla Reset (RNSlots ResetFree, RNConnectionMemory Reuse):
     // the region carved again and every layer bound to it fresh
@@ -358,7 +358,7 @@ void rn_endpoint_reset( struct rn_endpoint_t * endpoint, double now )
 
     endpoint->send_error = ROCKETNET_DISCONNECT_REASON_NONE;
     endpoint->send_refused = 0;
-    endpoint->config_wait_start = -1.0;
+    endpoint->config_wait_start = -ROCKETNET_TIME_ONE;
     endpoint->config_error = ROCKETNET_DISCONNECT_REASON_NONE;
     endpoint->serial = 0;
     endpoint->pending_type = -1;
@@ -387,7 +387,7 @@ void rn_endpoint_reset( struct rn_endpoint_t * endpoint, double now )
     memset( endpoint->receipt_serials, 0, sizeof( endpoint->receipt_serials ) );
 }
 
-void rn_endpoint_announce_config( struct rn_endpoint_t * endpoint, double now )
+void rn_endpoint_announce_config( struct rn_endpoint_t * endpoint, rocketnet_time_t now )
 {
     // proofs/tla/RNEndpoint.tla Reset, the CONFIG half (10.3): a connection that
     // becomes connected (the server's Observe reset, the client's connect at
@@ -809,14 +809,14 @@ void rn_endpoint_abort( struct rn_endpoint_t * endpoint )
 // transport. rn_endpoint_in_place_finish is the whole-frame case, a record
 // that fills its frame and is sealed at once.
 
-static bool rn_endpoint_ordered_due( const rn_endpoint_t * endpoint, double now );
+static bool rn_endpoint_ordered_due( const rn_endpoint_t * endpoint, rocketnet_time_t now );
 
 static int rn_endpoint_sequenced_header_bytes( int channel )
 {
     return 3 + 3 + 3 + ( channel >= ROCKETNET_MESSAGE_WIDE_CHANNEL ? 2 : 1 );              // flags and length, sequencing, ordering, channel
 }
 
-int rn_endpoint_in_place_header( const struct rn_endpoint_t * endpoint, int channel, int reliability, int bytes, int transport_max_payload_bytes, double now )
+int rn_endpoint_in_place_header( const struct rn_endpoint_t * endpoint, int channel, int reliability, int bytes, int transport_max_payload_bytes, rocketnet_time_t now )
 {
     if ( endpoint->pending_type != -1 || channel < 0 || channel >= endpoint->config->num_channels || bytes < 1 )
     {
@@ -873,7 +873,7 @@ int rn_endpoint_in_place_header( const struct rn_endpoint_t * endpoint, int chan
     return header;
 }
 
-bool rn_endpoint_in_place_affordable( struct rn_endpoint_t * endpoint, int payload_bytes, double now )
+bool rn_endpoint_in_place_affordable( struct rn_endpoint_t * endpoint, int payload_bytes, rocketnet_time_t now )
 {
     if ( !endpoint->send_budget_enabled )
     {
@@ -886,9 +886,15 @@ bool rn_endpoint_in_place_affordable( struct rn_endpoint_t * endpoint, int paylo
     rocketnet_send_budget_refill( &endpoint->budget, now );
 
     const int admitted = rocketnet_send_budget_max_wire_bytes( payload_bytes );
+#if ROCKETNET_FIXED_POINT
+    const int reserve = rn_endpoint_ordered_due( endpoint, now ) ? ROCKETNET_SEND_BUDGET_MAX_PACKET_WIRE_BYTES : 0;
+
+    return admitted > 0 && !endpoint->budget.reliable_waiting && endpoint->budget.tokens_q16 >= rocketnet_send_budget_bytes_q16( admitted + reserve );
+#else // #if ROCKETNET_FIXED_POINT
     const double reserve = rn_endpoint_ordered_due( endpoint, now ) ? (double) ROCKETNET_SEND_BUDGET_MAX_PACKET_WIRE_BYTES : 0.0;
 
     return admitted > 0 && !endpoint->budget.reliable_waiting && endpoint->budget.tokens >= (double) admitted + reserve;
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 void rn_endpoint_in_place_begin( struct rn_endpoint_t * endpoint, int channel, int reliability, int bytes, int header )
@@ -902,7 +908,7 @@ void rn_endpoint_in_place_begin( struct rn_endpoint_t * endpoint, int channel, i
     endpoint->pending_header = header;
 }
 
-uint32_t rn_endpoint_in_place_finish( struct rn_endpoint_t * endpoint, uint8_t * payload, int bytes, double now, int * payload_bytes )
+uint32_t rn_endpoint_in_place_finish( struct rn_endpoint_t * endpoint, uint8_t * payload, int bytes, rocketnet_time_t now, int * payload_bytes )
 {
     if ( payload_bytes )
     {
@@ -1003,8 +1009,13 @@ uint32_t rn_endpoint_in_place_finish( struct rn_endpoint_t * endpoint, uint8_t *
         rocketnet_send_budget_refill( &endpoint->budget, now );
 
         const int admitted = rocketnet_send_budget_max_wire_bytes( length );
+#if ROCKETNET_FIXED_POINT
+        const int reserve = rn_endpoint_ordered_due( endpoint, now ) ? ROCKETNET_SEND_BUDGET_MAX_PACKET_WIRE_BYTES : 0;
+        if ( admitted == 0 || endpoint->budget.tokens_q16 < rocketnet_send_budget_bytes_q16( admitted + reserve ) ||
+#else // #if ROCKETNET_FIXED_POINT
         const double reserve = rn_endpoint_ordered_due( endpoint, now ) ? (double) ROCKETNET_SEND_BUDGET_MAX_PACKET_WIRE_BYTES : 0.0;
         if ( admitted == 0 || endpoint->budget.tokens < (double) admitted + reserve ||
+#endif // #if ROCKETNET_FIXED_POINT
              rocketnet_send_budget_admit( &endpoint->budget, ROCKETNET_SEND_CLASS_UNRELIABLE, admitted ) != ROCKETNET_SEND_BUDGET_SEND )
         {
             rn_endpoint_count( endpoint, ROCKETNET_COUNTER_MESSAGE_UNRELIABLE_OVER_BUDGET );
@@ -1024,7 +1035,7 @@ uint32_t rn_endpoint_in_place_finish( struct rn_endpoint_t * endpoint, uint8_t *
     return serial;
 }
 
-void rn_endpoint_in_place_sent( struct rn_endpoint_t * endpoint, uint64_t packet_id, int wire_bytes, double now )
+void rn_endpoint_in_place_sent( struct rn_endpoint_t * endpoint, uint64_t packet_id, int wire_bytes, rocketnet_time_t now )
 {
     // proofs/tla/RNOutgoingBuild.tla TransportSend: the commit of an in-place
     // packet the transport sent, the receipt entry under the transport's
@@ -1103,7 +1114,7 @@ uint32_t rn_endpoint_send( struct rn_endpoint_t * endpoint, const uint8_t * data
 //                     acks, payloads, tick
 // ---------------------------------------------------------------
 
-void rn_endpoint_on_acked( struct rn_endpoint_t * endpoint, uint64_t packet_id, double now )
+void rn_endpoint_on_acked( struct rn_endpoint_t * endpoint, uint64_t packet_id, rocketnet_time_t now )
 {
     // proofs/tla/RNEndpoint.tla OnAcked (RNChannel ReceiveAck): the transport's
     // acked packet id is the only ack (R1)
@@ -1111,7 +1122,7 @@ void rn_endpoint_on_acked( struct rn_endpoint_t * endpoint, uint64_t packet_id, 
     rn_ordered_acks( &endpoint->ordered, &packet_id, 1, now );
 }
 
-void rn_endpoint_on_acked_ids( struct rn_endpoint_t * endpoint, const uint64_t * packet_ids, uint32_t count, double now )
+void rn_endpoint_on_acked_ids( struct rn_endpoint_t * endpoint, const uint64_t * packet_ids, uint32_t count, rocketnet_time_t now )
 {
     // proofs/tla/RNEndpoint.tla OnAcked, once per id in order: rn_window_ack_on_acks
     // with count ids leaves the state count calls with one id leave
@@ -1120,7 +1131,7 @@ void rn_endpoint_on_acked_ids( struct rn_endpoint_t * endpoint, const uint64_t *
 }
 
 bool rn_endpoint_on_payload( struct rn_endpoint_t * endpoint, const uint8_t * payload, int bytes,
-                             rn_delivery_t * out, int out_capacity, int * out_count, double now )
+                             rn_delivery_t * out, int out_capacity, int * out_count, rocketnet_time_t now )
 {
     // proofs/tla/RNEndpoint.tla OnPayload (RNChannel OpenPacket, DeliverMessage):
     // layer 2's reader, then each record through the window and the dispatch
@@ -1149,7 +1160,7 @@ bool rn_endpoint_on_payload( struct rn_endpoint_t * endpoint, const uint8_t * pa
     return result == ROCKETNET_MESSAGE_VIOLATION_NONE && rn_endpoint_error( endpoint ) == ROCKETNET_DISCONNECT_REASON_NONE;
 }
 
-void rn_endpoint_tick( struct rn_endpoint_t * endpoint, double now )
+void rn_endpoint_tick( struct rn_endpoint_t * endpoint, rocketnet_time_t now )
 {
     // proofs/tla/RNEndpoint.tla Tick: the receipts' LOSS sweep (RNReceipts
     // SweepLoss), the end of this update's receipt list, and the reliable
@@ -1163,7 +1174,7 @@ void rn_endpoint_tick( struct rn_endpoint_t * endpoint, double now )
     rn_window_ack_check_timeout( &endpoint->ordered.ack, now );
 }
 
-void rn_endpoint_config_tick( struct rn_endpoint_t * endpoint, int transport_connected, double now )
+void rn_endpoint_config_tick( struct rn_endpoint_t * endpoint, int transport_connected, rocketnet_time_t now )
 {
     // proofs/tla/RNEndpoint.tla Tick, the CONFIG half (10.3): an endpoint still
     // waiting for the remote endpoint's CONFIG reliable_timeout after its connection
@@ -1176,7 +1187,11 @@ void rn_endpoint_config_tick( struct rn_endpoint_t * endpoint, int transport_con
     {
         return;
     }
+#if ROCKETNET_FIXED_POINT
+    if ( endpoint->config_wait_start < 0 )
+#else // #if ROCKETNET_FIXED_POINT
     if ( endpoint->config_wait_start < 0.0 )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         if ( transport_connected )
         {
@@ -1185,8 +1200,13 @@ void rn_endpoint_config_tick( struct rn_endpoint_t * endpoint, int transport_con
         return;
     }
 
+#if ROCKETNET_FIXED_POINT
+    const rocketnet_time_t reliable_timeout = rocketnet_time_from_ms( endpoint->config->reliable_message_timeout_ms );
+    if ( reliable_timeout > 0 && now - endpoint->config_wait_start >= reliable_timeout )
+#else // #if ROCKETNET_FIXED_POINT
     const double reliable_timeout = (double) endpoint->config->reliable_message_timeout_ms / 1000.0;
     if ( reliable_timeout > 0.0 && now - endpoint->config_wait_start >= reliable_timeout )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         endpoint->config_error = ROCKETNET_DISCONNECT_REASON_RELIABLE_TIMED_OUT;
     }
@@ -1217,7 +1237,7 @@ uint32_t rn_endpoint_begin_update( struct rn_endpoint_t * endpoint )
 //                          the write pass
 // ---------------------------------------------------------------
 
-static int rn_endpoint_fifo_due( const rn_region_t * region, const rn_window_ack_t * ack, bool chunk, double delay, double now )
+static int rn_endpoint_fifo_due( const rn_region_t * region, const rn_window_ack_t * ack, bool chunk, rocketnet_time_t delay, rocketnet_time_t now )
 {
     // whether the ordered path has a packet to write now: a message queued for
     // its first write, or a number at the head of either resend FIFO that is
@@ -1272,7 +1292,7 @@ static const rn_send_descriptor_t * rn_endpoint_ready_message( const rn_endpoint
     return d == RN_DESCRIPTOR_NONE ? NULL : &endpoint->region->send_descriptors[d];
 }
 
-static bool rn_endpoint_ordered_due( const rn_endpoint_t * endpoint, double now )
+static bool rn_endpoint_ordered_due( const rn_endpoint_t * endpoint, rocketnet_time_t now )
 {
     // New messages are due while the window can number the one the walk
     // numbers first (proofs/tla/RNWindow.tla WouldNumber, the walk's own admit
@@ -1401,7 +1421,11 @@ static int rn_endpoint_plan_large_sequenced( rn_endpoint_t * endpoint )
             budget->rank_reached = rocketnet_send_budget_class_rank( ROCKETNET_SEND_CLASS_UNRELIABLE );
         }
 
+#if ROCKETNET_FIXED_POINT
+        if ( budget->reliable_waiting || rocketnet_send_budget_bytes_q16( admitted_wire_bytes ) > budget->tokens_q16 )
+#else // #if ROCKETNET_FIXED_POINT
         if ( budget->reliable_waiting || (double) admitted_wire_bytes > budget->tokens )
+#endif // #if ROCKETNET_FIXED_POINT
         {
             budget->unreliable_dropped++;
             budget->unreliable_dropped_bytes += (uint64_t) admitted_wire_bytes;
@@ -1418,7 +1442,7 @@ static int rn_endpoint_plan_large_sequenced( rn_endpoint_t * endpoint )
     return payload_bytes;
 }
 
-int rn_endpoint_next_packet_bytes( struct rn_endpoint_t * endpoint, double now )
+int rn_endpoint_next_packet_bytes( struct rn_endpoint_t * endpoint, rocketnet_time_t now )
 {
     // proofs/tla/RNEndpoint.tla WritePacket, the plan (9.3, RNChannel WritePacket
     // with RNSendBudget Send and Drop): ordered progress and
@@ -1533,7 +1557,11 @@ bool rn_endpoint_write_may_be_refused( const struct rn_endpoint_t * endpoint )
         return false;
     }
 
+#if ROCKETNET_FIXED_POINT
+    return endpoint->budget.reliable_waiting || endpoint->budget.tokens_q16 < rocketnet_send_budget_bytes_q16( ROCKETNET_SEND_BUDGET_MAX_PACKET_WIRE_BYTES );
+#else // #if ROCKETNET_FIXED_POINT
     return endpoint->budget.reliable_waiting || endpoint->budget.tokens < (double) ROCKETNET_SEND_BUDGET_MAX_PACKET_WIRE_BYTES;
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 // proofs/tla/RNSendRotation.tla BeginFlush: an ended pass stays ended until here or the next update.
@@ -1613,14 +1641,14 @@ static void rn_endpoint_unreliable_unlink_taken( rn_endpoint_t * endpoint, const
     }
 }
 
-static int rn_endpoint_write_packet_taken( struct rn_endpoint_t * endpoint, uint8_t * payload, int capacity, uint64_t packet_id, double now, struct rn_endpoint_taken_t * held );
+static int rn_endpoint_write_packet_taken( struct rn_endpoint_t * endpoint, uint8_t * payload, int capacity, uint64_t packet_id, rocketnet_time_t now, struct rn_endpoint_taken_t * held );
 
-int rn_endpoint_write_packet( struct rn_endpoint_t * endpoint, uint8_t * payload, int capacity, uint64_t packet_id, double now )
+int rn_endpoint_write_packet( struct rn_endpoint_t * endpoint, uint8_t * payload, int capacity, uint64_t packet_id, rocketnet_time_t now )
 {
     return rn_endpoint_write_packet_taken( endpoint, payload, capacity, packet_id, now, NULL );
 }
 
-int rn_endpoint_write_packet_first( struct rn_endpoint_t * endpoint, uint8_t * payload, int capacity, double now, struct rn_endpoint_taken_t * taken )
+int rn_endpoint_write_packet_first( struct rn_endpoint_t * endpoint, uint8_t * payload, int capacity, rocketnet_time_t now, struct rn_endpoint_taken_t * taken )
 {
     taken->count = 0;
     return rn_endpoint_write_packet_taken( endpoint, payload, capacity, 0, now, taken );
@@ -1635,7 +1663,7 @@ void rn_endpoint_packet_started( struct rn_endpoint_t * endpoint, const struct r
     }
 }
 
-static int rn_endpoint_write_packet_taken( struct rn_endpoint_t * endpoint, uint8_t * payload, int capacity, uint64_t packet_id, double now, struct rn_endpoint_taken_t * held )
+static int rn_endpoint_write_packet_taken( struct rn_endpoint_t * endpoint, uint8_t * payload, int capacity, uint64_t packet_id, rocketnet_time_t now, struct rn_endpoint_taken_t * held )
 {
     // proofs/tla/RNEndpoint.tla WritePacket: the planned packet written by layer 6
     // in place (THE COPIES (a)) into the frame the caller started for
@@ -1783,7 +1811,11 @@ static int rn_endpoint_write_packet_taken( struct rn_endpoint_t * endpoint, uint
 
             if ( endpoint->send_budget_enabled )
             {
+#if ROCKETNET_FIXED_POINT
+                endpoint->budget.tokens_q16 -= rocketnet_send_budget_bytes_q16( endpoint->large_admitted );
+#else // #if ROCKETNET_FIXED_POINT
                 endpoint->budget.tokens -= (double) endpoint->large_admitted;
+#endif // #if ROCKETNET_FIXED_POINT
                 endpoint->budget.bytes_spent += (uint64_t) endpoint->large_admitted;
             }
 
@@ -1796,7 +1828,7 @@ static int rn_endpoint_write_packet_taken( struct rn_endpoint_t * endpoint, uint
     }
 }
 
-bool rn_endpoint_set_send_kbps( struct rn_endpoint_t * endpoint, int32_t kbps, double now )
+bool rn_endpoint_set_send_kbps( struct rn_endpoint_t * endpoint, int32_t kbps, rocketnet_time_t now )
 {
     // proofs/tla/RNSendBudget.tla SetKbps (R6, standard/MESSAGES.md m9.4): the runtime
     // override. A value of 0 or lower uncaps this connection and detaches the
@@ -1845,7 +1877,7 @@ bool rn_endpoint_set_send_kbps( struct rn_endpoint_t * endpoint, int32_t kbps, d
     return rocketnet_send_budget_set_kbps( &endpoint->budget, (uint32_t) kbps, now );
 }
 
-void rn_endpoint_packet_sent( struct rn_endpoint_t * endpoint, uint64_t packet_id, int wire_bytes, double now )
+void rn_endpoint_packet_sent( struct rn_endpoint_t * endpoint, uint64_t packet_id, int wire_bytes, rocketnet_time_t now )
 {
     // proofs/tla/RNEndpoint.tla WritePacket, its commit (9.3 step 4, RNSlots Send):
     // the packet enters the sent map under the transport's id, and the
@@ -1892,7 +1924,7 @@ void rn_endpoint_packet_sent( struct rn_endpoint_t * endpoint, uint64_t packet_i
     endpoint->receipt_count = 0;
 }
 
-void rn_endpoint_packet_failed( struct rn_endpoint_t * endpoint, uint64_t packet_id, double now )
+void rn_endpoint_packet_failed( struct rn_endpoint_t * endpoint, uint64_t packet_id, rocketnet_time_t now )
 {
     // proofs/tla/RNEndpoint.tla PacketFailed (6.4 "Failed send", P5): the packet
     // was written and never sent, so its reliable records are due again: a

@@ -399,7 +399,7 @@ int rocketnet_encryption_map_full( const struct rocketnet_encryption_map_t * map
 // proofs/tla/RNFreeStackLayout.tla TakeMap: the pop of free_indices[--num_free] and the generation that steps to the exhausted 0
 int rocketnet_encryption_map_add( struct rocketnet_encryption_map_t * map,
                                   const struct rocketnet_address_t * address,
-                                  double handshake_deadline )
+                                  rocketnet_time_t handshake_deadline )
 {
     // proofs/tla/RNDestroyWipe.tla Add: inserts a live mapping, which then holds that mapping's secrets.
 

@@ -8,6 +8,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_ACK_H
 #define ROCKETNET_SDK_ROCKETNET_ACK_H
 
+#include "rocketnet_time.h"
 #include <stdint.h>
 #include "rocketnet_wire.h"
 #include "rocketnet_constants.h"
@@ -85,7 +86,7 @@ struct rocketnet_sent_packet_record_t
 {
     uint64_t sequence;
     uint64_t packet_id;
-    double send_time;
+    rocketnet_time_t send_time;
     uint32_t wire_bytes;
     uint8_t acked;
     uint8_t has_packet_id;
@@ -96,7 +97,7 @@ struct rocketnet_sent_packet_record_t
 struct rocketnet_received_packet_record_t
 {
     uint64_t sequence;
-    double receive_time;
+    rocketnet_time_t receive_time;
     uint32_t wire_bytes;
     uint32_t stats_word;                   // one word of the received statistics storage
 };
@@ -109,8 +110,8 @@ struct rocketnet_received_packet_record_t
 struct rocketnet_ack_received_aggregate_t
 {
     uint64_t bytes;
-    double low_time;
-    double high_time;
+    rocketnet_time_t low_time;
+    rocketnet_time_t high_time;
     uint32_t count;
     uint8_t first_is_nan;
     uint8_t first_offset;
@@ -158,7 +159,7 @@ static_assert( ROCKETNET_SENT_PACKET_BUFFER_SIZE % 64 == 0,
 struct rocketnet_ack_stats_sent_t
 {
     uint64_t sequence;
-    double send_time;
+    rocketnet_time_t send_time;
     uint32_t wire_bytes;
     uint8_t acked;
     uint8_t pad[3];
@@ -167,7 +168,7 @@ struct rocketnet_ack_stats_sent_t
 struct rocketnet_ack_stats_received_t
 {
     uint64_t sequence;
-    double receive_time;
+    rocketnet_time_t receive_time;
     uint32_t wire_bytes;
     uint32_t pad;
 };
@@ -181,7 +182,11 @@ struct rocketnet_ack_stats_history_t
     uint64_t highest_received;
     rocketnet_ack_stats_sent_t sent[ROCKETNET_SENT_PACKET_BUFFER_SIZE];
     rocketnet_ack_stats_received_t received[ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE];
+#if ROCKETNET_FIXED_POINT
+    rocketnet_time_t rtt_history[ROCKETNET_RTT_HISTORY_SIZE];
+#else // #if ROCKETNET_FIXED_POINT
     float rtt_history[ROCKETNET_RTT_HISTORY_SIZE];
+#endif // #if ROCKETNET_FIXED_POINT
 };
 
 #define ROCKETNET_RECEIVED_STATS_DIRTY_WORDS ( ( ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE + 63 ) / 64 )
@@ -278,6 +283,20 @@ struct rocketnet_ack_endpoint_t
     // published per-connection statistics. The running aggregates below keep
     // them current as each send, receive and ack lands. Every field is
     // exactly the number update_stats recomputes from the full histories,
+#if ROCKETNET_FIXED_POINT
+    // jitter included: both forms are integer, the running one as
+    // ( sum - count * min ) / count and the recompute as the sum of
+    // sample - min over count, the same integer. A server slot's stats are
+    // current at every read and cost nothing per idle slot. The client still
+    // recomputes on each stats read. rtt and jitter are rocketnet_time_t (Q32.32
+    // seconds); loss (a percentage) and the rates (kbps) are rocketnet_fixed_t (Q48.16).
+    rocketnet_time_t rtt;
+    rocketnet_time_t jitter;
+    rocketnet_fixed_t packet_loss_q16;
+    rocketnet_fixed_t bandwidth_sent_kbps_q16;
+    rocketnet_fixed_t bandwidth_received_kbps_q16;
+    rocketnet_fixed_t bandwidth_acked_kbps_q16;
+#else // #if ROCKETNET_FIXED_POINT
     // except jitter, which matches it within floating-point rounding: the
     // running form subtracts count * min from a double sum, the recompute
     // sums sample - min in float. A server slot's stats are current at every
@@ -289,6 +308,7 @@ struct rocketnet_ack_endpoint_t
     float bandwidth_sent_kbps;
     float bandwidth_received_kbps;
     float bandwidth_acked_kbps;
+#endif // #if ROCKETNET_FIXED_POINT
     int has_rtt_sample;                         // any first-ack sample has landed
 
     // Latched by process_block the first time a sequence recorded as a
@@ -329,24 +349,28 @@ struct rocketnet_ack_endpoint_t
     uint64_t stats_sent_high;
     uint64_t stats_acked_low;                   // lowest and highest acknowledged counted sequence; 0 = none
     uint64_t stats_acked_high;
-    double stats_sent_low_time;                 // send times at those sequences, kept here so
-    double stats_sent_high_time;                // publishing reads no cold record
-    double stats_acked_low_time;
-    double stats_acked_high_time;
+    rocketnet_time_t stats_sent_low_time;                // send times at those sequences, kept here so
+    rocketnet_time_t stats_sent_high_time;               // publishing reads no cold record
+    rocketnet_time_t stats_acked_low_time;
+    rocketnet_time_t stats_acked_high_time;
     uint32_t stats_sent_count;                  // counted sent records
     uint32_t stats_acked_count;                 // of those, acknowledged
     uint32_t stats_eligible_count;              // counted records in the loss-eligible part
     uint32_t stats_eligible_unacked;            // of those, unacknowledged
     uint64_t stats_received_bytes;
-    double stats_received_low_time;             // receive-time extrema reduced from the blocks
-    double stats_received_high_time;
+    rocketnet_time_t stats_received_low_time;            // receive-time extrema reduced from the blocks
+    rocketnet_time_t stats_received_high_time;
     uint32_t stats_received_count;
 #if ROCKETNET_DEV
     uint32_t stats_received_operations;         // records/blocks visited by the latest receive; test-only
 #else
     uint32_t stats_received_pad;
 #endif // #if ROCKETNET_DEV
+#if ROCKETNET_FIXED_POINT
+    int64_t stats_rtt_sum;                      // sum (rocketnet_time_t) and count of the positive rtt samples
+#else // #if ROCKETNET_FIXED_POINT
     double stats_rtt_sum;                       // sum and count of the positive rtt samples
+#endif // #if ROCKETNET_FIXED_POINT
     uint32_t stats_rtt_count;
     uint32_t internal_error;                    // sticky: the sent-stats low scan found nothing in [base, old_top]
 
@@ -364,13 +388,21 @@ struct rocketnet_ack_endpoint_t
 
     struct rocketnet_sent_packet_record_t sent[ROCKETNET_SENT_PACKET_BUFFER_SIZE];
     struct rocketnet_received_packet_record_t received[ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE];
+#if ROCKETNET_FIXED_POINT
+    rocketnet_time_t rtt_history[ROCKETNET_RTT_HISTORY_SIZE];    // rocketnet_time_t; negative = empty
+#else // #if ROCKETNET_FIXED_POINT
     float rtt_history[ROCKETNET_RTT_HISTORY_SIZE];      // milliseconds; negative = empty
+#endif // #if ROCKETNET_FIXED_POINT
 
     // the minimum positive rtt sample: a min tree over rtt_history, node k
     // the minimum of nodes 2k and 2k+1, a node at or past the history size
     // the history entry it names (an empty or non-positive entry reads as
     // ROCKETNET_ACK_RTT_NONE); node 1 is the minimum. A sample is O(log n).
+#if ROCKETNET_FIXED_POINT
+    rocketnet_time_t stats_rtt_min_tree[ROCKETNET_RTT_HISTORY_SIZE];
+#else // #if ROCKETNET_FIXED_POINT
     float stats_rtt_min_tree[ROCKETNET_RTT_HISTORY_SIZE];
+#endif // #if ROCKETNET_FIXED_POINT
 
     // update thread only: the last block process_block applied in full, when
     // that apply deferred nothing (batch full) and nothing has been sent
@@ -441,12 +473,12 @@ enum rocketnet_ack_sent_result_t
 enum rocketnet_ack_sent_result_t rocketnet_ack_endpoint_record_sent_classified( struct rocketnet_ack_endpoint_t * endpoint,
                                                                                 uint64_t sequence, int wire_bytes,
                                                                                 uint64_t packet_id, int has_packet_id,
-                                                                                double time );
+                                                                                rocketnet_time_t time );
 
 bool rocketnet_ack_endpoint_record_sent( struct rocketnet_ack_endpoint_t * endpoint,
                                          uint64_t sequence, int wire_bytes,
                                          uint64_t packet_id, int has_packet_id,
-                                         double time );
+                                         rocketnet_time_t time );
 
 // counts a record_sent_classified outcome on the two history counters:
 // EVICTED_LOST on lost, EVICTED_UNKNOWN and REFUSED_STALE on overflow,
@@ -462,7 +494,7 @@ void rocketnet_ack_count_sent_result( enum rocketnet_ack_sent_result_t result, u
 void rocketnet_ack_endpoint_mark_keep_alive( struct rocketnet_ack_endpoint_t * endpoint, uint64_t sequence );
 
 void rocketnet_ack_endpoint_record_received( struct rocketnet_ack_endpoint_t * endpoint,
-                                             uint64_t sequence, int wire_bytes, double time );
+                                             uint64_t sequence, int wire_bytes, rocketnet_time_t time );
 
 // Applies one validated block to the delivery state. The walk is bounded by
 // the retained window, never by the block's claims: everything the block
@@ -482,7 +514,7 @@ void rocketnet_ack_endpoint_record_received( struct rocketnet_ack_endpoint_t * e
 
 int rocketnet_ack_endpoint_process_block( struct rocketnet_ack_endpoint_t * endpoint,
                                           const struct rocketnet_ack_block_t * block,
-                                          double time,
+                                          rocketnet_time_t time,
                                           uint64_t * acked_packet_ids, int acked_capacity, int * acked_count,
                                           uint64_t * unknown_sequence_counter,
                                           uint64_t * batch_full_counter );
@@ -492,7 +524,7 @@ int rocketnet_ack_endpoint_process_block( struct rocketnet_ack_endpoint_t * endp
 
 int rocketnet_ack_endpoint_process_block_full( struct rocketnet_ack_endpoint_t * endpoint,
                                                const struct rocketnet_ack_block_t * block,
-                                               double time,
+                                               rocketnet_time_t time,
                                                uint64_t * acked_packet_ids, int acked_capacity, int * acked_count,
                                                uint64_t * unknown_sequence_counter,
                                                uint64_t * batch_full_counter );
@@ -516,7 +548,12 @@ int rocketnet_ack_popcount64_portable( uint64_t value );
 // The function never mutates the history.
 struct rocketnet_ack_stats_result_t
 {
+#if ROCKETNET_FIXED_POINT
+    rocketnet_time_t rtt, jitter;                                        // Q32.32 seconds
+    rocketnet_fixed_t packet_loss_q16, sent_kbps_q16, received_kbps_q16, acked_kbps_q16;  // Q48.16
+#else // #if ROCKETNET_FIXED_POINT
     float rtt, jitter, packet_loss, sent_kbps, received_kbps, acked_kbps;
+#endif // #if ROCKETNET_FIXED_POINT
 };
 
 void rocketnet_ack_stats_history_compute( const rocketnet_ack_stats_history_t * history,
@@ -608,7 +645,7 @@ struct rocketnet_server_acks_t
     // the deferred apply, NULL and 0 while the apply is inline
     int deferred;
     int phase;
-    double pending_time;                        // this update's time, every queued block's
+    rocketnet_time_t pending_time;                       // this update's time, every queued block's
     int num_pending;
     int pending_capacity;
     struct rocketnet_server_ack_pending_t * pending;
@@ -639,7 +676,7 @@ bool rocketnet_server_acks_defer( struct rocketnet_server_acks_t * acks );
 
 // main, at the receive loop's start: the batch empties and blocks queue
 
-void rocketnet_server_acks_begin_receive( struct rocketnet_server_acks_t * acks, double time );
+void rocketnet_server_acks_begin_receive( struct rocketnet_server_acks_t * acks, rocketnet_time_t time );
 
 // one received packet's validated block for client_index, tagged with
 // connection_id. Inline: applied now into the batch, each new entry tagged
@@ -647,7 +684,7 @@ void rocketnet_server_acks_begin_receive( struct rocketnet_server_acks_t * acks,
 // full, everything queued is applied and gathered first, on main.
 
 void rocketnet_server_acks_receive_block( struct rocketnet_server_acks_t * acks, int client_index,
-                                          const struct rocketnet_ack_block_t * block, double time,
+                                          const struct rocketnet_ack_block_t * block, rocketnet_time_t time,
                                           uint64_t connection_id, uint64_t * acked_connection_ids,
                                           uint64_t * unknown_sequence_counter, uint64_t * batch_full_counter );
 

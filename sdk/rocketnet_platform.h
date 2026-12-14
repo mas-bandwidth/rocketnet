@@ -8,6 +8,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_PLATFORM_H
 #define ROCKETNET_SDK_ROCKETNET_PLATFORM_H
 
+#include "rocketnet_time.h"
 #include "rocketnet_internal.h"
 #if ROCKETNET_PLATFORM != ROCKETNET_PLATFORM_WINDOWS
 #include <sys/time.h>
@@ -113,21 +114,40 @@ void rocketnet_platform_term( void );
 int rocketnet_platform_id( void );
 
 // seconds since rocketnet_platform_init; 0 before the first init has set up the clock
-double rocketnet_platform_time( void );
+rocketnet_time_t rocketnet_platform_time( void );
 
 // the connect token clock's epoch in Unix seconds: configured when nonzero,
 // otherwise the wall clock read once now, less the caller's time
-uint64_t rocketnet_platform_token_epoch( uint64_t configured, double time );
+uint64_t rocketnet_platform_token_epoch( uint64_t configured, rocketnet_time_t time );
 
 // the connect token clock: epoch plus the whole seconds of time, stopping at
 // UINT64_MAX, where every token has expired; a time that is not positive
 // adds nothing
-uint64_t rocketnet_platform_token_clock( uint64_t epoch, double time );
+uint64_t rocketnet_platform_token_clock( uint64_t epoch, rocketnet_time_t time );
 
+#if ROCKETNET_FIXED_POINT
+// The Windows sleep as a pure function of the request (rocketnet_platform.cpp):
+// the relative due time of the high-resolution timer in negative 100-ns units,
+// and the Sleep fallback in whole milliseconds, each rounded up and never zero;
+// yield_only for a request of zero or less. The tail yields only for a
+// remainder above 0 and at most 50 us.
+struct rocketnet_platform_sleep_plan_t
+{
+    bool yield_only;
+    int64_t due_time;
+    uint32_t fallback_milliseconds;
+};
+
+struct rocketnet_platform_sleep_plan_t rocketnet_platform_sleep_plan( rocketnet_time_t time );
+bool rocketnet_platform_sleep_tail_yields( rocketnet_time_t remaining );
+
+// Windows treats a non-positive time as a yield; POSIX returns at once for
+#else // #if ROCKETNET_FIXED_POINT
 // Windows treats non-positive and NaN as a yield; POSIX returns at once for
+#endif // #if ROCKETNET_FIXED_POINT
 // them, and otherwise nanosleeps to a monotonic deadline, resuming after a
 // signal interrupts it
-void rocketnet_platform_sleep( double time );
+void rocketnet_platform_sleep( rocketnet_time_t time );
 
 // 1 set and copied, 0 unset, -1 value too long for size; buffer is left empty unless 1
 int rocketnet_platform_getenv( const char * var, char * buffer, size_t size );
@@ -223,10 +243,18 @@ extern "C"
 // timeout_seconds is not read.
 // The socket, wake and thread creates write OUT_OF_MEMORY through status when
 // their allocation is refused (rocketnet_create_status); NULL: not asked.
+#if ROCKETNET_FIXED_POINT
+struct rocketnet_platform_socket_t * rocketnet_platform_socket_create( void * context, struct rocketnet_address_t * address, int socket_type, rocketnet_time_t timeout_seconds, int send_buffer_size, int receive_buffer_size, int * status ROCKETNET_DEFAULT_NULL );
+#else // #if ROCKETNET_FIXED_POINT
 struct rocketnet_platform_socket_t * rocketnet_platform_socket_create( void * context, struct rocketnet_address_t * address, int socket_type, float timeout_seconds, int send_buffer_size, int receive_buffer_size, int * status ROCKETNET_DEFAULT_NULL );
+#endif // #if ROCKETNET_FIXED_POINT
 
 // pump is NULL or "auto", "portable", or "msgx" (macOS only); NULL back when it is unavailable
+#if ROCKETNET_FIXED_POINT
+struct rocketnet_platform_socket_t * rocketnet_platform_socket_create_with_pump( void * context, struct rocketnet_address_t * address, int socket_type, rocketnet_time_t timeout_seconds, int send_buffer_size, int receive_buffer_size, const char * pump, int * status ROCKETNET_DEFAULT_NULL );
+#else // #if ROCKETNET_FIXED_POINT
 struct rocketnet_platform_socket_t * rocketnet_platform_socket_create_with_pump( void * context, struct rocketnet_address_t * address, int socket_type, float timeout_seconds, int send_buffer_size, int receive_buffer_size, const char * pump, int * status ROCKETNET_DEFAULT_NULL );
+#endif // #if ROCKETNET_FIXED_POINT
 
 void rocketnet_platform_socket_destroy( struct rocketnet_platform_socket_t * socket );
 
@@ -499,9 +527,9 @@ void rocketnet_platform_wake_destroy( struct rocketnet_platform_wake_t * wake );
 // closes the handles on the waiting thread and keeps the memory for wake_destroy; false only when the Windows lifecycle tracker refused
 bool rocketnet_platform_wake_close( struct rocketnet_platform_wake_t * wake );
 // readable also releases on socket readability; an event-only wake returns false at once for readable
-bool rocketnet_platform_wake_wait( struct rocketnet_platform_wake_t * wake, bool readable, double timeout_seconds );
+bool rocketnet_platform_wake_wait( struct rocketnet_platform_wake_t * wake, bool readable, rocketnet_time_t timeout_seconds );
 // waits until the wake is set, the wake's socket is writable (POLLOUT) or the timeout passes, and consumes a set wake; a wake with no socket waits on the wake alone
-bool rocketnet_platform_wake_wait_writable( struct rocketnet_platform_wake_t * wake, double timeout_seconds );
+bool rocketnet_platform_wake_wait_writable( struct rocketnet_platform_wake_t * wake, rocketnet_time_t timeout_seconds );
 // any thread may signal; a signal made before a wait stays pending until a wait consumes it
 void rocketnet_platform_wake_set( struct rocketnet_platform_wake_t * wake );
 
@@ -524,11 +552,11 @@ void rocketnet_platform_thread_destroy( struct rocketnet_platform_thread_t * thr
 // called on the thread that thread_create started, with that thread's own
 // record: returns after time, or once thread_wake has been called for it.
 // Windows sleeps and its wake is a no-op.
-void rocketnet_platform_thread_wait( struct rocketnet_platform_thread_t * thread, double time );
+void rocketnet_platform_thread_wait( struct rocketnet_platform_thread_t * thread, rocketnet_time_t time );
 
 // called on the thread that thread_create started, with that thread's own
 // record: rocketnet_platform_sleep on the thread's own timer (Windows)
-void rocketnet_platform_thread_sleep( struct rocketnet_platform_thread_t * thread, double time );
+void rocketnet_platform_thread_sleep( struct rocketnet_platform_thread_t * thread, rocketnet_time_t time );
 
 // store the quit flag first, then wake, then join
 void rocketnet_platform_thread_wake( struct rocketnet_platform_thread_t * thread );
@@ -735,6 +763,34 @@ inline rocketnet_platform_mutex_helper_t::~rocketnet_platform_mutex_helper_t()
 #include <pthread.h>
 #include <unistd.h>
 #include <sched.h>
+#if defined( __linux__ )
+#include <errno.h>
+
+// Bionic exposes affinity through sched_* and a kernel thread ID. Preserve
+// the pthread return convention (an error number, never -1) for callers.
+static inline int rocketnet_get_affinity( pthread_t thread, cpu_set_t * mask )
+{
+#if defined( __ANDROID__ )
+    const pid_t tid = pthread_gettid_np( thread );
+    if ( tid <= 0 )
+    {
+        return ESRCH;
+    }
+    return sched_getaffinity( tid, sizeof( *mask ), mask ) == 0 ? 0 : errno;
+#else
+    return pthread_getaffinity_np( thread, sizeof( *mask ), mask );
+#endif
+}
+
+static inline int rocketnet_set_current_affinity( const cpu_set_t * mask )
+{
+#if defined( __ANDROID__ )
+    return sched_setaffinity( 0, sizeof( *mask ), mask ) == 0 ? 0 : errno;
+#else
+    return pthread_setaffinity_np( pthread_self(), sizeof( *mask ), mask );
+#endif
+}
+#endif
 #if defined( __APPLE__ )
 #include <mach/mach_types.h>
 #endif // #if defined( __APPLE__ )
@@ -751,7 +807,7 @@ struct rocketnet_platform_socket_t
     uint64_t send_replay_failures;  // refused sends of the per-packet replay of a refused sendmsg_x chunk; atomic, monotonic
 #if defined( __APPLE__ )
     bool msgx;                      // the sendmsg_x/recvmsg_x pump is eligible (macOS only); the first batch call probes it
-    double msgx_down_until;         // a hard refusal pauses the msgx pump until this time; the next batch call after it is the re-probe
+    rocketnet_time_t msgx_down_until;        // a hard refusal pauses the msgx pump until this time; the next batch call after it is the re-probe
     struct rocketnet_platform_send_errnos_t send_errnos; // every failed send call above, by call and errno
 #endif // #if defined( __APPLE__ )
 };
@@ -884,7 +940,11 @@ inline void rocketnet_platform_atomic_store_u64( volatile uint64_t * value, uint
 }
 
     // relaxed ordering
+#if ROCKETNET_FIXED_POINT
+inline void rocketnet_platform_atomic_store_time( volatile rocketnet_time_t * value, rocketnet_time_t store )
+#else // #if ROCKETNET_FIXED_POINT
 inline void rocketnet_platform_atomic_store_double( volatile double * value, double store )
+#endif // #if ROCKETNET_FIXED_POINT
 {
     uint64_t bits;
     memcpy( &bits, &store, 8 );
@@ -935,7 +995,11 @@ inline void rocketnet_platform_atomic_store_u64( volatile uint64_t * value, uint
 }
 
     // relaxed ordering
+#if ROCKETNET_FIXED_POINT
+inline void rocketnet_platform_atomic_store_time( volatile rocketnet_time_t * value, rocketnet_time_t store )
+#else // #if ROCKETNET_FIXED_POINT
 inline void rocketnet_platform_atomic_store_double( volatile double * value, double store )
+#endif // #if ROCKETNET_FIXED_POINT
 {
     uint64_t bits;
     memcpy( &bits, &store, 8 );

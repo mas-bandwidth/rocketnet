@@ -880,7 +880,7 @@ static void loopback_client_close( void * transport )
     rocketnet_platform_wake_close( ep->wake );
 }
 
-static bool loopback_client_wait( void * transport, bool readable, double timeout_seconds )
+static bool loopback_client_wait( void * transport, bool readable, rocketnet_time_t timeout_seconds )
 {
     // proofs/tla/LoopbackWake.tla Check, Enter and Wake: the queue checked
     // under the hub mutex, the block on the wake, and its return.
@@ -908,7 +908,7 @@ static bool loopback_client_wait( void * transport, bool readable, double timeou
     if ( !ep->wake )
     {
         // a platform with no wake polls, as every loopback client did
-        rocketnet_platform_sleep( timeout_seconds < 0.001 ? timeout_seconds : 0.001 );
+        rocketnet_platform_sleep( timeout_seconds < ROCKETNET_TIME_MS( 1 ) ? timeout_seconds : ROCKETNET_TIME_MS( 1 ) );
         return false;
     }
 

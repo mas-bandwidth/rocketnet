@@ -61,19 +61,31 @@ int rocketnet_server_protocol_end_reason( const struct rocketnet_server_protocol
     return server->end_reasons[client_index];
 }
 
-double rocketnet_server_protocol_client_rtt( const struct rocketnet_server_protocol_t * server, int client_index )
+rocketnet_time_t rocketnet_server_protocol_client_rtt( const struct rocketnet_server_protocol_t * server, int client_index )
 {
     if ( !server->acks || client_index < 0 || client_index >= server->acks->max_clients ||
          !rocketnet_client_slots_connected( server->client_slots, client_index ) )
     {
+#if ROCKETNET_FIXED_POINT
+        return 0;
+#else // #if ROCKETNET_FIXED_POINT
         return 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
     }
 
     // the slot's ack endpoint publishes its rtt, the minimum retained
+#if ROCKETNET_FIXED_POINT
+    // first-ack sample as a rocketnet_time_t (0 while there is none), on every
+#else // #if ROCKETNET_FIXED_POINT
     // first-ack sample in milliseconds (0 while there is none), on every
+#endif // #if ROCKETNET_FIXED_POINT
     // block that newly acks; the connection's end resets it
 
+#if ROCKETNET_FIXED_POINT
+    return server->acks->endpoints[client_index].rtt;
+#else // #if ROCKETNET_FIXED_POINT
     return (double) server->acks->endpoints[client_index].rtt / 1000.0;
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 static void rocketnet_server_connection_id_assigned( struct rocketnet_server_protocol_t * server, int client_index )
@@ -376,7 +388,7 @@ static int rocketnet_server_process_opened_request( struct rocketnet_server_prot
                                                     uint64_t token_expire_timestamp,
                                                     uint64_t current_timestamp,
                                                     int32_t timeout_seconds,
-                                                    double current_time,
+                                                    rocketnet_time_t current_time,
                                                     int fail_denied_writer,
                                                     int replace_index,
                                                     uint8_t * response_packet,
@@ -400,7 +412,7 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
                                                                        const uint8_t * packet_data,
                                                                        int packet_bytes,
                                                                        uint64_t current_timestamp,
-                                                                       double current_time,
+                                                                       rocketnet_time_t current_time,
                                                                        uint8_t * response_packet,
                                                                        int * response_bytes )
 {
@@ -888,7 +900,11 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
     // so this record cannot fail; a failure is a bug, refused closed
 
     if ( !rocketnet_used_token_history_claim_record( server->used_token_history, token_identifier, from,
+#if ROCKETNET_FIXED_POINT
+                                                     current_time + server->handshake_deadline_seconds, current_time ) )
+#else // #if ROCKETNET_FIXED_POINT
                                                      current_time + (double) server->handshake_deadline_seconds, current_time ) )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         rocketnet_assert( 0 );
         sodium_memzero( &private_data, sizeof( private_data ) );
@@ -933,7 +949,7 @@ static int rocketnet_server_process_opened_request( struct rocketnet_server_prot
                                                     uint64_t token_expire_timestamp,
                                                     uint64_t current_timestamp,
                                                     int32_t timeout_seconds,
-                                                    double current_time,
+                                                    rocketnet_time_t current_time,
                                                     int fail_denied_writer,
                                                     int replace_index,
                                                     uint8_t * response_packet,
@@ -1053,7 +1069,11 @@ static int rocketnet_server_process_opened_request( struct rocketnet_server_prot
             rocketnet_encryption_map_remove_current( server->encryption_map, replace_index );
         }
 
+#if ROCKETNET_FIXED_POINT
+        int index = rocketnet_encryption_map_add( server->encryption_map, from, current_time + server->handshake_deadline_seconds );
+#else // #if ROCKETNET_FIXED_POINT
         int index = rocketnet_encryption_map_add( server->encryption_map, from, current_time + (double) server->handshake_deadline_seconds );
+#endif // #if ROCKETNET_FIXED_POINT
         if ( index == -1 )
         {
             sodium_memzero( &keys, sizeof( keys ) );
@@ -1123,7 +1143,7 @@ static int rocketnet_server_process_connection_response( struct rocketnet_server
                                                          int mapping_index,
                                                          int packet_bytes,
                                                          uint64_t current_timestamp,
-                                                         double current_time,
+                                                         rocketnet_time_t current_time,
                                                          int fail_denied_writer,
                                                          int fail_keep_alive_writer,
                                                          uint8_t * response_packet,
@@ -1408,7 +1428,7 @@ static int rocketnet_server_process_probe( struct rocketnet_server_protocol_t * 
                                            int known_mapping_index,
                                            const uint8_t * packet_data,
                                            int packet_bytes,
-                                           double current_time,
+                                           rocketnet_time_t current_time,
                                            uint8_t * response_packet,
                                            int * response_bytes )
 {
@@ -1579,7 +1599,7 @@ int rocketnet_server_protocol_process_connection_request( struct rocketnet_serve
                                                           const uint8_t * packet_data,
                                                           int packet_bytes,
                                                           uint64_t current_timestamp,
-                                                          double current_time,
+                                                          rocketnet_time_t current_time,
                                                           uint8_t * response_packet,
                                                           int * response_bytes )
 {
@@ -1604,7 +1624,7 @@ static int rocketnet_server_process_sealed_packet( struct rocketnet_server_proto
                                                    const uint8_t * packet_data,
                                                    int packet_bytes,
                                                    uint64_t current_timestamp,
-                                                   double current_time,
+                                                   rocketnet_time_t current_time,
                                                    uint8_t * response_packet,
                                                    int * response_bytes,
                                                    uint8_t * opened,
@@ -1937,7 +1957,7 @@ int rocketnet_server_protocol_process_received( struct rocketnet_server_protocol
                                                 const uint8_t * packet_data,
                                                 int packet_bytes,
                                                 uint64_t current_timestamp,
-                                                double current_time,
+                                                rocketnet_time_t current_time,
                                                 uint8_t * response_packet,
                                                 int * response_bytes,
                                                 uint8_t * opened,
@@ -2027,7 +2047,7 @@ static int rocketnet_server_protocol_process_packet_capacity( struct rocketnet_s
                                                               const uint8_t * packet_data,
                                                               int packet_bytes,
                                                               uint64_t current_timestamp,
-                                                              double current_time,
+                                                              rocketnet_time_t current_time,
                                                               uint8_t * response_packet,
                                                               int * response_bytes,
                                                               uint8_t * out_payload,
@@ -2060,7 +2080,7 @@ int rocketnet_server_protocol_process_packet( struct rocketnet_server_protocol_t
                                               const uint8_t * packet_data,
                                               int packet_bytes,
                                               uint64_t current_timestamp,
-                                              double current_time,
+                                              rocketnet_time_t current_time,
                                               uint8_t * response_packet,
                                               int * response_bytes,
                                               uint8_t * out_payload,
@@ -2078,7 +2098,7 @@ int rocketnet_server_protocol_process_packet( struct rocketnet_server_protocol_t
 // and InFlightCookieSurvivesRotation in proofs/tla/RNSecurityTables.tla.
 
 void rocketnet_server_protocol_rotate_cookie_key_if_due( struct rocketnet_server_protocol_t * server,
-                                                         double current_time )
+                                                         rocketnet_time_t current_time )
 {
     rocketnet_assert( server );
 
@@ -2092,7 +2112,11 @@ void rocketnet_server_protocol_rotate_cookie_key_if_due( struct rocketnet_server
         return;
     }
 
+#if ROCKETNET_FIXED_POINT
+    const rocketnet_time_t period = rocketnet_time_from_seconds( server->cookie_rotation_seconds );
+#else // #if ROCKETNET_FIXED_POINT
     const double period = (double) server->cookie_rotation_seconds;
+#endif // #if ROCKETNET_FIXED_POINT
     if ( current_time < server->cookie_key_rotation_time + period )
     {
         memcpy( server->previous_cookie_key, server->cookie_key, ROCKETNET_COOKIE_KEY_BYTES );
@@ -2103,7 +2127,11 @@ void rocketnet_server_protocol_rotate_cookie_key_if_due( struct rocketnet_server
     else
     {
         sodium_memzero( server->previous_cookie_key, ROCKETNET_COOKIE_KEY_BYTES );
+#if ROCKETNET_FIXED_POINT
+        server->previous_cookie_key_expire_time = 0;
+#else // #if ROCKETNET_FIXED_POINT
         server->previous_cookie_key_expire_time = 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
         server->has_previous_cookie_key = 0;
         server->cookie_key_rotation_time = current_time + period;
     }
@@ -2115,7 +2143,7 @@ void rocketnet_server_protocol_rotate_cookie_key_if_due( struct rocketnet_server
 // proofs/tla/ServerConnection.tla Tick
 // proofs/tla/RNSecurityTables.tla Tick
 void rocketnet_server_protocol_update( struct rocketnet_server_protocol_t * server,
-                                       double current_time )
+                                       rocketnet_time_t current_time )
 {
     rocketnet_assert( server );
     rocketnet_assert( server->encryption_map );
@@ -2180,7 +2208,14 @@ void rocketnet_server_protocol_update( struct rocketnet_server_protocol_t * serv
             continue;
         }
 
+#if ROCKETNET_FIXED_POINT
+        // the elapsed silence against the timeout, by subtraction: both times are
+        // within the update clock's 2^30 s, while a token's timeout (up to 2^31 - 1 s
+        // when max_timeout_seconds does not clamp it) added to a time overflows
+        if ( control->timeout_seconds > 0 && current_time - control->last_receive_time >= rocketnet_time_from_seconds( control->timeout_seconds ) )
+#else // #if ROCKETNET_FIXED_POINT
         if ( control->timeout_seconds > 0 && current_time >= control->last_receive_time + control->timeout_seconds )
+#endif // #if ROCKETNET_FIXED_POINT
         {
             // proofs/tla/RNEndpoint.tla Elapse, the silence end. An established mapping always holds its slot: established is
             // set only beside client_index, and a reset removes the mapping
@@ -2273,7 +2308,7 @@ static int rocketnet_server_write_session_packet( struct rocketnet_server_protoc
                                                   uint8_t packet_type,
                                                   const uint8_t * type_data,
                                                   int type_data_bytes,
-                                                  double current_time,
+                                                  rocketnet_time_t current_time,
                                                   uint8_t * out_packet,
                                                   uint64_t * out_sequence )
 {
@@ -2338,7 +2373,7 @@ static int rocketnet_server_write_session_packet( struct rocketnet_server_protoc
 
 int rocketnet_server_write_keep_alive( struct rocketnet_server_protocol_t * server,
                                        int client_index,
-                                       double current_time,
+                                       rocketnet_time_t current_time,
                                        uint8_t * out_packet )
 {
     rocketnet_assert( server );
@@ -2397,7 +2432,7 @@ int rocketnet_server_write_keep_alive( struct rocketnet_server_protocol_t * serv
 // proofs/tla/RNEndpoint.tla WriteAck: sends a packet that carries only the owed acks, and only when that debt is nonzero.
 int rocketnet_server_protocol_write_ack_if_due( struct rocketnet_server_protocol_t * server,
                                                 int client_index,
-                                                double current_time,
+                                                rocketnet_time_t current_time,
                                                 uint8_t * out_packet )
 {
     rocketnet_assert( server );
@@ -2430,14 +2465,22 @@ int rocketnet_server_protocol_write_ack_if_due( struct rocketnet_server_protocol
 
 static int rocketnet_server_keep_alive_due( const struct rocketnet_server_protocol_t * server,
                                             const struct rocketnet_encryption_mapping_t * mapping,
-                                            int client_index, double current_time )
+                                            int client_index, rocketnet_time_t current_time )
 {
+#if ROCKETNET_FIXED_POINT
+    const int send_rate = server->send_rate > 0 ? server->send_rate : ROCKETNET_DEFAULT_SEND_RATE;
+#else // #if ROCKETNET_FIXED_POINT
     const double send_rate = server->send_rate > 0.0 ? server->send_rate : ROCKETNET_DEFAULT_SEND_RATE;
+#endif // #if ROCKETNET_FIXED_POINT
     const int acknowledged = server->acks && client_index >= 0
                                  ? (int) server->acks->endpoints[client_index].keep_alive_acked
                                  : 0;
-    const double last = acknowledged ? mapping->last_send_time : mapping->last_keep_alive_send_time;
+    const rocketnet_time_t last = acknowledged ? mapping->last_send_time : mapping->last_keep_alive_send_time;
+#if ROCKETNET_FIXED_POINT
+    return !( current_time - last < ROCKETNET_TIME_ONE / send_rate );     // the interval rounded down to a 2^-32 s unit
+#else // #if ROCKETNET_FIXED_POINT
     return !( current_time - last < 1.0 / send_rate );
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 // proofs/tla/ServerConnection.tla ServerKeepAlive: the connected slot's
@@ -2445,7 +2488,7 @@ static int rocketnet_server_keep_alive_due( const struct rocketnet_server_protoc
 // ignored, so these are what a client whose first keep-alive was lost hears
 int rocketnet_server_protocol_write_keep_alive_if_due( struct rocketnet_server_protocol_t * server,
                                                        int client_index,
-                                                       double current_time,
+                                                       rocketnet_time_t current_time,
                                                        uint8_t * out_packet )
 {
     rocketnet_assert( server );
@@ -2468,7 +2511,7 @@ int rocketnet_server_protocol_write_keep_alive_if_due( struct rocketnet_server_p
 }
 
 int rocketnet_server_protocol_maintenance_due( const struct rocketnet_server_protocol_t * server,
-                                               int client_index, double current_time )
+                                               int client_index, rocketnet_time_t current_time )
 {
     rocketnet_assert( server );
 
@@ -2537,7 +2580,7 @@ int rocketnet_server_protocol_seal_payload_frame( struct rocketnet_server_protoc
                                                   uint64_t packet_id,
                                                   uint8_t * wire_start,
                                                   int payload_bytes,
-                                                  double current_time )
+                                                  rocketnet_time_t current_time )
 {
     rocketnet_assert( server );
     rocketnet_assert( wire_start );
@@ -2585,7 +2628,11 @@ int rocketnet_server_protocol_seal_payload_frame( struct rocketnet_server_protoc
         rocketnet_platform_atomic_store_u64( &endpoint->ack_debt, 0 );      // fill-phase threads reset concurrently
     }
 
+#if ROCKETNET_FIXED_POINT
+    rocketnet_platform_atomic_store_time( &mapping->last_send_time, current_time );
+#else // #if ROCKETNET_FIXED_POINT
     rocketnet_platform_atomic_store_double( &mapping->last_send_time, current_time );
+#endif // #if ROCKETNET_FIXED_POINT
 
     return wire_bytes;
 }
@@ -2595,7 +2642,7 @@ int rocketnet_server_protocol_write_payload( struct rocketnet_server_protocol_t 
                                              int client_index,
                                              const uint8_t * payload_data,
                                              int payload_bytes,
-                                             double current_time,
+                                             rocketnet_time_t current_time,
                                              uint8_t * out_packet )
 {
     rocketnet_assert( server );

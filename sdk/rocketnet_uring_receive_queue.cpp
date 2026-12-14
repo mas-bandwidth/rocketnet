@@ -413,7 +413,11 @@ struct rocketnet_uring_receive_queue_t * rocketnet_uring_receive_queue_create( v
             if ( *config->setup_retries == ROCKETNET_URING_SETUP_ENOMEM_RETRIES )
             {
                 rocketnet_warn( "io_uring receive queue %d: the buffer ring setup failed: %s; trying again, up to %d retries %d ms apart for this server create", config->queue_index,
+#if ROCKETNET_FIXED_POINT
+                                rocketnet_platform_socket_error_text( -error ).text, ROCKETNET_URING_SETUP_ENOMEM_RETRIES, (int) rocketnet_time_to_ms( ROCKETNET_URING_SETUP_ENOMEM_WAIT_SECONDS ) );
+#else // #if ROCKETNET_FIXED_POINT
                                 rocketnet_platform_socket_error_text( -error ).text, ROCKETNET_URING_SETUP_ENOMEM_RETRIES, (int) ( ROCKETNET_URING_SETUP_ENOMEM_WAIT_SECONDS * 1000.0 ) );
+#endif // #if ROCKETNET_FIXED_POINT
             }
             ( *config->setup_retries )--;
             rocketnet_platform_sleep( ROCKETNET_URING_SETUP_ENOMEM_WAIT_SECONDS );

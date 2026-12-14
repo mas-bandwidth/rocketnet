@@ -314,6 +314,8 @@ test_channels_stress|windows|x86_64|msvc|Release|devON|none|-~-|MAX_CHANNELS=102
 test_fp_contract_fma|linux|x86_64|gcc|Release|devON|none|-~-|default	ci.yml	build-and-test	Check the floating-point floor	tools/check_fp_contract.sh	per-commit	floating-point floor
 test_fp_contract_fma|macos|arm64|appleclang|Release|devON|none|-~-|default	ci.yml	build-and-test	Check the floating-point floor	tools/check_fp_contract.sh	per-commit	floating-point floor
 test_fp_contract_fma|windows|x86_64|msvc|Release|devON|none|-~-|default	ci.yml	build-and-test	Check the floating-point floor	tools/check_fp_contract.sh	per-commit	floating-point floor
+test_fixed|linux|x86_64|gcc|Release|devON|none|-~-|ROCKETNET_FIXED_POINT=ON	nightly-matrix-linux.yml	singles	Fixed clock unit suite and browser echo server	-DROCKETNET_FIXED_POINT=ON && ./bin/test_fixed	nightly	unit suite with Q32.32 clocks
+rn_echo|linux|x86_64|gcc|Release|devON|none|-~-|ROCKETNET_BUILD_BROWSER_ECHO=ON	nightly-matrix-linux.yml	singles	Fixed clock unit suite and browser echo server	-DROCKETNET_BUILD_BROWSER_ECHO=ON && ./bin/rn_echo	nightly	start and stop the fixed clock browser echo server
 test_internal_c|linux|x86_64|gcc|Release|devON|none|-~-|default	nightly-matrix-linux.yml	singles	Internal API callable from C	test_internal_c	nightly	internal API callable from C
 test_internal_c|macos|arm64|appleclang|Release|devON|none|-~-|default	nightly-matrix-macos.yml	binaries-macos	Internal API called from C	test_internal_c	nightly	internal API callable from C
 test_internal_c|windows|x86_64|msvc|Release|devON|none|-~-|default	nightly-matrix-windows.yml	windows-suites	Internal API callable from C	test_internal_c	nightly	internal API callable from C

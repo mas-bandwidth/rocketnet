@@ -8,6 +8,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_MESSAGE_OBJECT_H
 #define ROCKETNET_SDK_ROCKETNET_MESSAGE_OBJECT_H
 
+#include "rocketnet_time.h"
 #include <stdint.h>
 
 #include "rocketnet_internal.h"
@@ -69,12 +70,12 @@ struct rn_message_link_t
 {
     void * transport;
 
-    void ( *update )( void * transport, double time );
+    void ( *update )( void * transport, rocketnet_time_t time );
 
     // update in three parts (the server's link only; NULL elsewhere):
     // update_receive, update_client_acks per client from the game's jobs,
     // update_finish. Used only while update is the server transport's own.
-    void ( *update_receive )( void * transport, double time );
+    void ( *update_receive )( void * transport, rocketnet_time_t time );
     int ( *update_client_acks )( void * transport, int client_index );
     void ( *update_finish )( void * transport );
 
@@ -182,7 +183,7 @@ struct rn_message_link_t
     // reads rocketnet_server_transport_client_rtt, the client's
     // rocketnet_client_transport_rtt. NULL (the unit suite's fakes): the
     // transport measures none.
-    double ( *rtt )( void * transport, int client_index );
+    rocketnet_time_t ( *rtt )( void * transport, int client_index );
 
     // NULL: the object does not own the transport
     void ( *stop )( void * transport );
@@ -333,10 +334,10 @@ struct rn_message_object_t
     rn_message_connection_hot_t * hot_connections;
     struct rn_slots_t slots;                    // the slots machine (proofs/tla/RNSlots.tla)
     int32_t default_kbps;                       // a new connection's send budget; 0 or lower uncapped
-    double time;                                // the last update's time
-    double raw_time;                            // the caller's clock, last seen, beside the clamped one
-    double time_offset;                         // the backwards offset, exactly 0.0 until the first step
-    double clock_origin;                        // the game's time the transport's 0.0 stands for
+    rocketnet_time_t time;                               // the last update's time
+    rocketnet_time_t raw_time;                           // the caller's clock, last seen, beside the clamped one
+    rocketnet_time_t time_offset;                        // the backwards offset, exactly 0.0 until the first step
+    rocketnet_time_t clock_origin;                       // the game's time the transport's 0.0 stands for
     int clock_started;                          // 1 from the first update on
     // the messages open across the connections, a line per thread hash: the
     // one-thread finish and abort that name no connection act on the calling
@@ -405,13 +406,13 @@ uint64_t rn_message_object_required_bytes( const struct rocketnet_message_config
 // link's transport destroyed, on a refused argument.
 struct rn_message_object_t * rn_message_object_create( void * context, const struct rn_message_link_t * link, int is_server, int num_connections,
                                                        const struct rocketnet_message_config_t * config, void * memory, uint64_t memory_bytes,
-                                                       int32_t default_kbps, double time, bool reserve_unlimited = false );
+                                                       int32_t default_kbps, rocketnet_time_t time, bool reserve_unlimited = false );
 
 void rn_message_object_destroy( struct rn_message_object_t * object );
 
 // the update, RNSlots BeginUpdate to EndUpdate. ROCKETNET_OK, or
 // ROCKETNET_UPDATE_MESSAGE_NOT_RELEASED when a received message was held.
-int rn_message_object_update( struct rn_message_object_t * object, double time );
+int rn_message_object_update( struct rn_message_object_t * object, rocketnet_time_t time );
 
 // the same update in two parts around the game's per-client ack apply:
 // begin runs through the transport's update_receive, end from its
@@ -426,7 +427,7 @@ enum
     RN_MESSAGE_UPDATE_DONE = 3                  // begin returned early; end returns the result only
 };
 
-void rn_message_object_update_begin( struct rn_message_object_t * object, double time );
+void rn_message_object_update_begin( struct rn_message_object_t * object, rocketnet_time_t time );
 int rn_message_object_update_end( struct rn_message_object_t * object );
 
 void rn_message_object_send_packets( struct rn_message_object_t * object );
@@ -515,7 +516,11 @@ void rn_message_object_delivery_capture( struct rn_message_object_t * object, in
 #endif // #if ROCKETNET_DEV
 
 // the message half of rocketnet_conditions_t for one connection (all but
+#if ROCKETNET_FIXED_POINT
+// since_heard); false, writing nothing, when it is not CONNECTED
+#else // #if ROCKETNET_FIXED_POINT
 // seconds_since_heard); false, writing nothing, when it is not CONNECTED
+#endif // #if ROCKETNET_FIXED_POINT
 bool rn_message_object_conditions( const struct rn_message_object_t * object, int index, struct rocketnet_conditions_t * conditions );
 
 // the client and server links over the real transports

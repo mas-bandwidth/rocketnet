@@ -4,6 +4,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_STATS_WINDOW_H
 #define ROCKETNET_SDK_ROCKETNET_STATS_WINDOW_H
 
+#include "rocketnet_time.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -15,11 +16,15 @@
 // bucket width, so a rewound or step-driven clock never wipes the window.
 // Main thread. The client and the server both advance through this one rule.
 template <class Bucket, size_t N>
-int rocketnet_stats_window_advance( Bucket ( &buckets )[N], int index, uint64_t frame, double time )
+int rocketnet_stats_window_advance( Bucket ( &buckets )[N], int index, uint64_t frame, rocketnet_time_t time )
 {
     static_assert( N > 1, "a stats window needs multiple buckets" );
 
+#if ROCKETNET_FIXED_POINT
+    if ( !buckets[index].frame || time - buckets[index].time >= ROCKETNET_TIME_ONE / (int64_t) ( N - 1 ) )
+#else // #if ROCKETNET_FIXED_POINT
     if ( !buckets[index].frame || time - buckets[index].time >= 1.0 / double( N - 1 ) )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         index = ( index + 1 ) % int( N );
         buckets[index] = Bucket{};

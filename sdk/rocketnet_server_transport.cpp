@@ -57,7 +57,9 @@ ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_PAYLOAD_SLOT_BYTES >= ROCKETNET_RECEIV
                          "a payload slot holds the largest payload" );
 
 #include <sodium.h>
+#if !ROCKETNET_FIXED_POINT
 #include <float.h>
+#endif // #if !ROCKETNET_FIXED_POINT
 #include <memory.h>
 #include <string.h>
 #include <stdio.h>
@@ -128,8 +130,8 @@ struct rocketnet_server_receive_buffer_t
 // one atomic add; each slot's info sits alone on its cache line so
 // concurrent finishes never share one; the frame stride keeps every root
 // 16-aligned. the response ring above stays single-threaded under update
-// and is deliberately not this. The ring holds rocketnet_server_send_batch_packets
-// slots; its info and data arrays are carved behind the transport's fixed
+// and is deliberately not this. The ring holds at least the control batch,
+// or more by request. Its arrays are carved behind the transport's fixed
 // part with a page between them and around them, so producers' writes share
 // no line with num_packets or with each other's arrays.
 
@@ -158,7 +160,7 @@ struct rocketnet_server_payload_ring_t
     struct rocketnet_platform_send_t * sends;                   // the flush's batch
     int * send_client_index;
     bool * accepted;
-    int64_t size;                                               // slots: rocketnet_server_send_batch_packets
+    int64_t size;                                               // slots reserved at create
 
     uint8_t padding_2[64 - ( 5 * sizeof( void * ) + sizeof( int64_t ) ) % 64];    // the rest of the cache line, explicit
 };
@@ -178,13 +180,13 @@ static_assert( ROCKETNET_FRAME_PAYLOAD_OFFSET % 16 == 0, "the payload pointer ha
 
 struct alignas( 64 ) rocketnet_server_stats_frame_t
 {
-    double time;
+    rocketnet_time_t time;
     uint64_t frame;
     uint64_t packets_sent;
     uint64_t packets_received;
     uint64_t bytes_sent;
     uint64_t bytes_received;
-    uint8_t padding[64 - sizeof( double ) - 5 * sizeof( uint64_t )]; // the rest of the cache line, explicit
+    uint8_t padding[64 - sizeof( rocketnet_time_t ) - 5 * sizeof( uint64_t )]; // the rest of the cache line, explicit
 };
 
 static_assert( sizeof( rocketnet_server_stats_frame_t ) == 64, "one server stats frame per cache line" );
@@ -359,17 +361,15 @@ struct rocketnet_server_transport_t
     struct rocketnet_server_send_buffer_t send_buffer;
     struct rocketnet_server_receive_buffer_t receive_buffer;
 
-    // the most payload-ring slots one update may fill. Create sets it from
-    // the configured client count with the historical 256-slot floor; the
-    // unit seam may set a smaller value so a cap below the client count
-    // exercises fairness.
+    // The most payload-ring slots one flush can take. Create uses the
+    // allocated ring size. The unit seam can lower it to test fairness.
     int send_capacity;
 
     int fill_own_frame_capacity;                        // fill_own_frame's entries (max_clients), below
 
-    double time;                                        // the game's clock, last seen
-    double raw_time;                                    // the caller's clock, last seen, beside the clamped one
-    double time_offset;                                 // the backwards offset, exactly 0.0 until the first step
+    rocketnet_time_t time;                                       // the game's clock, last seen
+    rocketnet_time_t raw_time;                                   // the caller's clock, last seen, beside the clamped one
+    rocketnet_time_t time_offset;                                // the backwards offset, exactly 0.0 until the first step
     uint64_t test_timestamp;                            // unit-only Unix time; zero reads the wall clock
     uint64_t token_epoch_unix_seconds;                  // unix seconds at the game clock's zero for the token check; 0 until the first update resolves it from the wall clock
     uint64_t frame;                                     // advanced once per update; identifies initialized stats buckets
@@ -494,17 +494,18 @@ struct rocketnet_server_transport_layout_t
     uint64_t bytes;
 };
 
-static bool rocketnet_server_transport_layout( int max_clients, rocketnet_server_transport_layout_t * layout )
+static bool rocketnet_server_transport_layout( int max_clients, int payload_ring_packets, rocketnet_server_transport_layout_t * layout )
 {
     memset( layout, 0, sizeof( *layout ) );
-    if ( max_clients < 1 || max_clients > ROCKETNET_MAX_CLIENTS )
+    if ( max_clients < 1 || max_clients > ROCKETNET_MAX_CLIENTS ||
+         payload_ring_packets < 0 || payload_ring_packets > ROCKETNET_SERVER_MAX_PAYLOAD_RING_PACKETS )
     {
         return false;
     }
 
     layout->send_packets = rocketnet_server_send_batch_packets( max_clients );
     layout->receive_packets = rocketnet_server_receive_packets_per_update( max_clients );
-    layout->ring_slots = rocketnet_server_send_batch_packets( max_clients );
+    layout->ring_slots = payload_ring_packets > layout->send_packets ? payload_ring_packets : layout->send_packets;
     layout->disconnect_bursts = rocketnet_server_disconnect_bursts( max_clients );
     layout->cookie_reply_source_words = rocketnet_server_cookie_reply_source_words( max_clients );
 
@@ -567,10 +568,10 @@ static void rocketnet_server_transport_drain_disconnect_bursts( struct rocketnet
 // 49 MB at 1000 clients) are never written here, so their pages are touched
 // only when a packet uses them. NULL when the layout or the allocation is
 // refused.
-static rocketnet_server_transport_t * rocketnet_server_transport_allocate( void * context, int max_clients )
+static rocketnet_server_transport_t * rocketnet_server_transport_allocate( void * context, int max_clients, int payload_ring_packets )
 {
     rocketnet_server_transport_layout_t layout;
-    if ( !rocketnet_server_transport_layout( max_clients, &layout ) )
+    if ( !rocketnet_server_transport_layout( max_clients, payload_ring_packets, &layout ) )
     {
         return NULL;
     }
@@ -637,7 +638,7 @@ static rocketnet_server_transport_t * rocketnet_server_transport_allocate( void 
     payloads->payload_data = (uint8_t **) ( base + layout.payload_data );
     payloads->payload_bytes = (int *) ( base + layout.payload_bytes );
     server_transport->payload_storage = base + layout.payload_storage;
-    ROCKETNET_RED_ZONE_CARVE( base, rocketnet_server_transport_layout( max_clients, &layout ) );     // ASan builds: poison the red zones between the carves (sdk/rocketnet_memory.h)
+    ROCKETNET_RED_ZONE_CARVE( base, rocketnet_server_transport_layout( max_clients, payload_ring_packets, &layout ) );     // ASan builds: poison the red zones between the carves (sdk/rocketnet_memory.h)
     return server_transport;
 }
 
@@ -678,7 +679,7 @@ bool rocketnet_server_transport_seat_clients_for_test( struct rocketnet_server_t
             return false;
         }
         address.port = (uint16_t) ( 1000 + i );
-        const int index = rocketnet_encryption_map_add( server->protocol.encryption_map, &address, 100.0 );
+        const int index = rocketnet_encryption_map_add( server->protocol.encryption_map, &address, ROCKETNET_TIME_SECONDS( 100 ) );
         if ( index < 0 )
         {
             return false;
@@ -1835,8 +1836,13 @@ bool rocketnet_server_transport_network_simulator( struct rocketnet_server_trans
     // server's threads do not move.
 
     rocketnet_network_simulator_reconfigure( server_transport->link_simulator, &server_transport->link_simulator_mutex,
+#if ROCKETNET_FIXED_POINT
+                                             rocketnet_time_from_ms( latency_ms ), rocketnet_time_from_ms( jitter_ms ),
+                                             (rocketnet_fixed_t) packet_loss_percent << ROCKETNET_FIXED_FRACTION_BITS, (rocketnet_fixed_t) duplicate_percent << ROCKETNET_FIXED_FRACTION_BITS );
+#else // #if ROCKETNET_FIXED_POINT
                                              latency_ms / 1000.0, jitter_ms / 1000.0,
                                              (float) packet_loss_percent, (float) duplicate_percent );
+#endif // #if ROCKETNET_FIXED_POINT
     return true;
 }
 
@@ -2143,7 +2149,11 @@ static void rocketnet_server_link_drain( rocketnet_server_transport_t * transpor
     {
         return;
     }
+#if ROCKETNET_FIXED_POINT
+    const rocketnet_time_t cutoff_time = shutdown ? ROCKETNET_TIME_MAX : transport->time;
+#else // #if ROCKETNET_FIXED_POINT
     const double cutoff_time = shutdown ? DBL_MAX : transport->time;
+#endif // #if ROCKETNET_FIXED_POINT
     for ( ;; )
     {
         if ( shutdown ? rocketnet_server_transport_io_send_room_total( transport ) <= 0 && !rocketnet_server_transport_io_send_idle( transport )
@@ -2484,7 +2494,7 @@ bool rocketnet_server_transport_memory_plan( const rocketnet_server_transport_co
     }
 
     rocketnet_server_transport_layout_t layout;
-    if ( !rocketnet_server_transport_layout( clients, &layout ) )
+    if ( !rocketnet_server_transport_layout( clients, config->payload_ring_packets, &layout ) )
     {
         return false;
     }
@@ -2776,13 +2786,17 @@ struct rocketnet_server_transport_t * rocketnet_server_transport_create( void * 
                                                                          const char * public_address_string,
                                                                          const struct rocketnet_server_transport_config_t * config )
 {
+#if ROCKETNET_FIXED_POINT
+    return rocketnet_server_transport_create_internal( context, public_address_string, config, 0, NULL );
+#else // #if ROCKETNET_FIXED_POINT
     return rocketnet_server_transport_create_internal( context, public_address_string, config, 0.0, NULL );
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 static struct rocketnet_server_transport_t * rocketnet_server_transport_create_impl( void * context,
                                                                                      const char * public_address_string,
                                                                                      const struct rocketnet_server_transport_config_t * config,
-                                                                                     double time, int * status,
+                                                                                     rocketnet_time_t time, int * status,
                                                                                      const uint64_t * resolved_memory_budget = NULL,
                                                                                      struct rocketnet_server_transport_t ** retained = NULL );
 
@@ -2800,7 +2814,7 @@ void ( *rocketnet_server_transport_config_staging_hook )( const uint8_t * secret
 
 struct rocketnet_server_transport_t * rocketnet_server_transport_create_internal( void * context, const char * public_address_string,
                                                                                   const struct rocketnet_server_transport_config_t * config,
-                                                                                  double time, int * status )
+                                                                                  rocketnet_time_t time, int * status )
 {
     return rocketnet_server_transport_create_impl( context, public_address_string, config, time, status );
 }
@@ -2808,11 +2822,15 @@ struct rocketnet_server_transport_t * rocketnet_server_transport_create_internal
 struct rocketnet_server_transport_t * rocketnet_server_transport_create_current( void * context, const char * address,
                                                                                  const struct rocketnet_server_transport_config_t * config )
 {
+#if ROCKETNET_FIXED_POINT
+    return rocketnet_server_transport_create_impl( context, address, config, 0, NULL );
+#else // #if ROCKETNET_FIXED_POINT
     return rocketnet_server_transport_create_impl( context, address, config, 0.0, NULL );
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 struct rocketnet_server_transport_t * rocketnet_server_transport_create_current_internal( void * context, const char * address,
-                                                                                          const struct rocketnet_server_transport_config_t * config, double time, int * status )
+                                                                                          const struct rocketnet_server_transport_config_t * config, rocketnet_time_t time, int * status )
 {
     return rocketnet_server_transport_create_impl( context, address, config, time, status );
 }
@@ -2823,7 +2841,11 @@ struct rocketnet_server_transport_t * rocketnet_server_transport_create_resolved
                                                                                   struct rocketnet_server_transport_t ** retained )
 {
     rocketnet_assert( config );
+#if ROCKETNET_FIXED_POINT
+    return rocketnet_server_transport_create_impl( context, address, config, 0, status, &memory_budget_bytes, retained );
+#else // #if ROCKETNET_FIXED_POINT
     return rocketnet_server_transport_create_impl( context, address, config, 0.0, status, &memory_budget_bytes, retained );
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 // The inputs a server create starts from, resolved before anything is
@@ -3579,7 +3601,7 @@ static int rocketnet_server_transport_open_in_order( struct rocketnet_server_tra
 static struct rocketnet_server_transport_t * rocketnet_server_transport_create_staged( void * context,
                                                                                        const char * public_address_string,
                                                                                        const struct rocketnet_server_transport_config_t * config,
-                                                                                       double time, int * status,
+                                                                                       rocketnet_time_t time, int * status,
                                                                                        const uint64_t * resolved_memory_budget,
                                                                                        struct rocketnet_server_transport_resolved_t & resolved,
                                                                                        struct rocketnet_server_transport_t ** retained )
@@ -3622,7 +3644,7 @@ static struct rocketnet_server_transport_t * rocketnet_server_transport_create_s
     const int serves_both = resolved.serves_both;
     const int max_clients = resolved.max_clients;
 
-    struct rocketnet_server_transport_t * server_transport = rocketnet_server_transport_allocate( context, max_clients );
+    struct rocketnet_server_transport_t * server_transport = rocketnet_server_transport_allocate( context, max_clients, config->payload_ring_packets );
     if ( !server_transport )
     {
         if ( status )
@@ -3636,12 +3658,16 @@ static struct rocketnet_server_transport_t * rocketnet_server_transport_create_s
     server_transport->context = context;
     server_transport->time = time;
     server_transport->raw_time = time;                  // the seed is the clock's origin, not a step
+#if ROCKETNET_FIXED_POINT
+    server_transport->time_offset = 0;
+#else // #if ROCKETNET_FIXED_POINT
     server_transport->time_offset = 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
     // the token clock's epoch: configured, or 0 until the first update reads
     // the wall clock once (rocketnet_server_transport_update)
     server_transport->token_epoch_unix_seconds = config->token_epoch_unix_seconds;
 
-    const int default_send_capacity = config->max_clients > ROCKETNET_SERVER_MIN_SEND_PACKETS ? config->max_clients : ROCKETNET_SERVER_MIN_SEND_PACKETS;
+    const int default_send_capacity = (int) server_transport->payload_ring.size;
     const int test_send_capacity = rocketnet_server_test_create_send_capacity <= server_transport->payload_ring.size ? rocketnet_server_test_create_send_capacity : 0;
     server_transport->send_capacity = test_send_capacity > 0 ? test_send_capacity : default_send_capacity;
     server_transport->disconnect_packets_per_update = config->disconnect_packets_per_update;
@@ -3763,10 +3789,17 @@ static struct rocketnet_server_transport_t * rocketnet_server_transport_create_s
         }
 
         rocketnet_network_simulator_config( server_transport->link_simulator,
+#if ROCKETNET_FIXED_POINT
+                                            rocketnet_time_from_ms( config->simulated_latency_ms ),
+                                            rocketnet_time_from_ms( config->simulated_jitter_ms ),
+                                            (rocketnet_fixed_t) config->simulated_loss_percent << ROCKETNET_FIXED_FRACTION_BITS,
+                                            (rocketnet_fixed_t) config->simulated_duplicate_percent << ROCKETNET_FIXED_FRACTION_BITS );
+#else // #if ROCKETNET_FIXED_POINT
                                             config->simulated_latency_ms / 1000.0,
                                             config->simulated_jitter_ms / 1000.0,
                                             (float) config->simulated_loss_percent,
                                             (float) config->simulated_duplicate_percent );
+#endif // #if ROCKETNET_FIXED_POINT
         if ( !rocketnet_network_simulator_patterns( server_transport->link_simulator,
                                                     config->simulated_drop_every_nth,
                                                     config->simulated_reverse_window ) )
@@ -3844,9 +3877,15 @@ static struct rocketnet_server_transport_t * rocketnet_server_transport_create_s
     protocol->has_previous_cookie_key = 0;
     protocol->cookie_lifetime_seconds = ROCKETNET_DEFAULT_COOKIE_LIFETIME_SECONDS;
     protocol->cookie_rotation_seconds = ROCKETNET_DEFAULT_COOKIE_ROTATION_SECONDS;
+#if ROCKETNET_FIXED_POINT
+    protocol->cookie_key_rotation_time = server_transport->time + rocketnet_time_from_seconds( protocol->cookie_rotation_seconds );
+    protocol->previous_cookie_key_expire_time = 0;
+    protocol->handshake_deadline_seconds = rocketnet_time_from_seconds( config->handshake_deadline_seconds );
+#else // #if ROCKETNET_FIXED_POINT
     protocol->cookie_key_rotation_time = server_transport->time + (double) protocol->cookie_rotation_seconds;
     protocol->previous_cookie_key_expire_time = 0.0;
     protocol->handshake_deadline_seconds = config->handshake_deadline_seconds;
+#endif // #if ROCKETNET_FIXED_POINT
     protocol->handshakes_per_update = config->handshakes_per_update;
     protocol->max_timeout_seconds = config->max_timeout_seconds;
 
@@ -3933,7 +3972,7 @@ static struct rocketnet_server_transport_t * rocketnet_server_transport_create_s
 static struct rocketnet_server_transport_t * rocketnet_server_transport_create_impl( void * context,
                                                                                      const char * public_address_string,
                                                                                      const struct rocketnet_server_transport_config_t * config,
-                                                                                     double time, int * status,
+                                                                                     rocketnet_time_t time, int * status,
                                                                                      const uint64_t * resolved_memory_budget,
                                                                                      struct rocketnet_server_transport_t ** retained )
 {
@@ -4231,7 +4270,7 @@ bool rocketnet_server_transport_failed_create_stopped( struct rocketnet_server_t
 
 // The failed-create unwind of a create with an owner waits one second, the
 // budget rocketnet_client_destroy polls a worker for.
-static const double RN_SERVER_ABORT_CREATE_WAIT_SECONDS = 1.0;
+static const rocketnet_time_t RN_SERVER_ABORT_CREATE_WAIT_SECONDS = ROCKETNET_TIME_SECONDS( 1 );
 
 // A failed create cannot return a live partially constructed object. This
 // private construction-only unwind stops the I/O and waits for it to stop;
@@ -4253,7 +4292,11 @@ static void rocketnet_server_transport_abort_create( struct rocketnet_server_tra
     rocketnet_server_transport_io_stop( &transport->io );
 
     bool held = false;
+#if ROCKETNET_FIXED_POINT
+    rocketnet_time_t now = 0;
+#else // #if ROCKETNET_FIXED_POINT
     double now = 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
 #if ROCKETNET_DEV
     held = rn_server_abort_create_hold != NULL;
 #endif // #if ROCKETNET_DEV
@@ -4262,7 +4305,7 @@ static void rocketnet_server_transport_abort_create( struct rocketnet_server_tra
         now = rocketnet_platform_time();
     }
 
-    const double deadline = now + RN_SERVER_ABORT_CREATE_WAIT_SECONDS;
+    const rocketnet_time_t deadline = now + RN_SERVER_ABORT_CREATE_WAIT_SECONDS;
     for ( ;; )
     {
         bool stopped = false;
@@ -4283,8 +4326,14 @@ static void rocketnet_server_transport_abort_create( struct rocketnet_server_tra
 
         if ( retained && now >= deadline )
         {
+#if ROCKETNET_FIXED_POINT
+            rocketnet_error( "server transport create: the worker has not exited after " ROCKETNET_TIME_FORMAT " seconds; the server keeps the transport, not freed, until it has",
+                             ROCKETNET_TIME_PRINT( RN_SERVER_ABORT_CREATE_WAIT_SECONDS ) );
+#else // #if ROCKETNET_FIXED_POINT
             rocketnet_error( "server transport create: the worker has not exited after %.1f seconds; the server keeps the transport, not freed, until it has",
                              RN_SERVER_ABORT_CREATE_WAIT_SECONDS );
+#endif // #if ROCKETNET_FIXED_POINT
+
             // the I/O worker never reads the protocol: its keys are wiped
             // now, so a transport whose worker never exits does not keep
             // them; the owner's destroy wipes them again
@@ -4298,11 +4347,11 @@ static void rocketnet_server_transport_abort_create( struct rocketnet_server_tra
 
         if ( held )
         {
-            now += 0.001;
+            now += ROCKETNET_TIME_MS( 1 );
         }
         else
         {
-            rocketnet_platform_sleep( 0.001 );
+            rocketnet_platform_sleep( ROCKETNET_TIME_MS( 1 ) );
             now = rocketnet_platform_time();
         }
     }
@@ -4403,7 +4452,7 @@ struct rocketnet_platform_socket_t * rocketnet_server_transport_platform_socket_
 // second contribute, so the published numbers are "per second" by window
 // rather than by division.
 
-static void rocketnet_server_update_stats( struct rocketnet_server_transport_t * server_transport, double time )
+static void rocketnet_server_update_stats( struct rocketnet_server_transport_t * server_transport, rocketnet_time_t time )
 {
     // process previous stats frames
     {
@@ -4415,7 +4464,7 @@ static void rocketnet_server_update_stats( struct rocketnet_server_transport_t *
         for ( int i = 0; i < ROCKETNET_NUM_SERVER_STATS_FRAMES; i++ )
         {
             // IMPORTANT: only sum the last second worth of stats frames, we want "packets sent per-second, bandwidth sent per-second etc..."
-            if ( server_transport->stats_frames[i].frame == 0 || server_transport->stats_frames[i].time + 1.0 < time )
+            if ( server_transport->stats_frames[i].frame == 0 || server_transport->stats_frames[i].time + ROCKETNET_TIME_ONE < time )
             {
                 continue;
             }
@@ -4429,8 +4478,13 @@ static void rocketnet_server_update_stats( struct rocketnet_server_transport_t *
         server_transport->server_stats.packets_sent_per_second = total_packets_sent;
         server_transport->server_stats.packets_received_per_second = total_packets_received;
 
+#if ROCKETNET_FIXED_POINT
+        server_transport->server_stats.bandwidth_sent_kbps_q16 = rocketnet_fixed_ratio( total_bytes_sent * 8, 1000 );
+        server_transport->server_stats.bandwidth_received_kbps_q16 = rocketnet_fixed_ratio( total_bytes_received * 8, 1000 );
+#else // #if ROCKETNET_FIXED_POINT
         server_transport->server_stats.bandwidth_sent_kbps = (float) ( ( (double) total_bytes_sent * 8.0 ) / 1000.0 );
         server_transport->server_stats.bandwidth_received_kbps = (float) ( ( (double) total_bytes_received * 8.0 ) / 1000.0 );
+#endif // #if ROCKETNET_FIXED_POINT
     }
 
     // setup next stats frame
@@ -4499,7 +4553,7 @@ static const int rocketnet_server_test_payload_batch_capacity = 0;
 
 static void rocketnet_server_receive_one( struct rocketnet_server_transport_t * server_transport, const rocketnet_address_t * from,
                                           uint8_t * packet_data, int packet_bytes, int view_index,
-                                          uint64_t current_timestamp, double current_time )
+                                          uint64_t current_timestamp, rocketnet_time_t current_time )
 {
     const bool shape_valid = rocketnet_server_packet_shape_valid( &server_transport->protocol, packet_data, packet_bytes );
     const int mapping_index = rocketnet_server_receive_mapping_index( server_transport, shape_valid, from );
@@ -4598,9 +4652,9 @@ static void rocketnet_server_receive_one( struct rocketnet_server_transport_t * 
 // nobody took, publishes the acked batch and does the rest of update.
 // update is the three in a row with no client taken: the same result.
 
-static void rocketnet_server_transport_update_receive_body( struct rocketnet_server_transport_t * server_transport, double time, bool from_layer );
+static void rocketnet_server_transport_update_receive_body( struct rocketnet_server_transport_t * server_transport, rocketnet_time_t time, bool from_layer );
 
-static void rocketnet_server_transport_update_body( struct rocketnet_server_transport_t * server_transport, double time, bool from_layer )
+static void rocketnet_server_transport_update_body( struct rocketnet_server_transport_t * server_transport, rocketnet_time_t time, bool from_layer )
 {
     if ( !rocketnet_api_null_guard( server_transport ) )
     {
@@ -4615,7 +4669,7 @@ static void rocketnet_server_transport_update_body( struct rocketnet_server_tran
     rocketnet_server_transport_update_finish( server_transport );
 }
 
-void rocketnet_server_transport_update( struct rocketnet_server_transport_t * server_transport, double time )
+void rocketnet_server_transport_update( struct rocketnet_server_transport_t * server_transport, rocketnet_time_t time )
 {
     rocketnet_server_transport_update_body( server_transport, time, false );
 }
@@ -4623,12 +4677,12 @@ void rocketnet_server_transport_update( struct rocketnet_server_transport_t * se
 // the message server's updates: the time is its object's clock, already
 // advanced from the caller's samples (rocketnet_update_clock_follow)
 
-void rocketnet_server_transport_update_from_layer( struct rocketnet_server_transport_t * server_transport, double time )
+void rocketnet_server_transport_update_from_layer( struct rocketnet_server_transport_t * server_transport, rocketnet_time_t time )
 {
     rocketnet_server_transport_update_body( server_transport, time, true );
 }
 
-void rocketnet_server_transport_update_receive_from_layer( struct rocketnet_server_transport_t * server_transport, double time )
+void rocketnet_server_transport_update_receive_from_layer( struct rocketnet_server_transport_t * server_transport, rocketnet_time_t time )
 {
     rocketnet_server_transport_update_receive_body( server_transport, time, true );
 }
@@ -4672,12 +4726,12 @@ int rocketnet_server_transport_update_client_acks( struct rocketnet_server_trans
     return rocketnet_server_acks_apply_client( acks, client_index );
 }
 
-void rocketnet_server_transport_update_receive( struct rocketnet_server_transport_t * server_transport, double time )
+void rocketnet_server_transport_update_receive( struct rocketnet_server_transport_t * server_transport, rocketnet_time_t time )
 {
     rocketnet_server_transport_update_receive_body( server_transport, time, false );
 }
 
-static void rocketnet_server_transport_update_receive_body( struct rocketnet_server_transport_t * server_transport, double time, bool from_layer )
+static void rocketnet_server_transport_update_receive_body( struct rocketnet_server_transport_t * server_transport, rocketnet_time_t time, bool from_layer )
 {
     if ( !rocketnet_api_null_guard( server_transport ) )
     {
@@ -4732,7 +4786,7 @@ static void rocketnet_server_transport_update_receive_body( struct rocketnet_ser
 
     rocketnet_server_update_stats( server_transport, time );
 
-    const double current_time = time;
+    const rocketnet_time_t current_time = time;
     // the token clock is the epoch plus the caller's time, in whole seconds. An
     // epoch of zero is resolved here, once, from the wall clock less the
     // caller's time; nothing reads the wall clock again, so a paused caller
@@ -4921,7 +4975,7 @@ static void rocketnet_server_transport_update_finish_body( struct rocketnet_serv
                                  &server_transport->counters.values[ROCKETNET_COUNTER_ACK_UNKNOWN_SEQUENCE],
                                  &server_transport->counters.values[ROCKETNET_COUNTER_ACKED_BATCH_FULL] );
 
-    const double current_time = server_transport->time;
+    const rocketnet_time_t current_time = server_transport->time;
 
     // proofs/tla/RNChannel.tla FixBatch and proofs/tla/RNWindow.tla FixBatch: the received
     // batch is fixed here, before this update builds any reply or ack, so no
@@ -6084,7 +6138,7 @@ uint64_t rocketnet_server_transport_disconnect_seals_for_test( struct rocketnet_
 
 // the transport's own clamped clock, for the test that the message server's
 // clock reaches it (tests/test_unit_client_server_lifecycle.cpp)
-double rocketnet_server_transport_time_for_test( const struct rocketnet_server_transport_t * server_transport )
+rocketnet_time_t rocketnet_server_transport_time_for_test( const struct rocketnet_server_transport_t * server_transport )
 {
     rocketnet_assert( server_transport );
     return server_transport->time;
@@ -6336,11 +6390,15 @@ int rocketnet_server_transport_client_end_reason( struct rocketnet_server_transp
     return rocketnet_server_protocol_end_reason( &server_transport->protocol, client_index );
 }
 
-double rocketnet_server_transport_client_rtt( struct rocketnet_server_transport_t * server_transport, int client_index )
+rocketnet_time_t rocketnet_server_transport_client_rtt( struct rocketnet_server_transport_t * server_transport, int client_index )
 {
     if ( !rocketnet_api_null_guard( server_transport ) )
     {
+#if ROCKETNET_FIXED_POINT
+        return 0;
+#else // #if ROCKETNET_FIXED_POINT
         return 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
     }
     rocketnet_assert( server_transport );
     return rocketnet_server_protocol_client_rtt( &server_transport->protocol, client_index );
@@ -6524,8 +6582,13 @@ void rocketnet_server_transport_stats( struct rocketnet_server_transport_t * ser
     memset( stats, 0, sizeof( struct rocketnet_server_transport_stats_t ) );
     stats->packets_sent_per_second = server_transport->server_stats.packets_sent_per_second;
     stats->packets_received_per_second = server_transport->server_stats.packets_received_per_second;
+#if ROCKETNET_FIXED_POINT
+    stats->bandwidth_sent_kbps_q16 = server_transport->server_stats.bandwidth_sent_kbps_q16;
+    stats->bandwidth_received_kbps_q16 = server_transport->server_stats.bandwidth_received_kbps_q16;
+#else // #if ROCKETNET_FIXED_POINT
     stats->bandwidth_sent_kbps = server_transport->server_stats.bandwidth_sent_kbps;
     stats->bandwidth_received_kbps = server_transport->server_stats.bandwidth_received_kbps;
+#endif // #if ROCKETNET_FIXED_POINT
     uint64_t lines_packets = 0;
     uint64_t lines_bytes = 0;
     rocketnet_server_fill_lines_sent( server_transport, &lines_packets, &lines_bytes );
@@ -6669,10 +6732,17 @@ void rocketnet_server_transport_client_stats( struct rocketnet_server_transport_
 
     stats->rtt = endpoint->rtt;
     stats->jitter = endpoint->jitter;
+#if ROCKETNET_FIXED_POINT
+    stats->packet_loss_q16 = endpoint->packet_loss_q16;
+    stats->bandwidth_sent_kbps_q16 = endpoint->bandwidth_sent_kbps_q16;
+    stats->bandwidth_received_kbps_q16 = endpoint->bandwidth_received_kbps_q16;
+    stats->bandwidth_acked_kbps_q16 = endpoint->bandwidth_acked_kbps_q16;
+#else // #if ROCKETNET_FIXED_POINT
     stats->packet_loss = endpoint->packet_loss;
     stats->bandwidth_sent_kbps = endpoint->bandwidth_sent_kbps;
     stats->bandwidth_received_kbps = endpoint->bandwidth_received_kbps;
     stats->bandwidth_acked_kbps = endpoint->bandwidth_acked_kbps;
+#endif // #if ROCKETNET_FIXED_POINT
 
     if ( client_index < server_transport->client_wire_totals_capacity )
     {
@@ -6684,28 +6754,36 @@ void rocketnet_server_transport_client_stats( struct rocketnet_server_transport_
     }
 }
 
+#if ROCKETNET_FIXED_POINT
+// rocketnet_conditions_t's since_heard for one slot: since the last
+#else // #if ROCKETNET_FIXED_POINT
 // rocketnet_conditions_t's seconds_since_heard for one slot: since the last
+#endif // #if ROCKETNET_FIXED_POINT
 // packet its mapping accepted; -1 for a slot with no connected client, no
 // mapping, or nothing heard yet.
 
-double rocketnet_server_transport_heard_age( const struct rocketnet_server_transport_t * server_transport, int client_index )
+rocketnet_time_t rocketnet_server_transport_heard_age( const struct rocketnet_server_transport_t * server_transport, int client_index )
 {
     if ( !server_transport )
     {
-        return -1.0;
+        return -ROCKETNET_TIME_ONE;
     }
     const struct rocketnet_server_protocol_t * protocol = &server_transport->protocol;
     if ( !protocol->acks || client_index < 0 || client_index >= protocol->acks->max_clients || !rocketnet_client_slots_connected( protocol->client_slots, client_index ) )
     {
-        return -1.0;
+        return -ROCKETNET_TIME_ONE;
     }
     const int mapping_index = rocketnet_client_slots_mapping_index( protocol->client_slots, client_index );
     if ( mapping_index < 0 )
     {
-        return -1.0;
+        return -ROCKETNET_TIME_ONE;
     }
     const struct rocketnet_encryption_mapping_t * mapping = rocketnet_encryption_map_entry( protocol->encryption_map, mapping_index );
+#if ROCKETNET_FIXED_POINT
+    return mapping->control && mapping->control->last_receive_time > 0 ? server_transport->time - mapping->control->last_receive_time : -ROCKETNET_TIME_ONE;
+#else // #if ROCKETNET_FIXED_POINT
     return mapping->control && mapping->control->last_receive_time > 0.0 ? server_transport->time - mapping->control->last_receive_time : -1.0;
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 #if ROCKETNET_DEV
@@ -6739,7 +6817,11 @@ void rocketnet_server_transport_delivery_capture( struct rocketnet_server_transp
     capture->server_mapping_known = 1;
     capture->server_slot = client_index;
     rocketnet_address_to_string( rocketnet_encryption_map_address( protocol->encryption_map, mapping_index ), capture->remote_endpoint );
+#if ROCKETNET_FIXED_POINT
+    capture->last_receive_age = mapping->control && mapping->control->last_receive_time > 0 ? server_transport->time - mapping->control->last_receive_time : -ROCKETNET_TIME_ONE;
+#else // #if ROCKETNET_FIXED_POINT
     capture->last_receive_age_seconds = mapping->control && mapping->control->last_receive_time > 0.0 ? server_transport->time - mapping->control->last_receive_time : -1.0;
+#endif // #if ROCKETNET_FIXED_POINT
     capture->highest_received_sequence = mapping->replay_session.highest_opened;
     capture->highest_sent_sequence = mapping->send_sequence_session > 0 ? mapping->send_sequence_session - 1 : 0;
     capture->largest_acked_sequence = endpoint->largest_acked_sequence;
@@ -6774,7 +6856,7 @@ static void rocketnet_server_transport_test_count_flush( void * context )
 
 int rocketnet_server_transport_test_reflush_flags( unsigned int flags )
 {
-    auto * transport = rocketnet_server_transport_allocate( NULL, ROCKETNET_DEFAULT_MAX_CLIENTS );
+    auto * transport = rocketnet_server_transport_allocate( NULL, ROCKETNET_DEFAULT_MAX_CLIENTS, 0 );
     if ( !transport )
     {
         return -1;
@@ -6814,7 +6896,7 @@ int rocketnet_server_transport_test_reflush( int transport_kind )
 // end of the frame, just as the portable send path does.
 int rocketnet_server_transport_test_staged_simulator_flush()
 {
-    auto * transport = rocketnet_server_transport_allocate( NULL, ROCKETNET_DEFAULT_MAX_CLIENTS );
+    auto * transport = rocketnet_server_transport_allocate( NULL, ROCKETNET_DEFAULT_MAX_CLIENTS, 0 );
     if ( !transport )
     {
         return -1;
@@ -6836,7 +6918,7 @@ int rocketnet_server_transport_test_staged_simulator_flush()
         transport->io.operations = &operations;
         transport->io.instance = &flushes;
         transport->transport = ROCKETNET_TRANSPORT_XDP;
-        transport->time = 1000.0;
+        transport->time = ROCKETNET_TIME_SECONDS( 1000 );
 
         rocketnet_address_t to;
         if ( rocketnet_address_parse( &to, "127.0.0.1:40000" ) )
@@ -6847,11 +6929,11 @@ int rocketnet_server_transport_test_staged_simulator_flush()
 
             uint8_t received[ROCKETNET_RECEIVE_CEILING];
             const int before = rocketnet_network_simulator_receive_any( transport->link_simulator,
-                                                                        1000.0, &from, &received_to, received );
+                                                                        ROCKETNET_TIME_SECONDS( 1000 ), &from, &received_to, received );
             rocketnet_server_transport_send_packets( transport );
 
             const int after = rocketnet_network_simulator_receive_any( transport->link_simulator,
-                                                                       1000.0, &from, &received_to, received );
+                                                                       ROCKETNET_TIME_SECONDS( 1000 ), &from, &received_to, received );
             result = before == 0 && after == 1 && received[0] == packet && flushes == 1 ? 1 : 0;
         }
     }

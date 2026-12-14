@@ -8,6 +8,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_PACKET_BUILDER_H
 #define ROCKETNET_SDK_ROCKETNET_PACKET_BUILDER_H
 
+#include "rocketnet_time.h"
 #include <stdint.h>
 
 #include "rocketnet_internal.h"
@@ -196,13 +197,13 @@ int rn_packet_builder_write( struct rn_packet_builder_t * builder, struct rn_pac
 // the ids rocketnet_*_transport_acked_packets returns and a resend's ack
 // matches the send that produced it. RNChannel!WritePacket's smap' entry.
 
-void rn_packet_builder_commit( struct rn_packet_builder_t * builder, int packet_index, uint64_t packet_id, double now );
+void rn_packet_builder_commit( struct rn_packet_builder_t * builder, int packet_index, uint64_t packet_id, rocketnet_time_t now );
 
 // Recovers a packet the transport refused to finish (standard/MESSAGES.md m9.1): its numbers keep their assignment and are due now.
 // A resend goes back on the wire as its class's sent mark, so the next write plans it as that class's first retransmit;
 // a first send stays never sent, at the head of its FIFO ahead of the later first sends.
 
-void rn_packet_builder_packet_failed( struct rn_packet_builder_t * builder, int packet_index, double now );
+void rn_packet_builder_packet_failed( struct rn_packet_builder_t * builder, int packet_index, rocketnet_time_t now );
 
 // After sealing: refunds what the packet did not use, when the transport's
 // ack block came in under the bound admitted at write time

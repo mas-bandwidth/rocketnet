@@ -8,6 +8,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_TOKEN_TABLES_H
 #define ROCKETNET_SDK_ROCKETNET_TOKEN_TABLES_H
 
+#include "rocketnet_time.h"
 #include <stdint.h>
 #include "rocketnet_address.h"
 #include "rocketnet_connect_token.h"
@@ -72,7 +73,7 @@ void rocketnet_used_token_history_record( struct rocketnet_used_token_history_t 
 int rocketnet_used_token_history_claim_check( const struct rocketnet_used_token_history_t * history,
                                               const uint8_t * token_identifier,
                                               const struct rocketnet_address_t * address,
-                                              double current_time );
+                                              rocketnet_time_t current_time );
 
 // whether claim_record would succeed now, without writing anything: the
 // claim rung refuses on capacity with this, read-only, before the token open,
@@ -81,7 +82,7 @@ int rocketnet_used_token_history_claim_check( const struct rocketnet_used_token_
 
 int rocketnet_used_token_history_claim_can_record( const struct rocketnet_used_token_history_t * history,
                                                    const uint8_t * token_identifier,
-                                                   double current_time );
+                                                   rocketnet_time_t current_time );
 
 // records the request claim for this token until the handshake deadline,
 // after the sealed block opens and before any keypair work. returns 0
@@ -91,8 +92,8 @@ int rocketnet_used_token_history_claim_can_record( const struct rocketnet_used_t
 int rocketnet_used_token_history_claim_record( struct rocketnet_used_token_history_t * history,
                                                const uint8_t * token_identifier,
                                                const struct rocketnet_address_t * address,
-                                               double deadline,
-                                               double current_time );
+                                               rocketnet_time_t deadline,
+                                               rocketnet_time_t current_time );
 
 // releases this address's claim when a request that holds one is refused
 // before its mapping is added, or when the half-open mapping that holds it is
@@ -107,6 +108,37 @@ void rocketnet_used_token_history_claim_release( struct rocketnet_used_token_his
 
 #if ROCKETNET_DEV
 int rocketnet_used_token_history_claim_free_count( const struct rocketnet_used_token_history_t * history );
+
+// Borrow the live claim stack and tickets until the next table operation.
+// Only the first claim_free_count slots of the stack are initialized members.
+void rocketnet_dev_claim_layout( const struct rocketnet_used_token_history_t * history,
+                                 const int ** free_slots, const uint64_t ** tickets );
+
+struct rocketnet_token_table_trace_event_t
+{
+    const char * op;
+    int slot;
+    int home;
+    int capacity;
+    int index_capacity;
+    int order_capacity;
+    uint64_t next_ticket;
+    int order_head;
+    int order_count;
+    const uint64_t * ticket;
+    const int * slot_home;
+    const int * index;
+    const int * order_slot;
+    const uint64_t * order_ticket;
+};
+
+typedef void ( *rocketnet_token_table_trace_fn_t )( void * user_data,
+                                                    const struct rocketnet_token_table_trace_event_t * event );
+
+void rocketnet_used_token_history_set_trace_hook( struct rocketnet_used_token_history_t * history,
+                                                  int claims,
+                                                  rocketnet_token_table_trace_fn_t fn,
+                                                  void * user_data );
 #endif // #if ROCKETNET_DEV
 
 #endif // ROCKETNET_SDK_ROCKETNET_TOKEN_TABLES_H

@@ -18,7 +18,13 @@ ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_5 < ROCKETNET_SERVER_CONF
 ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_6 < ROCKETNET_SERVER_CONFIG_BYTES_7, "server public config revisions must grow" );
 ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_7 < ROCKETNET_SERVER_CONFIG_BYTES_8, "server public config revisions must grow" );
 ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_8 < ROCKETNET_SERVER_CONFIG_BYTES_9, "server public config revisions must grow" );
+#if ROCKETNET_FIXED_POINT
+ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_9 < ROCKETNET_SERVER_CONFIG_BYTES_10, "server public config revisions must grow" );
+ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_9 == offsetof( struct rocketnet_server_config_t, payload_ring_packets ), "server public config revision 9 remains a prefix" );
+ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_10 == sizeof( struct rocketnet_server_config_t ), "server public config revision 10 must be the whole struct" );
+#else // #if ROCKETNET_FIXED_POINT
 ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_9 == sizeof( struct rocketnet_server_config_t ), "server public config revision 9 must be the whole struct" );
+#endif // #if ROCKETNET_FIXED_POINT
 
 #include <sodium.h>
 #include <inttypes.h>
@@ -38,7 +44,9 @@ static_assert( ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_5 < ROCKETNET_SERVER_TRAN
 static_assert( ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_6 < ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_7, "server transport config revisions must grow" );
 static_assert( ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_7 < ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_8, "server transport config revisions must grow" );
 static_assert( ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_8 < ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_9, "server transport config revisions must grow" );
-static_assert( ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_9 == sizeof( struct rocketnet_server_transport_config_t ), "server transport config revision 9 size" );
+static_assert( ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_9 < ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_10, "server transport config revisions must grow" );
+static_assert( ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_9 == offsetof( struct rocketnet_server_transport_config_t, payload_ring_packets ), "server transport config revision 9 remains a prefix" );
+static_assert( ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_10 == sizeof( struct rocketnet_server_transport_config_t ), "server transport config revision 10 size" );
 static_assert( ROCKETNET_MESSAGE_CONFIG_BYTES_2 == sizeof( struct rocketnet_message_config_t ), "message config revision 2 size" );
 
 static const size_t rocketnet_client_transport_config_known_bytes[] = { ROCKETNET_CLIENT_TRANSPORT_CONFIG_KNOWN_BYTES };
@@ -191,7 +199,7 @@ static const struct rocketnet_message_config_t * rocketnet_message_config_read_s
     return read;
 }
 
-struct rocketnet_client_transport_t * rocketnet_client_transport_create_sized( void * context, const uint8_t * connect_token, const struct rocketnet_client_transport_config_t * config, size_t config_bytes, double time )
+struct rocketnet_client_transport_t * rocketnet_client_transport_create_sized( void * context, const uint8_t * connect_token, const struct rocketnet_client_transport_config_t * config, size_t config_bytes, rocketnet_time_t time )
 {
     bool refused = false;
     struct rocketnet_client_transport_config_t read;

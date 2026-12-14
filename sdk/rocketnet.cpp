@@ -221,7 +221,12 @@ static void default_log_callback( void * context, enum rocketnet_log_level_t lev
     if ( level != ROCKETNET_LOG_LEVEL_NONE )
     {
         const char * level_string = rocketnet_log_level_word( level );
+#if ROCKETNET_FIXED_POINT
+        const rocketnet_time_t now = rocketnet_platform_time();
+        printf( ROCKETNET_TIME_FORMAT ": %s: %.*s\n", ROCKETNET_TIME_PRINT( now ), level_string, (int) length, message );
+#else // #if ROCKETNET_FIXED_POINT
         printf( "%.6f: %s: %.*s\n", rocketnet_platform_time(), level_string, (int) length, message );
+#endif // #if ROCKETNET_FIXED_POINT
     }
     else
     {
@@ -705,17 +710,24 @@ void rocketnet_free( void * context, void * p )
     rocketnet_allocations.fetch_sub( 1, std::memory_order_release );
 }
 
-double rocketnet_time()
+rocketnet_time_t rocketnet_time()
 {
     return rocketnet_platform_time();
 }
 
-double rocketnet_sleep_clamp( double seconds )
+rocketnet_time_t rocketnet_sleep_clamp( rocketnet_time_t seconds )
 {
+#if ROCKETNET_FIXED_POINT
+    if ( !( seconds > 0 ) )
+    {
+        return 0;
+    }
+#else // #if ROCKETNET_FIXED_POINT
     if ( !( seconds > 0.0 ) )
     {
         return 0.0;
     }
+#endif // #if ROCKETNET_FIXED_POINT
     if ( seconds > ROCKETNET_SLEEP_MAX_SECONDS )
     {
         return ROCKETNET_SLEEP_MAX_SECONDS;
@@ -726,23 +738,27 @@ double rocketnet_sleep_clamp( double seconds )
 
 #if ROCKETNET_DEV
 static thread_local uint64_t rocketnet_sleep_platform_dispatch_count = 0;
-static thread_local void ( *rocketnet_sleep_platform_dispatch_override_for_test )( double seconds ) = nullptr;
+static thread_local void ( *rocketnet_sleep_platform_dispatch_override_for_test )( rocketnet_time_t seconds ) = nullptr;
 
 uint64_t rocketnet_sleep_platform_dispatch_count_for_test()
 {
     return rocketnet_sleep_platform_dispatch_count;
 }
 
-void rocketnet_sleep_set_platform_dispatch_for_test( void ( *dispatch )( double seconds ) )
+void rocketnet_sleep_set_platform_dispatch_for_test( void ( *dispatch )( rocketnet_time_t seconds ) )
 {
     rocketnet_sleep_platform_dispatch_override_for_test = dispatch;
 }
 #endif // #if ROCKETNET_DEV
 
-void rocketnet_sleep( double seconds )
+void rocketnet_sleep( rocketnet_time_t seconds )
 {
-    const double clamped = rocketnet_sleep_clamp( seconds );
+    const rocketnet_time_t clamped = rocketnet_sleep_clamp( seconds );
+#if ROCKETNET_FIXED_POINT
+    if ( clamped > 0 )
+#else // #if ROCKETNET_FIXED_POINT
     if ( clamped > 0.0 )
+#endif // #if ROCKETNET_FIXED_POINT
     {
 #if ROCKETNET_DEV
         ++rocketnet_sleep_platform_dispatch_count;

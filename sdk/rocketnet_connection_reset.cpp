@@ -30,7 +30,11 @@ void rocketnet_client_connection_reset( struct rocketnet_client_protocol_t * cli
     const int terminal_state = client->state;
     uint8_t packet_filter[ROCKETNET_FILTER_VALUE_BYTES];
     memcpy( packet_filter, client->packet_filter, sizeof( packet_filter ) );
+#if ROCKETNET_FIXED_POINT
+    const int send_rate = client->send_rate;
+#else // #if ROCKETNET_FIXED_POINT
     const double send_rate = client->send_rate;
+#endif // #if ROCKETNET_FIXED_POINT
     const int defer_payload_acks = client->defer_payload_acks;
     struct rocketnet_counters_t * counters = client->counters;
     const rocketnet_client_publish_keys_t publish_keys = client->publish_keys;
@@ -57,7 +61,7 @@ void rocketnet_client_connection_reset( struct rocketnet_client_protocol_t * cli
     client->counters = counters;
     client->state = terminal_state;
     client->client_index = -1;
-    client->state_first_send_time = -1.0;
+    client->state_first_send_time = -ROCKETNET_TIME_ONE;
     client->publish_keys = publish_keys;
     client->retire_keys = retire_keys;
     client->keys_context = keys_context;

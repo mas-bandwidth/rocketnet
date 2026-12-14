@@ -4102,7 +4102,7 @@ rocketnet_server_rio_t * rocketnet_server_rio_create( void * context, rocketnet_
                 int polls = 0;
                 while ( !rocketnet_rio_lane_stopped( rio->lanes[j] ) && polls < ROCKETNET_RIO_ROLLBACK_POLLS )
                 {
-                    rocketnet_platform_sleep( 0.001 );
+                    rocketnet_platform_sleep( ROCKETNET_TIME_MS( 1 ) );
                     ++polls;
                 }
                 if ( rocketnet_rio_lane_stopped( rio->lanes[j] ) )
@@ -4149,7 +4149,7 @@ rocketnet_server_rio_t * rocketnet_server_rio_create( void * context, rocketnet_
         rocketnet_rio_lane_t * lane = rio->lanes[i];
         for ( int waits = 0; waits < 1000 && lane->placement.load( std::memory_order_acquire ) == ROCKETNET_RIO_PLACEMENT_PENDING; ++waits )
         {
-            rocketnet_platform_sleep( 0.001 );
+            rocketnet_platform_sleep( ROCKETNET_TIME_MS( 1 ) );
         }
         const int placement = lane->placement.load( std::memory_order_acquire );
         if ( placement == ROCKETNET_RIO_PLACEMENT_PINNED )
@@ -4299,7 +4299,7 @@ bool rocketnet_server_rio_test_finish_rollback_leak()
         SetEvent( lane->wake );
         for ( int polls = 0; polls < ROCKETNET_RIO_ROLLBACK_POLLS && !rocketnet_rio_lane_stopped( lane ); ++polls )
         {
-            rocketnet_platform_sleep( 0.001 );
+            rocketnet_platform_sleep( ROCKETNET_TIME_MS( 1 ) );
         }
         if ( rocketnet_rio_lane_stopped( lane ) )
         {

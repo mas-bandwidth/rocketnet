@@ -31,7 +31,11 @@
 
 // the retry timer's timeout (ArmTimer), the same for every worker: the kernel
 // copies it when the timeout is submitted, and nothing writes it
+#if ROCKETNET_FIXED_POINT
+static struct __kernel_timespec rocketnet_uring_queue_worker_retry_timeout = { 0, (long long) rocketnet_time_to_units_wait( ROCKETNET_URING_SEND_RETRY_SECONDS, 1000000000 ) };   // below one second
+#else // #if ROCKETNET_FIXED_POINT
 static struct __kernel_timespec rocketnet_uring_queue_worker_retry_timeout = { 0, (long long) ( ROCKETNET_URING_SEND_RETRY_SECONDS * 1000000000.0 ) };
+#endif // #if ROCKETNET_FIXED_POINT
 
 bool rocketnet_uring_queue_worker_init( struct rocketnet_uring_queue_worker_t * worker, const struct rocketnet_uring_queue_worker_config_t * config )
 {

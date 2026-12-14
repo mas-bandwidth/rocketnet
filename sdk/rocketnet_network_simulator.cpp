@@ -14,7 +14,9 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#if !ROCKETNET_FIXED_POINT
 #include <float.h>
+#endif // #if !ROCKETNET_FIXED_POINT
 #include <limits.h>
 
 // THE SELECTION RULE
@@ -73,30 +75,45 @@ struct rocketnet_simulator_window_entry_t
 {
     struct rocketnet_address_t from;
     struct rocketnet_address_t to;
-    double delivery_time;
+    rocketnet_time_t delivery_time;
     int packet_bytes;
     uint8_t packet_data[ROCKETNET_RECEIVE_CEILING];
 };
 
 // The setting of one link, as the config record the caller hands over and
+#if ROCKETNET_FIXED_POINT
+// the owner takes: latency and jitter as rocketnet_time_t, loss and duplicate as
+// percentages in rocketnet_fixed_t (Q48.16).
+#else // #if ROCKETNET_FIXED_POINT
 // the owner takes: latency and jitter in seconds, loss and duplicate as
 // percentages.
+#endif // #if ROCKETNET_FIXED_POINT
 struct rocketnet_simulator_config_t
 {
-    double latency;
-    double jitter;
+    rocketnet_time_t latency;
+    rocketnet_time_t jitter;
+#if ROCKETNET_FIXED_POINT
+    rocketnet_fixed_t packet_loss_percent_q16;
+    rocketnet_fixed_t duplicate_percent_q16;
+#else // #if ROCKETNET_FIXED_POINT
     float packet_loss_percent;
     float duplicate_percent;
+#endif // #if ROCKETNET_FIXED_POINT
 };
 
 struct rocketnet_network_simulator_t
 {
     void * context;
     int capacity;
-    double latency;
-    double jitter;
+    rocketnet_time_t latency;
+    rocketnet_time_t jitter;
+#if ROCKETNET_FIXED_POINT
+    rocketnet_fixed_t packet_loss_percent_q16;
+    rocketnet_fixed_t duplicate_percent_q16;
+#else // #if ROCKETNET_FIXED_POINT
     float packet_loss_percent;
     float duplicate_percent;
+#endif // #if ROCKETNET_FIXED_POINT
     // The setting handed over by the caller and the flag that says one is
     // waiting: the caller writes the record under the transport's tiny mutex,
     // the thread that owns the simulator takes it and applies it outside the
@@ -136,7 +153,7 @@ struct rocketnet_network_simulator_t
 
     // parallel fixed arrays, allocated once at create
     int * used;
-    double * delivery_time;
+    rocketnet_time_t * delivery_time;
     struct rocketnet_address_t * from;
     struct rocketnet_address_t * to;
     int * packet_bytes;
@@ -155,10 +172,10 @@ struct rocketnet_network_simulator_t
     int summary_words;                      // ceil(occupancy_words / 64)
     uint64_t * shard_occupancy;             // shard_count * occupancy_words
     uint64_t * shard_summary;               // shard_count * summary_words
-    double * shard_min_delivery_time;       // lower bound on the shard's earliest delivery
-    double min_delivery_time;               // lower bound on the earliest delivery in any slot
+    rocketnet_time_t * shard_min_delivery_time;      // lower bound on the shard's earliest delivery
+    rocketnet_time_t min_delivery_time;              // lower bound on the earliest delivery in any slot
     int receive_any_hint;                   // first slot not known not-due at receive_any_hint_time
-    double receive_any_hint_time;
+    rocketnet_time_t receive_any_hint_time;
     int free_hint;                          // every slot below this one is occupied
     struct rocketnet_network_simulator_index_stats_t index_stats;
 };
@@ -178,10 +195,46 @@ static uint64_t rocketnet_simulator_random( struct rocketnet_network_simulator_t
     return x;
 }
 
+#if ROCKETNET_FIXED_POINT
+// a uniform draw in [0, 1) as a 53-bit fraction: the draw is r / 2^53, one
+// random step per draw, the same bits the floating point draw used
+
+#define ROCKETNET_SIMULATOR_DRAW_BITS 53
+
+static uint64_t rocketnet_simulator_random_draw( struct rocketnet_network_simulator_t * simulator )
+{
+    return rocketnet_simulator_random( simulator ) >> ( 64 - ROCKETNET_SIMULATOR_DRAW_BITS );
+}
+
+// a draw below percent / 100, exactly: r / 2^53 * 100 < p / 2^16 is
+// r * 100 < p * 2^37, both sides below 2^60 for p in 0 .. 100 percent
+
+static bool rocketnet_simulator_draw_below_percent( struct rocketnet_network_simulator_t * simulator, rocketnet_fixed_t percent_q16 )
+{
+    const uint64_t draw = rocketnet_simulator_random_draw( simulator );
+    if ( percent_q16 <= 0 )
+    {
+        return false;
+    }
+    if ( percent_q16 >= (rocketnet_fixed_t) 100 << ROCKETNET_FIXED_FRACTION_BITS )
+    {
+        return true;
+    }
+    return draw * 100 < (uint64_t) percent_q16 << ( ROCKETNET_SIMULATOR_DRAW_BITS - ROCKETNET_FIXED_FRACTION_BITS );
+}
+
+// jitter times a draw in [0, 1), rounded to nearest
+
+static rocketnet_time_t rocketnet_simulator_jitter_draw( struct rocketnet_network_simulator_t * simulator )
+{
+    return rocketnet_time_scale( simulator->jitter, rocketnet_simulator_random_draw( simulator ), (uint64_t) 1 << ROCKETNET_SIMULATOR_DRAW_BITS );
+}
+#else // #if ROCKETNET_FIXED_POINT
 static double rocketnet_simulator_random_float( struct rocketnet_network_simulator_t * simulator )
 {
     return (double) ( rocketnet_simulator_random( simulator ) >> 11 ) / (double) ( 1ULL << 53 );
 }
+#endif // #if ROCKETNET_FIXED_POINT
 
 static uint32_t rocketnet_simulator_address_hash( const struct rocketnet_address_t * address )
 {
@@ -278,9 +331,17 @@ struct rocketnet_network_simulator_t * rocketnet_network_simulator_create( void 
     simulator->capacity = capacity;
     simulator->rng_state = seed ? seed : 1;
     simulator->free_hint = 0;
+#if ROCKETNET_FIXED_POINT
+    simulator->min_delivery_time = ROCKETNET_TIME_MAX;
+#else // #if ROCKETNET_FIXED_POINT
     simulator->min_delivery_time = DBL_MAX;
+#endif // #if ROCKETNET_FIXED_POINT
     simulator->receive_any_hint = 0;
+#if ROCKETNET_FIXED_POINT
+    simulator->receive_any_hint_time = 0;
+#else // #if ROCKETNET_FIXED_POINT
     simulator->receive_any_hint_time = 0.0;
+#endif // #if ROCKETNET_FIXED_POINT
     simulator->shard_count = shard_count;
     simulator->shard_mask = shard_count - 1;
     simulator->occupancy_words = occupancy_words;
@@ -289,7 +350,7 @@ struct rocketnet_network_simulator_t * rocketnet_network_simulator_create( void 
     simulator->created_active = 0;
 
     simulator->used = (int *) rocketnet_malloc( context, sizeof( int ) * (size_t) capacity );
-    simulator->delivery_time = (double *) rocketnet_malloc( context, sizeof( double ) * (size_t) capacity );
+    simulator->delivery_time = (rocketnet_time_t *) rocketnet_malloc( context, sizeof( rocketnet_time_t ) * (size_t) capacity );
     simulator->from = (struct rocketnet_address_t *) rocketnet_malloc( context, sizeof( struct rocketnet_address_t ) * (size_t) capacity );
     simulator->to = (struct rocketnet_address_t *) rocketnet_malloc( context, sizeof( struct rocketnet_address_t ) * (size_t) capacity );
     simulator->packet_bytes = (int *) rocketnet_malloc( context, sizeof( int ) * (size_t) capacity );
@@ -298,7 +359,7 @@ struct rocketnet_network_simulator_t * rocketnet_network_simulator_create( void 
     simulator->slot_index_shard = (int *) rocketnet_malloc( context, sizeof( int ) * (size_t) capacity );
     simulator->shard_occupancy = (uint64_t *) rocketnet_malloc( context, sizeof( uint64_t ) * (size_t) shard_count * (size_t) occupancy_words );
     simulator->shard_summary = (uint64_t *) rocketnet_malloc( context, sizeof( uint64_t ) * (size_t) shard_count * (size_t) summary_words );
-    simulator->shard_min_delivery_time = (double *) rocketnet_malloc( context, sizeof( double ) * (size_t) shard_count );
+    simulator->shard_min_delivery_time = (rocketnet_time_t *) rocketnet_malloc( context, sizeof( rocketnet_time_t ) * (size_t) shard_count );
 
     if ( !simulator->used || !simulator->delivery_time || !simulator->from || !simulator->to ||
          !simulator->packet_bytes || !simulator->packet_data || !simulator->generation ||
@@ -321,7 +382,11 @@ struct rocketnet_network_simulator_t * rocketnet_network_simulator_create( void 
 
     for ( int i = 0; i < shard_count; i++ )
     {
+#if ROCKETNET_FIXED_POINT
+        simulator->shard_min_delivery_time[i] = ROCKETNET_TIME_MAX;
+#else // #if ROCKETNET_FIXED_POINT
         simulator->shard_min_delivery_time[i] = DBL_MAX;
+#endif // #if ROCKETNET_FIXED_POINT
     }
 
     return simulator;
@@ -347,17 +412,27 @@ void rocketnet_network_simulator_destroy( struct rocketnet_network_simulator_t *
 }
 
 void rocketnet_network_simulator_config( struct rocketnet_network_simulator_t * simulator,
-                                         double latency,
-                                         double jitter,
+                                         rocketnet_time_t latency,
+                                         rocketnet_time_t jitter,
+#if ROCKETNET_FIXED_POINT
+                                         rocketnet_fixed_t packet_loss_percent_q16,
+                                         rocketnet_fixed_t duplicate_percent_q16 )
+#else // #if ROCKETNET_FIXED_POINT
                                          float packet_loss_percent,
                                          float duplicate_percent )
+#endif // #if ROCKETNET_FIXED_POINT
 {
     rocketnet_assert( simulator );
 
     simulator->latency = latency;
     simulator->jitter = jitter;
+#if ROCKETNET_FIXED_POINT
+    simulator->packet_loss_percent_q16 = packet_loss_percent_q16;
+    simulator->duplicate_percent_q16 = duplicate_percent_q16;
+#else // #if ROCKETNET_FIXED_POINT
     simulator->packet_loss_percent = packet_loss_percent;
     simulator->duplicate_percent = duplicate_percent;
+#endif // #if ROCKETNET_FIXED_POINT
 
     // the setting the simulator was configured with decides the path a
     // connection runs on (the transports read it through
@@ -366,7 +441,11 @@ void rocketnet_network_simulator_config( struct rocketnet_network_simulator_t * 
     // only at create; a live change goes through the hand-over, which never
     // moves the flag, so a connection's path never moves.
 
+#if ROCKETNET_FIXED_POINT
+    const bool active = latency != 0 || jitter != 0 || packet_loss_percent_q16 != 0 || duplicate_percent_q16 != 0;
+#else // #if ROCKETNET_FIXED_POINT
     const bool active = latency != 0.0 || jitter != 0.0 || packet_loss_percent != 0.0f || duplicate_percent != 0.0f;
+#endif // #if ROCKETNET_FIXED_POINT
     if ( !simulator->created_active && active )
     {
         simulator->created_active = 1;
@@ -399,7 +478,7 @@ uint64_t rocketnet_network_simulator_memory_bytes( int capacity, int reverse_win
     uint64_t bytes = rocketnet_memory_allocations( {
         sizeof( struct rocketnet_network_simulator_t ),
         slots * sizeof( int ),
-        slots * sizeof( double ),
+        slots * sizeof( rocketnet_time_t ),
         slots * sizeof( struct rocketnet_address_t ),
         slots * sizeof( struct rocketnet_address_t ),
         slots * sizeof( int ),
@@ -408,7 +487,7 @@ uint64_t rocketnet_network_simulator_memory_bytes( int capacity, int reverse_win
         slots * sizeof( int ),
         shard_count * occupancy_words * sizeof( uint64_t ),
         shard_count * summary_words * sizeof( uint64_t ),
-        shard_count * sizeof( double ),
+        shard_count * sizeof( rocketnet_time_t ),
     } );
 
     if ( reverse_window >= 2 )
@@ -425,10 +504,15 @@ uint64_t rocketnet_network_simulator_memory_bytes( int capacity, int reverse_win
 
 void rocketnet_network_simulator_reconfigure( struct rocketnet_network_simulator_t * simulator,
                                               struct rocketnet_platform_mutex_t * mutex,
-                                              double latency,
-                                              double jitter,
+                                              rocketnet_time_t latency,
+                                              rocketnet_time_t jitter,
+#if ROCKETNET_FIXED_POINT
+                                              rocketnet_fixed_t packet_loss_percent_q16,
+                                              rocketnet_fixed_t duplicate_percent_q16 )
+#else // #if ROCKETNET_FIXED_POINT
                                               float packet_loss_percent,
                                               float duplicate_percent )
+#endif // #if ROCKETNET_FIXED_POINT
 {
     // the live setting.  The caller hands a new setting over as a config record
     // under the simulator's own tiny mutex and returns at once; the thread that
@@ -446,8 +530,13 @@ void rocketnet_network_simulator_reconfigure( struct rocketnet_network_simulator
     rocketnet_platform_mutex_acquire( mutex );
     simulator->pending.latency = latency;
     simulator->pending.jitter = jitter;
+#if ROCKETNET_FIXED_POINT
+    simulator->pending.packet_loss_percent_q16 = packet_loss_percent_q16;
+    simulator->pending.duplicate_percent_q16 = duplicate_percent_q16;
+#else // #if ROCKETNET_FIXED_POINT
     simulator->pending.packet_loss_percent = packet_loss_percent;
     simulator->pending.duplicate_percent = duplicate_percent;
+#endif // #if ROCKETNET_FIXED_POINT
     simulator->config_pending = 1;
 
     rocketnet_platform_atomic_store_u64( &simulator->setting_word,
@@ -486,13 +575,23 @@ bool rocketnet_network_simulator_take_setting( struct rocketnet_network_simulato
     {
         simulator->latency = simulator->pending.latency;
         simulator->jitter = simulator->pending.jitter;
+#if ROCKETNET_FIXED_POINT
+        simulator->packet_loss_percent_q16 = simulator->pending.packet_loss_percent_q16;
+        simulator->duplicate_percent_q16 = simulator->pending.duplicate_percent_q16;
+#else // #if ROCKETNET_FIXED_POINT
         simulator->packet_loss_percent = simulator->pending.packet_loss_percent;
         simulator->duplicate_percent = simulator->pending.duplicate_percent;
+#endif // #if ROCKETNET_FIXED_POINT
         simulator->config_pending = 0;
     }
 
+#if ROCKETNET_FIXED_POINT
+    const bool active = simulator->latency != 0 || simulator->jitter != 0 ||
+                        simulator->packet_loss_percent_q16 != 0 || simulator->duplicate_percent_q16 != 0;
+#else // #if ROCKETNET_FIXED_POINT
     const bool active = simulator->latency != 0.0 || simulator->jitter != 0.0 ||
                         simulator->packet_loss_percent != 0.0f || simulator->duplicate_percent != 0.0f;
+#endif // #if ROCKETNET_FIXED_POINT
     rocketnet_platform_atomic_store_u64( &simulator->setting_word, active ? ROCKETNET_SIMULATOR_SETTING_ACTIVE : 0 );
 
     rocketnet_platform_mutex_release( mutex );
@@ -723,7 +822,7 @@ static bool rocketnet_simulator_retire( struct rocketnet_network_simulator_t * s
 
 // proofs/tla/RNSimulatorStoreLayout.tla ReceiveAny: the lowest used slot due now, retired through its handle
 int rocketnet_network_simulator_receive_any( struct rocketnet_network_simulator_t * simulator,
-                                             double current_time,
+                                             rocketnet_time_t current_time,
                                              struct rocketnet_address_t * out_from,
                                              struct rocketnet_address_t * out_to,
                                              uint8_t * out_packet )
@@ -752,7 +851,11 @@ int rocketnet_network_simulator_receive_any( struct rocketnet_network_simulator_
 
     int slot = -1;
     uint64_t scanned = 0;
+#if ROCKETNET_FIXED_POINT
+    rocketnet_time_t minimum = ROCKETNET_TIME_MAX;
+#else // #if ROCKETNET_FIXED_POINT
     double minimum = DBL_MAX;
+#endif // #if ROCKETNET_FIXED_POINT
     for ( int i = start; i < simulator->capacity; i++ )
     {
         scanned++;
@@ -813,7 +916,7 @@ void rocketnet_network_simulator_audit( struct rocketnet_network_simulator_t * s
 
 static int rocketnet_simulator_select_reference( const struct rocketnet_network_simulator_t * simulator,
                                                  const struct rocketnet_address_t * to,
-                                                 double current_time )
+                                                 rocketnet_time_t current_time )
 {
     // the reference: the full-array scan of the selection rule. It mutates
     // nothing, so the audit runs it beside the fast path on the same state.
@@ -842,7 +945,7 @@ static int rocketnet_simulator_select_reference( const struct rocketnet_network_
 // which must choose the slot rocketnet_simulator_select_reference chooses (SelectMatchesReference)
 static int rocketnet_simulator_select_fast( struct rocketnet_network_simulator_t * simulator,
                                             const struct rocketnet_address_t * to,
-                                            double current_time )
+                                            rocketnet_time_t current_time )
 {
     // the fast path: the same rule over the shard's bitmap. Summary words,
     // occupancy words and set bits are all enumerated low-to-high, so this is
@@ -855,7 +958,11 @@ static int rocketnet_simulator_select_fast( struct rocketnet_network_simulator_t
         return ROCKETNET_SIMULATOR_NO_SLOT;
     }
 
+#if ROCKETNET_FIXED_POINT
+    rocketnet_time_t minimum = ROCKETNET_TIME_MAX;
+#else // #if ROCKETNET_FIXED_POINT
     double minimum = DBL_MAX;
+#endif // #if ROCKETNET_FIXED_POINT
     uint64_t summary_words = 0;
     uint64_t occupancy_words = 0;
     uint64_t slots = 0;
@@ -1046,7 +1153,7 @@ static int rocketnet_simulator_insert( struct rocketnet_network_simulator_t * si
                                        const struct rocketnet_address_t * to,
                                        const uint8_t * packet_data,
                                        int packet_bytes,
-                                       double delivery_time )
+                                       rocketnet_time_t delivery_time )
 {
     // the lowest free slot. every slot below free_hint is occupied, which is
     // the invariant the audit checks, so starting there finds the same slot
@@ -1098,7 +1205,7 @@ static void rocketnet_simulator_emit( struct rocketnet_network_simulator_t * sim
                                       const struct rocketnet_address_t * to,
                                       const uint8_t * packet_data,
                                       int packet_bytes,
-                                      double delivery_time )
+                                      rocketnet_time_t delivery_time )
 {
     if ( simulator->reverse_window < 2 )
     {
@@ -1131,7 +1238,7 @@ void rocketnet_network_simulator_flush_window( struct rocketnet_network_simulato
         return;
     }
 
-    double max_delivery_time = simulator->window[0].delivery_time;
+    rocketnet_time_t max_delivery_time = simulator->window[0].delivery_time;
     for ( int i = 1; i < simulator->window_count; i++ )
     {
         if ( simulator->window[i].delivery_time > max_delivery_time )
@@ -1158,7 +1265,7 @@ void rocketnet_network_simulator_send( struct rocketnet_network_simulator_t * si
                                        const struct rocketnet_address_t * to,
                                        const uint8_t * packet_data,
                                        int packet_bytes,
-                                       double current_time )
+                                       rocketnet_time_t current_time )
 {
     rocketnet_assert( simulator );
     rocketnet_assert( from );
@@ -1172,19 +1279,35 @@ void rocketnet_network_simulator_send( struct rocketnet_network_simulator_t * si
         return;
     }
 
+#if ROCKETNET_FIXED_POINT
+    if ( rocketnet_simulator_draw_below_percent( simulator, simulator->packet_loss_percent_q16 ) )
+#else // #if ROCKETNET_FIXED_POINT
     if ( rocketnet_simulator_random_float( simulator ) * 100.0 < (double) simulator->packet_loss_percent )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         return;
     }
 
+#if ROCKETNET_FIXED_POINT
+    rocketnet_time_t delivery_time = current_time + simulator->latency + rocketnet_simulator_jitter_draw( simulator );
+#else // #if ROCKETNET_FIXED_POINT
     double delivery_time = current_time + simulator->latency + rocketnet_simulator_random_float( simulator ) * simulator->jitter;
+#endif // #if ROCKETNET_FIXED_POINT
     rocketnet_simulator_emit( simulator, from, to, packet_data, packet_bytes, delivery_time );
 
+#if ROCKETNET_FIXED_POINT
+    if ( rocketnet_simulator_draw_below_percent( simulator, simulator->duplicate_percent_q16 ) )
+    {
+        rocketnet_time_t duplicate_time = current_time + simulator->latency + rocketnet_simulator_jitter_draw( simulator );
+        rocketnet_simulator_emit( simulator, from, to, packet_data, packet_bytes, duplicate_time );
+    }
+#else // #if ROCKETNET_FIXED_POINT
     if ( rocketnet_simulator_random_float( simulator ) * 100.0 < (double) simulator->duplicate_percent )
     {
         double duplicate_time = current_time + simulator->latency + rocketnet_simulator_random_float( simulator ) * simulator->jitter;
         rocketnet_simulator_emit( simulator, from, to, packet_data, packet_bytes, duplicate_time );
     }
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 int rocketnet_network_simulator_deliver_packets( struct rocketnet_network_simulator_t * simulator,
@@ -1193,7 +1316,7 @@ int rocketnet_network_simulator_deliver_packets( struct rocketnet_network_simula
                                                  const uint8_t * const * packet_data,
                                                  const int * packet_bytes,
                                                  int packet_count,
-                                                 double delivery_time )
+                                                 rocketnet_time_t delivery_time )
 {
     rocketnet_assert( simulator );
     rocketnet_assert( from );
@@ -1220,7 +1343,7 @@ int rocketnet_network_simulator_deliver_packets( struct rocketnet_network_simula
 // proofs/tla/RNSimulatorStoreLayout.tla Receive: select_fast, then the chosen slot's handle retired
 int rocketnet_network_simulator_receive( struct rocketnet_network_simulator_t * simulator,
                                          const struct rocketnet_address_t * to,
-                                         double current_time,
+                                         rocketnet_time_t current_time,
                                          struct rocketnet_address_t * out_from,
                                          uint8_t * out_packet )
 {
@@ -1238,8 +1361,13 @@ int rocketnet_network_simulator_receive( struct rocketnet_network_simulator_t * 
         {
             char detail[256];
             snprintf( detail, sizeof( detail ),
+#if ROCKETNET_FIXED_POINT
+                      "the index chose slot %d where the reference scan chose slot %d at t=" ROCKETNET_TIME_FORMAT " -- the wire is delivering a different packet sequence",
+                      slot, expected, ROCKETNET_TIME_PRINT( current_time ) );
+#else // #if ROCKETNET_FIXED_POINT
                       "the index chose slot %d where the reference scan chose slot %d at t=%.6f -- the wire is delivering a different packet sequence",
                       slot, expected, current_time );
+#endif // #if ROCKETNET_FIXED_POINT
             rocketnet_simulator_audit_failed( detail );
         }
 

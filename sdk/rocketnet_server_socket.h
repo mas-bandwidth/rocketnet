@@ -8,6 +8,7 @@
 #ifndef ROCKETNET_SDK_ROCKETNET_SERVER_SOCKET_H
 #define ROCKETNET_SDK_ROCKETNET_SERVER_SOCKET_H
 
+#include "rocketnet_time.h"
 #include "rocketnet_address.h"
 #include "rocketnet_constants.h"
 #include "rocketnet_wire.h"
@@ -103,10 +104,10 @@ struct rocketnet_xdp_send_stall_t
 {
     uint32_t consumer;
     bool timing;
-    double since;
+    rocketnet_time_t since;
 };
 
-inline bool rocketnet_xdp_send_stall_pass( rocketnet_xdp_send_stall_t & stall, uint32_t consumer, bool pending, bool draining, double now, double bound_seconds, std::atomic<bool> & stalled )
+inline bool rocketnet_xdp_send_stall_pass( rocketnet_xdp_send_stall_t & stall, uint32_t consumer, bool pending, bool draining, rocketnet_time_t now, rocketnet_time_t bound_seconds, std::atomic<bool> & stalled )
 {
     if ( !pending || consumer != stall.consumer )
     {
@@ -147,7 +148,7 @@ inline bool rocketnet_xdp_send_stall_pass( rocketnet_xdp_send_stall_t & stall, u
 // passes, whose length varies with the core and the mode (a copy-mode poll
 // runs the kernel's transmit path). Not yet checked on a NIC whose carrier is
 // dropped during a stop.
-#define ROCKETNET_XDP_SEND_STALL_SECONDS 1.0
+#define ROCKETNET_XDP_SEND_STALL_SECONDS ROCKETNET_TIME_SECONDS( 1 )
 
 // The worker's accounting of one TX wakeup that failed with error, into
 // failures, which the public SEND_FAILED counter sums (unit: datagrams).

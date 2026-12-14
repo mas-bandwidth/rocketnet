@@ -1138,7 +1138,7 @@ static int rn_channels_dispatch_chunk( rn_channels_t * channels, const struct ro
 
 // proofs/tla/RNChannel.tla ReceiveAck, ReceiveAckAny: feeds the acked packet ids the transport delivered into the window
 
-uint32_t rn_channels_feed_acks( struct rn_window_ack_t * ack, const uint64_t * packet_ids, uint32_t count, double now )
+uint32_t rn_channels_feed_acks( struct rn_window_ack_t * ack, const uint64_t * packet_ids, uint32_t count, rocketnet_time_t now )
 {
     // RNChannel!ReceiveAck, R1's one path: the transport's packet ids into layer 3's sent map, keyed by the id the transport assigned
 
@@ -1809,11 +1809,11 @@ struct rn_ordered_plan_t
 // number before the mark (where new numbers of this class join), or
 // RN_RESEND_NONE.
 
-static bool rn_ordered_walk( rn_ordered_t * ordered, bool chunk, bool on_wire, double now, rn_ordered_plan_t * plan, uint32_t * last_unsent )
+static bool rn_ordered_walk( rn_ordered_t * ordered, bool chunk, bool on_wire, rocketnet_time_t now, rn_ordered_plan_t * plan, uint32_t * last_unsent )
 {
     rn_region_t * region = ordered->channels.region;
     rn_window_ack_t * ack = &ordered->ack;
-    const double delay = rn_window_ack_class_delay( ack, chunk );
+    const rocketnet_time_t delay = rn_window_ack_class_delay( ack, chunk );
     const uint32_t mark = rn_window_ack_resend_sent( ack, chunk );
     const uint32_t end = on_wire ? RN_RESEND_NONE : mark;
     uint32_t cursor = on_wire ? mark : rn_window_ack_resend_first( ack, chunk );
@@ -1882,7 +1882,7 @@ static bool rn_ordered_walk( rn_ordered_t * ordered, bool chunk, bool on_wire, d
 // proofs/tla/RNBlocks.tla NumberMessage: gives a block k consecutive numbers and one contiguous span through rn_window_send_first_write_block
 
 // proofs/tla/RNChannelQueuesLayout.tla WalkEmpty and Number: the ready head leaves, or is numbered, popped and rejoined
-int rn_ordered_write( struct rn_ordered_t * ordered, double now, uint8_t ** payloads, int num_payloads )
+int rn_ordered_write( struct rn_ordered_t * ordered, rocketnet_time_t now, uint8_t ** payloads, int num_payloads )
 {
     if ( !ordered || !payloads || num_payloads < 1 )
     {
@@ -2054,7 +2054,7 @@ int rn_ordered_write( struct rn_ordered_t * ordered, double now, uint8_t ** payl
     return rn_packet_builder_write( builder, items, plan.count, payloads, num_payloads );
 }
 
-void rn_ordered_commit( struct rn_ordered_t * ordered, int packet_index, uint64_t packet_id, double now )
+void rn_ordered_commit( struct rn_ordered_t * ordered, int packet_index, uint64_t packet_id, rocketnet_time_t now )
 {
     if ( ordered )
     {
@@ -2062,7 +2062,7 @@ void rn_ordered_commit( struct rn_ordered_t * ordered, int packet_index, uint64_
     }
 }
 
-void rn_ordered_packet_failed( struct rn_ordered_t * ordered, int packet_index, double now )
+void rn_ordered_packet_failed( struct rn_ordered_t * ordered, int packet_index, rocketnet_time_t now )
 {
     if ( ordered )
     {
@@ -2075,7 +2075,7 @@ bool rn_ordered_settle( struct rn_ordered_t * ordered, int packet_index, int act
     return ordered && rn_packet_builder_settle( &ordered->builder, packet_index, actual_wire_bytes );
 }
 
-uint32_t rn_ordered_acks( struct rn_ordered_t * ordered, const uint64_t * packet_ids, uint32_t count, double now )
+uint32_t rn_ordered_acks( struct rn_ordered_t * ordered, const uint64_t * packet_ids, uint32_t count, rocketnet_time_t now )
 {
     if ( !ordered )
     {

@@ -1648,7 +1648,7 @@ static void rocketnet_iocp_worker( rocketnet_platform_thread_t * thread, void * 
             if ( GetLastError() != WAIT_TIMEOUT )
             {
                 rocketnet_error( "IOCP completion dequeue failed: %lu", GetLastError() );
-                rocketnet_platform_thread_sleep( thread, 0.001 );
+                rocketnet_platform_thread_sleep( thread, ROCKETNET_TIME_MS( 1 ) );
             }
         }
 
@@ -1662,7 +1662,7 @@ static void rocketnet_iocp_worker( rocketnet_platform_thread_t * thread, void * 
         {
             while ( iocp->test_hold_completions.load( std::memory_order_acquire ) )
             {
-                rocketnet_platform_thread_sleep( thread, 0.001 );
+                rocketnet_platform_thread_sleep( thread, ROCKETNET_TIME_MS( 1 ) );
             }
             iocp->test_active_completion_batches.fetch_add( 1, std::memory_order_acq_rel );
             if ( !iocp->test_hold_completions.load( std::memory_order_acquire ) )
@@ -3158,7 +3158,7 @@ rocketnet_server_iocp_t * rocketnet_server_iocp_create_threads( void * context, 
     {
         for ( int waits = 0; waits < 1000 && iocp->placements[e].load( std::memory_order_acquire ) == ROCKETNET_IOCP_PLACEMENT_PENDING; ++waits )
         {
-            rocketnet_platform_sleep( 0.001 );
+            rocketnet_platform_sleep( ROCKETNET_TIME_MS( 1 ) );
         }
         const int placement = iocp->placements[e].load( std::memory_order_acquire );
         if ( placement == ROCKETNET_IOCP_PLACEMENT_PINNED )
@@ -3186,7 +3186,7 @@ rocketnet_server_iocp_t * rocketnet_server_iocp_create_threads( void * context, 
     {
         for ( int waits = 0; waits < 1000 && iocp->send_placements[t].load( std::memory_order_acquire ) == ROCKETNET_IOCP_PLACEMENT_PENDING; ++waits )
         {
-            rocketnet_platform_sleep( 0.001 );
+            rocketnet_platform_sleep( ROCKETNET_TIME_MS( 1 ) );
         }
         const int placement = iocp->send_placements[t].load( std::memory_order_acquire );
         if ( placement == ROCKETNET_IOCP_PLACEMENT_PINNED )
@@ -3224,7 +3224,7 @@ failed:
         {
             rocketnet_error( "iocp transport: create failure still waiting for %d pending operations and %d workers", iocp->pending.load(), iocp->active_workers.load() );
         }
-        rocketnet_platform_sleep( 0.001 );
+        rocketnet_platform_sleep( ROCKETNET_TIME_MS( 1 ) );
     }
     rocketnet_server_iocp_destroy( iocp );
 
@@ -3721,7 +3721,7 @@ static int rocketnet_iocp_send_lane_turn( rocketnet_platform_thread_t * thread, 
         while ( iocp->test_hold_tx.load( std::memory_order_acquire ) &&
                 !iocp->stopping.load( std::memory_order_acquire ) )
         {
-            rocketnet_platform_thread_sleep( thread, 0.001 );
+            rocketnet_platform_thread_sleep( thread, ROCKETNET_TIME_MS( 1 ) );
         }
         iocp->test_active_tx_batches.fetch_add( 1, std::memory_order_acq_rel );
         if ( !iocp->test_hold_tx.load( std::memory_order_acquire ) ||
@@ -3822,7 +3822,7 @@ static void rocketnet_iocp_send_worker( rocketnet_platform_thread_t * thread, vo
         }
         if ( live > 0 && !sent )
         {
-            rocketnet_platform_wake_wait( send->wake, false, 0.05 );
+            rocketnet_platform_wake_wait( send->wake, false, ROCKETNET_TIME_MS( 50 ) );
         }
     }
 }
@@ -3999,7 +3999,7 @@ void rocketnet_server_iocp_test_hold_tx( rocketnet_server_iocp_t * iocp, bool ho
     {
         while ( iocp->test_active_tx_batches.load( std::memory_order_acquire ) != 0 )
         {
-            rocketnet_platform_sleep( 0.001 );
+            rocketnet_platform_sleep( ROCKETNET_TIME_MS( 1 ) );
         }
     }
 }
@@ -4041,7 +4041,7 @@ void rocketnet_server_iocp_test_hold_completions( rocketnet_server_iocp_t * iocp
     {
         while ( iocp->test_active_completion_batches.load( std::memory_order_acquire ) != 0 )
         {
-            rocketnet_platform_sleep( 0.001 );
+            rocketnet_platform_sleep( ROCKETNET_TIME_MS( 1 ) );
         }
     }
 }
