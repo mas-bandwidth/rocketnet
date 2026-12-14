@@ -2836,6 +2836,7 @@ struct rocketnet_network_lookups_t
 };
 
 /// Install test network lookups or pass NULL to restore platform lookups.
+/// @param lookups Replacement table, or NULL to restore platform lookups.
 ROCKETNET_EXPORT void rocketnet_set_network_lookups_for_testing( const struct rocketnet_network_lookups_t * lookups );
 
     /// The published development server key (TRANSPORT.md t19.2). Copy it
