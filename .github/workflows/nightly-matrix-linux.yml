@@ -586,6 +586,26 @@ jobs:
           cmake --build build --parallel 8 --target test_internal_c test_platform_primitives connect_token_vectors \
             ack_block_build_cost handshake_cost request_lookup_cost server_receive_cost server_update_ack_cost
 
+      - name: Fixed clock unit suite and browser echo server
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          cmake -S . -B build-fixed -DCMAKE_BUILD_TYPE=Release -DROCKETNET_FIXED_POINT=ON -DROCKETNET_BUILD_BROWSER_ECHO=ON
+          cmake --build build-fixed --parallel 8 --target test_fixed rn_echo
+          ./bin/test_fixed
+          ./bin/rn_echo > echo.log 2>&1 &
+          server=$!
+          trap 'if kill -0 "$server" 2>/dev/null; then kill -TERM "$server"; fi' EXIT
+          for i in {1..100}; do
+            if grep -q 'RocketNet dev echo ready' echo.log; then break; fi
+            sleep 0.1
+          done
+          cat echo.log
+          grep -q 'RocketNet dev echo ready' echo.log
+          kill -TERM "$server"
+          wait "$server"
+          trap - EXIT
+
       - name: Internal API callable from C (test_internal_c)
         run: ./bin/test_internal_c
 

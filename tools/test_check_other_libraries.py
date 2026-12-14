@@ -40,6 +40,12 @@ SPELLINGS = (
 
 class TextTest(unittest.TestCase):
 
+    def test_gateway_import_does_not_exempt_the_line(self):
+        line = '    "github.com/qu' + 'ic-go/webtransport-go"'
+        self.assertFalse(check.violations_in_text("proxy/main.go", line))
+        self.assertTrue(check.violations_in_text("proxy/main.go", line + " // QU" + "IC"))
+        self.assertTrue(check.violations_in_text("proxy/README.md", line))
+
     def test_every_name_fails(self):
         for spelling in SPELLINGS:
             with self.subTest(spelling=spelling):

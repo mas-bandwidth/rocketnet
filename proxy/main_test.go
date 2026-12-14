@@ -150,11 +150,11 @@ func checkSecureWebSocket(t *testing.T, origin string, g *gateway, clientTLS *tl
 		t.Fatal(err)
 	}
 	buf := make([]byte, maxPacket)
-	n, peer, err := sink.ReadFromUDP(buf)
+	n, clientAddr, err := sink.ReadFromUDP(buf)
 	if err != nil || !bytes.Equal(buf[:n], payload) {
 		t.Fatalf("UDP read: got %v, want %v: %v", buf[:n], payload, err)
 	}
-	if _, err := sink.WriteToUDP(buf[:n], peer); err != nil {
+	if _, err := sink.WriteToUDP(buf[:n], clientAddr); err != nil {
 		t.Fatal(err)
 	}
 	kind, echoed, err := ws.ReadMessage()

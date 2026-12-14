@@ -2,7 +2,7 @@
 
 The browser runs the C++ RocketNet client in WebAssembly. A separate Go
 process forwards whole datagrams to a fixed game server through one
-UDP peer per connected group. The endpoints handle message delivery and
+UDP socket per connected group. The endpoints handle message delivery and
 retransmission. The echo demo shows the whole path on one machine.
 
 ## Connection setup
@@ -101,9 +101,9 @@ browser suite separately because both use that port.
 
 ## Capacity
 
-The current configuration allows 1,000 active UDP peers and 4,000 pending
+The current configuration allows 1,000 active UDP sockets and 4,000 pending
 grants, enough for all four transport choices for 1,000 players. Socket
-lanes for one player share a UDP peer. The Go process may allocate.
+lanes for one player share a UDP socket. The Go process may allocate.
 Refused requests must leave no session state. The per-refusal allocation
 measurement is diagnostic.
 

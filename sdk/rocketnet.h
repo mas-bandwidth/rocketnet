@@ -24,7 +24,7 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-/// Select one clock for the whole build, including the application and its peers.
+/// Select one clock for the whole build, including every client and server.
 /// The default retains the double-seconds API and ABI.
 
 #ifndef ROCKETNET_FIXED_POINT
@@ -2824,20 +2824,6 @@ static inline enum rocketnet_status_t rocketnet_client_light_config( struct rock
 ROCKETNET_EXPORT size_t rocketnet_client_required_memory( const struct rocketnet_client_config_t * config );
 
 #if ROCKETNET_DEV
-
-/// Test-only network lookup seam (development builds only). Setting a non-NULL
-/// table replaces the IPv6 availability probe so socket-free unit tests open no
-/// OS sockets; NULL restores the default probe.
-
-struct rocketnet_network_lookups_t
-{
-    /// Return whether the test environment supports IPv6.
-    bool ( *ipv6_available )( void );
-};
-
-/// Install test network lookups or pass NULL to restore platform lookups.
-/// @param lookups Replacement table, or NULL to restore platform lookups.
-ROCKETNET_EXPORT void rocketnet_set_network_lookups_for_testing( const struct rocketnet_network_lookups_t * lookups );
 
     /// The published development server key (TRANSPORT.md t19.2). Copy it
     /// into the server config's server_key to run a development server that

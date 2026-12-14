@@ -29,7 +29,7 @@ const fixtureGame = "127.0.0.1:40100"
 
 type gateway struct {
 	origin  string
-	target  netip.AddrPort // fixed before serving, shared by admission and every UDP peer
+	target  netip.AddrPort // fixed before serving, shared by admission and every UDP socket
 	mu      sync.Mutex
 	pending map[string]grant
 	groups  map[string]*group
@@ -55,7 +55,7 @@ func (g *gateway) open() (*net.UDPConn, error) {
 	default:
 		return nil, errors.New("preview at capacity")
 	}
-	// All lanes of one client share a single connected UDP peer.
+	// All lanes of one client share a single connected UDP socket.
 	c, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(g.target))
 	if err != nil {
 		<-g.slots

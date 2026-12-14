@@ -38,7 +38,7 @@ func TestBatch(t *testing.T) {
 }
 
 // Withhold lane zero's writes at the sender. Even if those packets are late,
-// the other lanes must reach the same UDP peer before we release lane zero.
+// the other lanes must reach the same UDP socket before we release lane zero.
 func TestIndependentUploads(t *testing.T) {
 	sink, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 40100})
 	if err != nil {
@@ -66,7 +66,7 @@ func TestIndependentUploads(t *testing.T) {
 				lanes[i] = ws
 			}
 			seen := make([]bool, 2*n)
-			peer := ""
+			clientAddr := ""
 			for _, release := range []bool{false, true} {
 				count := 0
 				for k := range seen {
@@ -92,11 +92,11 @@ func TestIndependentUploads(t *testing.T) {
 						t.Fatalf("unexpected packet %d", k)
 					}
 					seen[k] = true
-					if peer == "" {
-						peer = addr.String()
+					if clientAddr == "" {
+						clientAddr = addr.String()
 					}
-					if peer != addr.String() {
-						t.Fatal("UDP peer changed across lanes")
+					if clientAddr != addr.String() {
+						t.Fatal("UDP socket changed across lanes")
 					}
 				}
 				if !release {
@@ -165,7 +165,7 @@ func (w *statusOnly) Header() http.Header       { panic("unexpected headers") }
 func (w *statusOnly) Write([]byte) (int, error) { panic("unexpected body") }
 func (w *statusOnly) WriteHeader(code int)      { *w = statusOnly(code) }
 
-// Isolate the handler cost after HTTP/QUIC has parsed the request.
+// Isolate the handler cost after the HTTP stack has parsed the request.
 func TestAdmissionRefusalCost(t *testing.T) {
 	g := newGateway("http://localhost")
 	for _, tc := range []struct {

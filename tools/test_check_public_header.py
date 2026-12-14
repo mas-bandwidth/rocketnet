@@ -19,7 +19,7 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parent
 TOOL = TOOLS / "check_public_header.py"
 HEADER = TOOLS.parent / "sdk" / "rocketnet.h"
-DECLARATION = "ROCKETNET_EXPORT double rocketnet_time( void );"
+DECLARATION = "ROCKETNET_EXPORT rocketnet_time_t rocketnet_time( void );"
 INCLUDE = "#include <stdbool.h>"
 
 
@@ -47,7 +47,7 @@ class CheckPublicHeaderTest(unittest.TestCase):
 
     def test_a_declaration_without_export_is_refused(self):
         self.assertIn(DECLARATION, self.text)
-        result = self.run_tool(self.text.replace(DECLARATION, "double rocketnet_time( void );", 1))
+        result = self.run_tool(self.text.replace(DECLARATION, "rocketnet_time_t rocketnet_time( void );", 1))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("rocketnet_time does not carry ROCKETNET_EXPORT", result.stdout)
 

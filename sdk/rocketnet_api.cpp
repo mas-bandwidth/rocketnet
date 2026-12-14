@@ -1659,23 +1659,6 @@ enum rocketnet_status_t rocketnet_verify_connect_token( const char * connect_tok
     return ROCKETNET_STATUS_OK;
 }
 
-#if ROCKETNET_DEV
-
-static struct rocketnet_platform_network_lookups_t rn_public_network_lookups_bridge;
-
-void rocketnet_set_network_lookups_for_testing( const struct rocketnet_network_lookups_t * lookups )
-{
-    if ( !lookups )
-    {
-        rocketnet_platform_set_network_lookups_for_testing( NULL );
-        return;
-    }
-    rn_public_network_lookups_bridge.ipv6_available = lookups->ipv6_available;
-    rocketnet_platform_set_network_lookups_for_testing( &rn_public_network_lookups_bridge );
-}
-
-#endif // #if ROCKETNET_DEV
-
 // proofs/tla/ClientSession.tla StateReported: the state change callback reports each
 // change of rocketnet_client_state, once, with the value it last reported as
 // the previous state. Every public call that can change the state (connect,

@@ -16,4 +16,4 @@ For an integer clock, configure a separate build with `-DROCKETNET_FIXED_POINT=O
 
 - Reserve extra buffered send capacity at startup with `ROCKETNET_SERVER_PAYLOAD_RING_PACKETS` (0 to 32768). Zero keeps the existing sizing policy. The fixed build also exposes `payload_ring_packets` in its server config. The default public config keeps its original layout.
 - `rocketnet_verify_connect_token` authenticates a token without opening a socket. The caller checks its protocol and validity interval.
-- The SDK includes Android thread affinity support and a development-only network lookup override for socket-free tests.
+- The SDK includes Android thread affinity support.

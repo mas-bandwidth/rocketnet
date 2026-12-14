@@ -65,7 +65,7 @@ export async function edgeProofs(token, lanes) {
   return {wt, multi, single, http};
 }
 
-function peerURL(path, group) {
+function gatewayURL(path, group) {
   const url = new URL(path, location.href);
   const host = url.hostname;
   const loopback = host === "localhost" || host === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(host);
@@ -156,7 +156,7 @@ async function openWebTransport({ url, sha256, proofs }, onPacket, onClose, setu
 }
 
 async function openWebSocket(count, onPacket, onClose, group, setup) {
-  const url = peerURL("/ws", group);
+  const url = gatewayURL("/ws", group);
   if (typeof WebSocket !== "function") throw new Error("WebSocket unavailable");
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.searchParams.set("count", count);
@@ -256,7 +256,7 @@ function decodePackets(buffer) {
 }
 
 async function openHTTP(onPacket, onClose, group, setup) {
-  const url = peerURL("/exchange", group);
+  const url = gatewayURL("/exchange", group);
   const pending = [];
   let active;
   let flushPromise;

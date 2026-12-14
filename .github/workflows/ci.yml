@@ -2707,6 +2707,9 @@ jobs:
         shell: pwsh
     timeout-minutes: ${{ inputs.full && 7200 || 2 }}
     strategy:
+      # Both shards share a host with the Windows happy path. Let only one
+      # shard compile alongside it, keeping every case and the two-minute cap.
+      max-parallel: 1
       fail-fast: false
       matrix:
         shard: [0, 1]
