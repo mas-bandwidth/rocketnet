@@ -5564,7 +5564,11 @@ void rocketnet_test_client_payload_before_first_keep_alive()
     int payload_bytes = 0;
     int payload_client_index = -1;
 
+#if ROCKETNET_FIXED_POINT
     for ( rocketnet_time_t time = ROCKETNET_TIME_SECONDS( 100 ); time < ROCKETNET_TIME_SECONDS( 102 ) && client.state != ROCKETNET_CLIENT_TRANSPORT_STATE_SENDING_CONNECTION_RESPONSE; time += ROCKETNET_TIME_MS( 50 ) )
+#else // #if ROCKETNET_FIXED_POINT
+    for ( double time = 100.0; time < 102.0 && client.state != ROCKETNET_CLIENT_TRANSPORT_STATE_SENDING_CONNECTION_RESPONSE; time += 0.05 )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         rocketnet_client_protocol_update( &client, time, packet, &packet_bytes );
         if ( packet_bytes == 0 )
@@ -5698,7 +5702,11 @@ void rocketnet_test_client_keep_alive_invalid_index_has_no_effect()
         int payload_bytes = 0;
         int payload_client_index = -1;
 
+#if ROCKETNET_FIXED_POINT
         for ( rocketnet_time_t time = ROCKETNET_TIME_SECONDS( 100 ); time < ROCKETNET_TIME_SECONDS( 102 ) && client.state != ROCKETNET_CLIENT_TRANSPORT_STATE_SENDING_CONNECTION_RESPONSE; time += ROCKETNET_TIME_MS( 50 ) )
+#else // #if ROCKETNET_FIXED_POINT
+        for ( double time = 100.0; time < 102.0 && client.state != ROCKETNET_CLIENT_TRANSPORT_STATE_SENDING_CONNECTION_RESPONSE; time += 0.05 )
+#endif // #if ROCKETNET_FIXED_POINT
         {
             rocketnet_client_protocol_update( &client, time, packet, &packet_bytes );
             if ( packet_bytes == 0 )
@@ -6385,7 +6393,11 @@ void rocketnet_test_client_terminal_states_wipe_secrets()
                 rocketnet_test_mint_token( token_data, 1, ROCKETNET_TEST_CREATE_TS, ROCKETNET_TEST_CREATE_TS + 5, 60 );
                 rocketnet_check( rocketnet_client_protocol_connect( &client, token_data, ROCKETNET_TIME_SECONDS( 100 ), ROCKETNET_TEST_CREATE_TS ) );
 
+#if ROCKETNET_FIXED_POINT
                 for ( rocketnet_time_t time = ROCKETNET_TIME_SECONDS( 100 ); time < ROCKETNET_TIME_SECONDS( 107 ); time += ROCKETNET_TIME_MS( 50 ) )
+#else // #if ROCKETNET_FIXED_POINT
+                for ( double time = 100.0; time < 107.0; time += 0.05 )
+#endif // #if ROCKETNET_FIXED_POINT
                 {
                     rocketnet_client_protocol_update( &client, time, packet, &packet_bytes );
                 }
@@ -6399,7 +6411,11 @@ void rocketnet_test_client_terminal_states_wipe_secrets()
                 rocketnet_test_mint_token( token_data, 1, ROCKETNET_TEST_CREATE_TS, ROCKETNET_TEST_EXPIRE_TS, 10 );
                 rocketnet_check( rocketnet_client_protocol_connect( &client, token_data, ROCKETNET_TIME_SECONDS( 100 ), ROCKETNET_TEST_CREATE_TS ) );
 
+#if ROCKETNET_FIXED_POINT
                 for ( rocketnet_time_t time = ROCKETNET_TIME_SECONDS( 100 ); time < ROCKETNET_TIME_SECONDS( 112 ); time += ROCKETNET_TIME_MS( 50 ) )
+#else // #if ROCKETNET_FIXED_POINT
+                for ( double time = 100.0; time < 112.0; time += 0.05 )
+#endif // #if ROCKETNET_FIXED_POINT
                 {
                     rocketnet_client_protocol_update( &client, time, packet, &packet_bytes );
                 }
@@ -6512,7 +6528,11 @@ void rocketnet_test_client_timeout_paths()
 
     int fired = 0;
     rocketnet_time_t previous_time = ROCKETNET_TIME_SECONDS( 100 );
+#if ROCKETNET_FIXED_POINT
     for ( rocketnet_time_t time = ROCKETNET_TIME_SECONDS( 100 ); time < ROCKETNET_TIME_SECONDS( 112 ); time += ROCKETNET_TIME_MS( 50 ) )
+#else // #if ROCKETNET_FIXED_POINT
+    for ( double time = 100.0; time < 112.0; time += 0.05 )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         rocketnet_test_client_update_watching( &client, previous_time, time, ROCKETNET_CLIENT_TRANSPORT_STATE_COOKIE_REQUEST_TIMED_OUT, ROCKETNET_TIME_SECONDS( 10 ), packet, &packet_bytes, &fired );
         previous_time = time;
@@ -6537,7 +6557,11 @@ void rocketnet_test_client_timeout_paths()
 
         fired = 0;
         previous_time = ROCKETNET_TIME_SECONDS( 100 );
+#if ROCKETNET_FIXED_POINT
         for ( rocketnet_time_t time = ROCKETNET_TIME_SECONDS( 100 ); time < ROCKETNET_TIME_SECONDS( 115 ); time += ROCKETNET_TIME_MS( 50 ) )
+#else // #if ROCKETNET_FIXED_POINT
+        for ( double time = 100.0; time < 115.0; time += 0.05 )
+#endif // #if ROCKETNET_FIXED_POINT
         {
             rocketnet_test_client_update_watching( &client, previous_time, time, ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECTION_REQUEST_TIMED_OUT, ROCKETNET_TIME_SECONDS( 10 ), packet, &packet_bytes, &fired );
             previous_time = time;
@@ -6582,7 +6606,11 @@ void rocketnet_test_client_timeout_paths()
 
         fired = 0;
         previous_time = ROCKETNET_TIME_SECONDS( 100 );
+#if ROCKETNET_FIXED_POINT
         for ( rocketnet_time_t time = ROCKETNET_TIME_SECONDS( 100 ); time < ROCKETNET_TIME_SECONDS( 115 ); time += ROCKETNET_TIME_MS( 50 ) )
+#else // #if ROCKETNET_FIXED_POINT
+        for ( double time = 100.0; time < 115.0; time += 0.05 )
+#endif // #if ROCKETNET_FIXED_POINT
         {
             rocketnet_test_client_update_watching( &client, previous_time, time, ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECTION_RESPONSE_TIMED_OUT, ROCKETNET_TIME_SECONDS( 10 ), packet, &packet_bytes, &fired );
             previous_time = time;
@@ -6621,7 +6649,11 @@ void rocketnet_test_client_timeout_paths()
         rocketnet_time_t connected_time = client.last_receive_time;
         fired = 0;
         previous_time = connected_time;
+#if ROCKETNET_FIXED_POINT
         for ( rocketnet_time_t time = connected_time; time < connected_time + ROCKETNET_TIME_SECONDS( 12 ); time += ROCKETNET_TIME_MS( 50 ) )
+#else // #if ROCKETNET_FIXED_POINT
+        for ( double time = connected_time; time < connected_time + 12.0; time += 0.05 )
+#endif // #if ROCKETNET_FIXED_POINT
         {
             rocketnet_test_client_update_watching( &client, previous_time, time, ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECTION_TIMED_OUT, ROCKETNET_TIME_SECONDS( 10 ), packet, &packet_bytes, &fired );
             previous_time = time;
@@ -6643,7 +6675,11 @@ void rocketnet_test_client_timeout_paths()
 
     fired = 0;
     previous_time = ROCKETNET_TIME_SECONDS( 100 );
+#if ROCKETNET_FIXED_POINT
     for ( rocketnet_time_t time = ROCKETNET_TIME_SECONDS( 100 ); time < ROCKETNET_TIME_SECONDS( 107 ); time += ROCKETNET_TIME_MS( 50 ) )
+#else // #if ROCKETNET_FIXED_POINT
+    for ( double time = 100.0; time < 107.0; time += 0.05 )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         rocketnet_test_client_update_watching( &client, previous_time, time, ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECT_TOKEN_EXPIRED, ROCKETNET_TIME_SECONDS( 5 ), packet, &packet_bytes, &fired );
         previous_time = time;
@@ -6917,7 +6953,11 @@ void rocketnet_test_integrity_limit()
         for ( int exchange = 0; exchange < 2; exchange++ )
         {
             packet_bytes = 0;
+#if ROCKETNET_FIXED_POINT
             for ( int step = 0; step < 20 && packet_bytes == 0; step++, time += ROCKETNET_TIME_MS( 50 ) )
+#else // #if ROCKETNET_FIXED_POINT
+            for ( int step = 0; step < 20 && packet_bytes == 0; step++, time += 0.05 )
+#endif // #if ROCKETNET_FIXED_POINT
             {
                 rocketnet_client_protocol_update( &client, time, packet, &packet_bytes );
             }
@@ -7245,7 +7285,11 @@ void rocketnet_test_client_server_harsh_wire()
     int payload_client_index = -1;
     struct rocketnet_address_t from;
 
+#if ROCKETNET_FIXED_POINT
     for ( rocketnet_time_t time = ROCKETNET_TIME_SECONDS( 100 ); time < ROCKETNET_TIME_SECONDS( 110 ) && client.state != ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECTED; time += ROCKETNET_TIME_MS( 10 ) )
+#else // #if ROCKETNET_FIXED_POINT
+    for ( double time = 100.0; time < 110.0 && client.state != ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECTED; time += 0.01 )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         rocketnet_client_protocol_update( &client, time, packet, &packet_bytes );
         if ( packet_bytes > 0 )
@@ -7357,7 +7401,11 @@ void rocketnet_test_client_server_lossy_wire()
 
     static uint64_t counters_before[ROCKETNET_NUM_COUNTERS];
 
+#if ROCKETNET_FIXED_POINT
     for ( rocketnet_time_t time = ROCKETNET_TIME_SECONDS( 100 ); time < ROCKETNET_TIME_SECONDS( 115 ); time += ROCKETNET_TIME_MS( 10 ) )
+#else // #if ROCKETNET_FIXED_POINT
+    for ( double time = 100.0; time < 115.0; time += 0.01 )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         rocketnet_client_protocol_update( &client, time, packet, &packet_bytes );
         if ( packet_bytes > 0 )
@@ -7652,7 +7700,11 @@ void rocketnet_test_swarm()
     // --- the connect phase, with garbage interleaved ---
 
     rocketnet_time_t time = ROCKETNET_TIME_SECONDS( 100 );
+#if ROCKETNET_FIXED_POINT
     for ( int tick = 0; tick < 120; tick++, time += ROCKETNET_TIME_MS( 50 ) )
+#else // #if ROCKETNET_FIXED_POINT
+    for ( int tick = 0; tick < 120; tick++, time += 0.05 )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         for ( int i = 0; i < num_clients; i++ )
         {
@@ -7791,7 +7843,11 @@ void rocketnet_test_swarm()
                                                   payload, &payload_bytes, &payload_client_index );
     }
 
+#if ROCKETNET_FIXED_POINT
     for ( ; time < ROCKETNET_TIME_SECONDS( 112 ); time += ROCKETNET_TIME_MS( 50 ) )
+#else // #if ROCKETNET_FIXED_POINT
+    for ( ; time < 112.0; time += 0.05 )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         rocketnet_server_protocol_update( &test.server, time );
     }
@@ -8491,6 +8547,7 @@ static const char * rocketnet_test_exports[] = {
     "rocketnet_derive_server_key",
     "rocketnet_connect_token_default_config_internal",
     "rocketnet_create_connect_token",
+    "rocketnet_verify_connect_token",
     "rocketnet_max_unfragmented_message_bytes",
     "rocketnet_client_default_config_internal",
     "rocketnet_client_light_config_internal",
@@ -8570,6 +8627,7 @@ static const char * rocketnet_test_public_null_case_exports[] = {
     "rocketnet_derive_server_key",
     "rocketnet_connect_token_default_config_internal",
     "rocketnet_create_connect_token",
+    "rocketnet_verify_connect_token",
     "rocketnet_client_default_config_internal",
     "rocketnet_client_light_config_internal",
     "rocketnet_client_connect",
@@ -9043,6 +9101,10 @@ void rocketnet_test_public_api_null()
     {
         struct rocketnet_connect_token_config_t token_config;
         rocketnet_check( rocketnet_connect_token_default_config( &token_config ) == ROCKETNET_STATUS_OK );
+        rocketnet_verified_connect_token_t verified;
+        RN_TEST_ONE_MISUSE( rocketnet_check( rocketnet_verify_connect_token( NULL, rocketnet_test_server_key, &verified ) == ROCKETNET_STATUS_INVALID_ARGUMENT ) );
+        RN_TEST_ONE_MISUSE( rocketnet_check( rocketnet_verify_connect_token( token_string, NULL, &verified ) == ROCKETNET_STATUS_INVALID_ARGUMENT ) );
+        RN_TEST_ONE_MISUSE( rocketnet_check( rocketnet_verify_connect_token( token_string, rocketnet_test_server_key, NULL ) == ROCKETNET_STATUS_INVALID_ARGUMENT ) );
         RN_TEST_ONE_MISUSE( rocketnet_check( rocketnet_create_connect_token( NULL, token_string ) == ROCKETNET_STATUS_INVALID_ARGUMENT ) );
         RN_TEST_ONE_MISUSE( rocketnet_check( rocketnet_create_connect_token( &token_config, NULL ) == ROCKETNET_STATUS_INVALID_ARGUMENT ) );
     }
@@ -12313,7 +12375,11 @@ void rocketnet_test_live_client_id_refused_until_timeout()
     // answers nothing, counting the refusal every time
 
     uint64_t expected = pair.test.counters.values[ROCKETNET_COUNTER_CONNECTION_REQUEST_CLIENT_ID_ALREADY_CONNECTED];
+#if ROCKETNET_FIXED_POINT
     for ( rocketnet_time_t t = ROCKETNET_TIME_SECONDS( 101 ); t < ROCKETNET_TIME_MS( 110400 ); t += ROCKETNET_TIME_SECONDS( 1 ) )
+#else // #if ROCKETNET_FIXED_POINT
+    for ( double t = 101.0; t < 110.4; t += 1.0 )
+#endif // #if ROCKETNET_FIXED_POINT
     {
         rocketnet_server_protocol_update( &pair.test.server, t );
 

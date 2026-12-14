@@ -118,6 +118,7 @@ sdk/rocketnet_server_uring_linux.cpp	io_uring server transport
 sdk/rocketnet_slots.cpp	server slot table
 sdk/rocketnet_slots.h	server slot table
 sdk/rocketnet_stats_window.h	time-bucketed statistics
+sdk/rocketnet_time.h	local clock conversions, scheduling and rate arithmetic, no serialized fields
 sdk/rocketnet_test_seams.h	test and development seams
 sdk/rocketnet_test_vectors.h	test vectors: hold expected bytes, define none
 sdk/rocketnet_tests.cpp	unit tests

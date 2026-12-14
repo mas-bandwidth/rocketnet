@@ -259,6 +259,8 @@ def measured_lines(header, exports, compiler):
     # its underlying default type to keep the original ABI 2 records.
     if typedefs.get("rocketnet_time_t") == {"typedef double rocketnet_time_t"}:
         prototypes = {name: {text.replace("rocketnet_time_t", "double") for text in types} for name, types in prototypes.items()}
+        structs = [(name, [(field, kind.replace("rocketnet_time_t", "double")) for field, kind in fields])
+                   for name, fields in structs]
     found_macros = macros(header_text)
     integer_macros = sorted({name for name, kind, _ in found_macros if kind == "int"})
     string_macros = sorted({name for name, kind, _ in found_macros if kind == "string"})

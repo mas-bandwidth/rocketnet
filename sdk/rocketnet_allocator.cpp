@@ -571,7 +571,9 @@ static void rn_region_point( rn_region_t * region, uint8_t * base, const rn_regi
     region->channel_send = (rn_channel_send_t *) ( base + layout->offset[RN_PART_CHANNEL_SEND] );
     region->channel_receive = (rn_channel_receive_t *) ( base + layout->offset[RN_PART_CHANNEL_RECEIVE] );
     region->send_numbers = (rn_send_number_t *) ( base + layout->offset[RN_PART_SEND_NUMBERS] );
-    region->send_first_sends = (rocketnet_time_t *) ( base + layout->offset[RN_PART_SEND_FIRST_SENDS] );
+    // A separately aligned array of clock samples in the arena.
+    void * first_sends = base + layout->offset[RN_PART_SEND_FIRST_SENDS];
+    region->send_first_sends = static_cast<rocketnet_time_t *>( first_sends );
     region->receive_descriptors = (rn_receive_descriptor_t *) ( base + layout->offset[RN_PART_RECEIVE_DESCRIPTORS] );
     region->received_bits = (uint64_t *) ( base + layout->offset[RN_PART_RECEIVED_BITS] );
     region->held_index = (rn_held_entry_t *) ( base + layout->offset[RN_PART_HELD_INDEX] );

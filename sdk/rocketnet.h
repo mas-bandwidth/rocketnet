@@ -28,6 +28,7 @@
 /// The default retains the double-seconds API and ABI.
 
 #ifndef ROCKETNET_FIXED_POINT
+    /// Use 1 for Q32.32 seconds. All participants select the same mode.
     #define ROCKETNET_FIXED_POINT 0
 #endif // #ifndef ROCKETNET_FIXED_POINT
 
@@ -38,7 +39,9 @@
     #define ROCKETNET_TIME_ONE ( INT64_C( 1 ) << 32 )
     #define ROCKETNET_FIXED_ONE ( INT64_C( 1 ) << 16 )
 #else // #if ROCKETNET_FIXED_POINT
+    /// Default clock type in seconds.
     typedef double rocketnet_time_t;
+    /// One second in the selected clock units.
     #define ROCKETNET_TIME_ONE 1.0
 #endif // #if ROCKETNET_FIXED_POINT
 
@@ -1829,11 +1832,7 @@ struct rocketnet_client_config_t
     /// caller's thread. A native production build (ROCKETNET_DEV=0) refuses a
     /// non-NULL value at create with ROCKETNET_STATUS_CONFIG_OUT_OF_RANGE.
 
-#if ROCKETNET_FIXED_POINT
     rocketnet_time_t ( *time_callback )( void * context );
-#else // #if ROCKETNET_FIXED_POINT
-    double ( *time_callback )( void * context );
-#endif // #if ROCKETNET_FIXED_POINT
 
     /// Development and browser builds only: ROCKETNET_CLIENT_STEP_DRIVEN. True runs the
     /// client with no network thread: update and send_packets do its I/O on
@@ -1841,7 +1840,7 @@ struct rocketnet_client_config_t
     /// one update arrives in the next update on that thread. For
     /// single-thread debugging and for unit tests with no threads, sockets or
     /// real time. The granted transport must have a non-blocking I/O step
-    /// (loopback has one). Default is false. A production build refuses true
+    /// (loopback has one). Default is false. A native production build refuses true
     /// at create with ROCKETNET_STATUS_CONFIG_OUT_OF_RANGE and has no
     /// environment form.
 
@@ -2658,15 +2657,25 @@ ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_create_connect_token( const s
 
 struct rocketnet_verified_connect_token_t
 {
+    /// Connect token format version.
     uint32_t version;
+    /// Application protocol identifier.
     uint64_t protocol_id;
+    /// Creation time in Unix seconds.
     uint64_t create_timestamp;
+    /// Expiry time in Unix seconds. Check this against the current time.
     uint64_t expire_timestamp;
+    /// Connection timeout in seconds.
     int32_t timeout_seconds;
+    /// Client identifier assigned by the issuer.
     uint64_t client_id;
+    /// Application data supplied by the issuer.
     uint8_t user_data[ROCKETNET_CONNECT_TOKEN_USER_DATA_BYTES];
+    /// Address families present in the token.
     uint8_t address_flags;
+    /// One when the token has an IPv4 address.
     uint8_t has_ipv4;
+    /// One when the token has an IPv6 address.
     uint8_t has_ipv6;
 };
 
@@ -2685,21 +2694,6 @@ struct rocketnet_verified_connect_token_t
 ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_verify_connect_token( const char * connect_token,
                                                                          const uint8_t server_key[ROCKETNET_SERVER_KEY_BYTES],
                                                                          struct rocketnet_verified_connect_token_t * out );
-
-#if ROCKETNET_DEV
-
-/// Test-only network lookup seam (development builds only). Setting a non-NULL
-/// table replaces the IPv6 availability probe so socket-free unit tests open no
-/// OS sockets; NULL restores the default probe.
-
-struct rocketnet_network_lookups_t
-{
-    bool ( *ipv6_available )( void );
-};
-
-ROCKETNET_EXPORT void rocketnet_set_network_lookups_for_testing( const struct rocketnet_network_lookups_t * lookups );
-
-#endif // #if ROCKETNET_DEV
 
 /// Message sizing
 
@@ -2830,6 +2824,19 @@ static inline enum rocketnet_status_t rocketnet_client_light_config( struct rock
 ROCKETNET_EXPORT size_t rocketnet_client_required_memory( const struct rocketnet_client_config_t * config );
 
 #if ROCKETNET_DEV
+
+/// Test-only network lookup seam (development builds only). Setting a non-NULL
+/// table replaces the IPv6 availability probe so socket-free unit tests open no
+/// OS sockets; NULL restores the default probe.
+
+struct rocketnet_network_lookups_t
+{
+    /// Return whether the test environment supports IPv6.
+    bool ( *ipv6_available )( void );
+};
+
+/// Install test network lookups or pass NULL to restore platform lookups.
+ROCKETNET_EXPORT void rocketnet_set_network_lookups_for_testing( const struct rocketnet_network_lookups_t * lookups );
 
     /// The published development server key (TRANSPORT.md t19.2). Copy it
     /// into the server config's server_key to run a development server that
@@ -3056,23 +3063,10 @@ ROCKETNET_EXPORT void rocketnet_client_destroy( struct rocketnet_client_t * clie
 /// thread-safe; the caller owns the client one thread at a time.
 ///
 /// @param client The client. NULL counts as API misuse and does nothing.
-#if ROCKETNET_FIXED_POINT
-/// @param time The game clock, a rocketnet_time_t (Q32.32 seconds), the same clock on
-/// every call, non-negative and at most 2^29 seconds (about 17 years). A
-/// negative time (every one, not only the first), a time above 2^29 seconds,
-/// or a time below the time before it is clamped to the last good time and
-/// counted as API misuse. A negative time or one above 2^29 seconds never
-/// moves the clock: the first valid time starts it. The time the library runs
-/// on saturates at 2^30 seconds, so no deadline sum overflows.
-#else // #if ROCKETNET_FIXED_POINT
-/// @param time The game clock in seconds, the same clock on every call,
-/// finite, non-negative and at most 2^52 seconds (about 143 million years).
-/// A time that is not finite, a negative time (every one, not only the
-/// first), a time above 2^52 seconds, or a time below the time before it is
-/// clamped to the last good time and counted as API misuse. A negative time
-/// or one above 2^52 seconds never moves the clock: the first valid time
-/// starts it.
-#endif // #if ROCKETNET_FIXED_POINT
+/// @param time The same game clock in seconds on every call, non-negative and
+/// nondecreasing. Maximum 2^52 seconds with the default clock or 2^29 seconds
+/// with the fixed clock. Invalid samples count as API misuse and keep the
+/// last good time. The fixed internal clock saturates at 2^30 seconds.
 
 ROCKETNET_EXPORT void rocketnet_client_update( struct rocketnet_client_t * client, rocketnet_time_t time );
 
@@ -3663,23 +3657,10 @@ ROCKETNET_EXPORT void rocketnet_server_destroy( struct rocketnet_server_t * serv
 /// thread-safe; the caller owns the server one thread at a time.
 ///
 /// @param server The server. NULL counts as API misuse and does nothing.
-#if ROCKETNET_FIXED_POINT
-/// @param time The game clock, a rocketnet_time_t (Q32.32 seconds), the same clock on
-/// every call, non-negative and at most 2^29 seconds (about 17 years). A
-/// negative time (every one, not only the first), a time above 2^29 seconds,
-/// or a time below the time before it is clamped to the last good time and
-/// counted as API misuse. A negative time or one above 2^29 seconds never
-/// moves the clock: the first valid time starts it. The time the library runs
-/// on saturates at 2^30 seconds, so no deadline sum overflows.
-#else // #if ROCKETNET_FIXED_POINT
-/// @param time The game clock in seconds, the same clock on every call,
-/// finite, non-negative and at most 2^52 seconds (about 143 million years).
-/// A time that is not finite, a negative time (every one, not only the
-/// first), a time above 2^52 seconds, or a time below the time before it is
-/// clamped to the last good time and counted as API misuse. A negative time
-/// or one above 2^52 seconds never moves the clock: the first valid time
-/// starts it.
-#endif // #if ROCKETNET_FIXED_POINT
+/// @param time The same game clock in seconds on every call, non-negative and
+/// nondecreasing. Maximum 2^52 seconds with the default clock or 2^29 seconds
+/// with the fixed clock. Invalid samples count as API misuse and keep the
+/// last good time. The fixed internal clock saturates at 2^30 seconds.
 
 ROCKETNET_EXPORT void rocketnet_server_update( struct rocketnet_server_t * server, rocketnet_time_t time );
 

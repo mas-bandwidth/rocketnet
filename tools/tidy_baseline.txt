@@ -34,7 +34,6 @@ clang-tidy	sdk/rocketnet_client_transport.cpp	bugprone-implicit-widening-of-mult
 clang-tidy	sdk/rocketnet_client_transport.cpp	bugprone-multi-level-implicit-pointer-conversion	3e4b3f42a78efce3
 clang-tidy	sdk/rocketnet_client_transport.cpp	bugprone-multi-level-implicit-pointer-conversion	3e98e853d47a2696
 clang-tidy	sdk/rocketnet_client_transport.cpp	bugprone-multi-level-implicit-pointer-conversion	87e55f6f7e822884
-clang-tidy	sdk/rocketnet_client_transport.cpp	bugprone-sizeof-expression	22462e7f9e10b34b
 clang-tidy	sdk/rocketnet_client_transport.cpp	bugprone-sizeof-expression	b07955c0f324e180
 clang-tidy	sdk/rocketnet_client_transport.cpp	bugprone-sizeof-expression	cf4f84fc65236c21
 clang-tidy	sdk/rocketnet_client_transport.cpp	cert-err33-c	240cb3c046f292bd
