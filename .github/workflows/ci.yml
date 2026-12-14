@@ -2623,33 +2623,32 @@ jobs:
           set -euo pipefail
           make
 
-      - name: Configure (Windows)
-        timeout-minutes: 2
-        if: runner.os == 'Windows'
-        run: |
-          set -euo pipefail
-          cmake -B build -G "Visual Studio 18 2026" -A x64 "-DCMAKE_VS_GLOBALS=${ROCKETNET_VS_CCACHE_GLOBALS:-}"
-
-      - name: Build (Windows)
+      # MSVC compiles the entire tree here. The Go driver only needs its
+      # two Go sources, so start it alongside the Windows build. Wait for
+      # both results before starting the test timer.
+      - name: Build happy_path and its tests, including the full Windows build
         timeout-minutes: 6
-        if: runner.os == 'Windows'
-        run: |
-          set -euo pipefail
-          cmake --build build --config Release --parallel 4
-
-      # the two C programs share this directory with the Go tool, so name the
-      # tool's .go file rather than the directory. Compiling the tool and its
-      # tests is a toolchain step, bounded at five times its normal length;
-      # running them below is a test step and carries no deadline.
-      - name: Build happy_path and its tests
-        timeout-minutes: 1
         shell: bash
         run: |
           set -euo pipefail
-          cd tools/happy_path
-          exe=$(go env GOEXE)
-          go test -c -o "$RUNNER_TEMP/happy_path.test$exe" happy_path.go happy_path_test.go
-          go build -o "$RUNNER_TEMP/happy_path$exe" happy_path.go
+          (
+            cd tools/happy_path
+            exe=$(go env GOEXE)
+            go test -c -o "$RUNNER_TEMP/happy_path.test$exe" happy_path.go happy_path_test.go
+            go build -o "$RUNNER_TEMP/happy_path$exe" happy_path.go
+          ) &
+          driver=$!
+          status=0
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            (
+              cmake -B build -G "Visual Studio 18 2026" -A x64 "-DCMAKE_VS_GLOBALS=${ROCKETNET_VS_CCACHE_GLOBALS:-}"
+              cmake --build build --config Release --parallel 4
+            ) &
+            native=$!
+            wait "$native" || status=$?
+          fi
+          wait "$driver" || status=$?
+          exit "$status"
 
       - name: Start combined unit and functional timing
         shell: bash

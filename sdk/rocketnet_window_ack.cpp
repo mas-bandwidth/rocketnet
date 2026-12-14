@@ -1030,16 +1030,11 @@ int rn_window_ack_on_ack( rn_window_ack_t * ack, uint64_t packet_id, rocketnet_t
         }
 
         // The resend delay is min(2*RTT + 4*deviation + 30 ms, configured max).
-        // The first deviation is the first sample; the optional configured floor applies
-#if ROCKETNET_FIXED_POINT
-        // (standard/MESSAGES.md m9.2). The 5% step is integer, half away from zero
-        // (proofs/tla/RNRttFilter.tla FilterStep, rocketnet_time_scale by 1/20).
-        // proofs/tla/RNResendTiming.tla ResendDelay is that delay on millisecond
-        // counts; this code runs the same formula on the Q32.32 values.
-#else // #if ROCKETNET_FIXED_POINT
-
-        // (standard/MESSAGES.md m9.2; proofs/tla/RNResendTiming.tla Sample).
-#endif // #if ROCKETNET_FIXED_POINT
+        // The first deviation is the first sample. Apply the configured floor
+        // (standard/MESSAGES.md m9.2). Fixed mode rounds the 5% step to the
+        // nearest Q32.32 tick, with ties away from zero.
+        // proofs/tla/RNRttFilter.tla Ack models sample selection.
+        // proofs/tla/RNResendTiming.tla Sample models the bounded delay.
 
         ack->resend_delay = rn_window_ack_compute_resend_delay( ack->srtt, ack->rttvar, ack->resend_delay_min, ack->resend_delay_max );
     }
