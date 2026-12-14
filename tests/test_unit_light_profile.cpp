@@ -106,8 +106,9 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // 0 in every other build.
 #define LIGHT_RED_ZONE_BYTES( connections ) ( (size_t) ( connections ) * ( RN_NUM_PARTS + 1 ) * ROCKETNET_RED_ZONE_BYTES + ( ROCKETNET_RED_ZONE_BYTES > 0 ? (size_t) 512 * ( ROCKETNET_RED_ZONE_BYTES + 8 ) : 0 ) )
 // ACK confirmation and per-connection counts add 56000 bytes at 1000
-// clients after alignment. The light client plan stays the same. Measured
-// on macOS arm64, derived for the other platforms.
+// clients after alignment. The client plan grows by one 64-byte step on
+// Linux and stays the same on macOS and Windows. Measured on macOS arm64,
+// Linux x86-64 and Windows x64, derived for Linux arm64.
 #if defined( _WIN32 )
 // Windows x64, MSVC, Release.
 // The server protocol's cookie reply limit (a 262144-bit bitmap carved with
@@ -628,9 +629,9 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // fewer since (15195098), computed, then read: actual=15195098 (AWS c7g.8xlarge
 // and c7g.4xlarge, the same, 2026-12-04), measured. Before that reading the client shared
 // the x86-64 pin and failed there by 8.
-#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14146522 )
+#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14146586 )
 #else // #if defined( __aarch64__ )
-#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14146514 )
+#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14146578 )
 #endif // #if defined( __aarch64__ )
 #endif // #if defined( _WIN32 )
 
