@@ -105,6 +105,9 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // 1280000 for the connections and 19656), past the 256 this bound was before.
 // 0 in every other build.
 #define LIGHT_RED_ZONE_BYTES( connections ) ( (size_t) ( connections ) * ( RN_NUM_PARTS + 1 ) * ROCKETNET_RED_ZONE_BYTES + ( ROCKETNET_RED_ZONE_BYTES > 0 ? (size_t) 512 * ( ROCKETNET_RED_ZONE_BYTES + 8 ) : 0 ) )
+// ACK confirmation and per-connection counts add 56000 bytes at 1000
+// clients after alignment. The light client plan stays the same. Measured
+// on macOS arm64, derived for the other platforms.
 #if defined( _WIN32 )
 // Windows x64, MSVC, Release.
 // The server protocol's cookie reply limit (a 262144-bit bitmap carved with
@@ -243,7 +246,7 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // Windows matrix; 256 fewer to the client, measured, the 64-byte rounding
 // of the client's token storage landing one line higher than on Linux, as on
 // macOS: actual=15398956 (test matrix, windows Release unit, MSVC).
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1576723279 )
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1576779279 )
 #define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14350380 )
 #elif defined( __APPLE__ )
 // macOS arm64 (studio), clang, Release.
@@ -401,7 +404,7 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // measured here, the 64-byte rounding of the client's token storage landing
 // one line higher than on Linux: actual=15046474 (studio, Apple clang, Debug,
 // DEV ON).
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1663740843 )
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1663796843 )
 #define LIGHT_CLIENT_MAX_BYTES ( (size_t) 13997898 )
 #else
 // Linux x86-64 with io_uring and XDP built (vision), gcc, Release (a Debug build reports the same figure).
@@ -575,9 +578,9 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // arm64 the same 128 fewer than its c7g reading (2146872194 - 128 =
 // 2146872066), computed, then read: actual=2146872066 (AWS c7g.8xlarge and
 // c7g.4xlarge, Ubuntu 26.04, gcc 15, Debug, DEV ON, 2026-12-04), measured.
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145823538ULL )
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145879538ULL )
 #else // #if defined( __aarch64__ )
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145823522ULL )
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145879522ULL )
 #endif // #if defined( __aarch64__ )
 // The appended counters RECEIVE_DROPPED_STOPPED and RIO_PIN_REFUSALS add 64
 // to the client (16 bytes a counter block across a 64-byte rounding) and

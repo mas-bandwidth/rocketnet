@@ -21,6 +21,11 @@ listed in `proofs/tla/README-RNOutgoingBuild.md`.
 release call. Check each model's abstraction and recorded inputs at the source
 revision under review.
 
+`SessionAcks`, `RNSentHistory` and `RNAckBuildLayout` model ACK processing
+and block construction without the [confirmation checkpoint](ACKS.md#when-ranges-stop-repeating).
+Checkpoint advancement and late arrivals that reopen confirmed history
+are outside their scope.
+
 | Concern | Main modules | Required property |
 | --- | --- | --- |
 | lossy link and fault injection | `Link`, `RNSimFaults` | the configured loss pattern, fairness assumptions and deterministic fault injection (crash, restart, clock skew) are explicit |

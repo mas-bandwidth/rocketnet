@@ -89,6 +89,7 @@ typedef void ( *rocketnet_client_retire_keys_t )( void * context );
     X( handshake_highest_opened, uint64_t handshake_highest_opened ) \
     X( replay_session, struct rocketnet_replay_protection_t replay_session ) \
     X( accepted_session, struct rocketnet_replay_protection_t accepted_session ) \
+    X( ack_of_ack, bool ack_of_ack ) \
     X( defer_payload_acks, int defer_payload_acks ) \
     X( handshake_early_send, int handshake_early_send ) \
     X( integrity_failures, uint64_t integrity_failures ) \
@@ -155,6 +156,7 @@ typedef void ( *rocketnet_client_retire_keys_t )( void * context );
     X( handshake_highest_opened, uint64_t handshake_highest_opened ) \
     X( replay_session, struct rocketnet_replay_protection_t replay_session ) \
     X( accepted_session, struct rocketnet_replay_protection_t accepted_session ) \
+    X( ack_of_ack, bool ack_of_ack ) \
     X( defer_payload_acks, int defer_payload_acks ) \
     X( handshake_early_send, int handshake_early_send ) \
     X( integrity_failures, uint64_t integrity_failures ) \

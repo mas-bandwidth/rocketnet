@@ -614,7 +614,10 @@ static int rocketnet_client_write_session_packet( struct rocketnet_client_protoc
     // whatever the replay window's depth
 
     const int packet_bytes = rocketnet_client_protocol_packet_bytes( client );
-    int block_bytes = rocketnet_session_ack_block_build( plaintext, packet_bytes, type_data_bytes, &client->accepted_session );
+    uint64_t complete_through = 0;
+    const bool confirm = client->ack_of_ack;
+    int block_bytes = rocketnet_session_ack_block_build( plaintext, packet_bytes, type_data_bytes, &client->accepted_session,
+                                                         confirm ? client->ack.confirmed : 0, confirm ? &complete_through : NULL );
 
     if ( type_data_bytes > 0 )
     {
@@ -641,7 +644,8 @@ static int rocketnet_client_write_session_packet( struct rocketnet_client_protoc
     rocketnet_assert( bytes <= packet_bytes );
 
 
-    rocketnet_ack_count_sent_result( rocketnet_ack_endpoint_record_sent_classified( &client->ack, sequence, bytes, 0, 0, current_time ),
+    rocketnet_ack_count_sent_result( rocketnet_ack_endpoint_record_sent_classified( &client->ack, sequence, bytes, 0, 0, current_time,
+                                                                                    block_bytes, packet_type == ROCKETNET_CONNECTION_ACK_PACKET, complete_through ),
                                      &client->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_LOST],
                                      &client->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_OVERFLOW] );
 
@@ -1757,6 +1761,7 @@ static int rocketnet_client_open_session( struct rocketnet_client_protocol_t * c
 
     if ( rocketnet_session_ack_eligible_on_open( packet_type ) )
     {
+        rocketnet_ack_endpoint_accept( &client->ack, sequence );
         rocketnet_replay_advance( &client->accepted_session, sequence );
     }
 
@@ -2189,7 +2194,10 @@ int rocketnet_client_protocol_seal_payload_frame( struct rocketnet_client_protoc
     // the application's bytes come first: the block truncates to the room the packet size leaves, oldest entries dropped first. the 7-byte minimum always fits.
 
     uint8_t ack_block[ROCKETNET_ACK_BLOCK_MAX_BYTES];
-    int ack_block_bytes = rocketnet_session_ack_block_build( ack_block, packet_bytes, payload_bytes, &client->accepted_session );
+    uint64_t complete_through = 0;
+    const bool confirm = client->ack_of_ack;
+    int ack_block_bytes = rocketnet_session_ack_block_build( ack_block, packet_bytes, payload_bytes, &client->accepted_session,
+                                                             confirm ? client->ack.confirmed : 0, confirm ? &complete_through : NULL );
 
     int wire_bytes = rocketnet_write_sealed_payload_in_place( wire_start, client->packet_filter, sequence,
                                                               ack_block, ack_block_bytes,
@@ -2201,7 +2209,8 @@ int rocketnet_client_protocol_seal_payload_frame( struct rocketnet_client_protoc
         return 0;
     }
 
-    rocketnet_ack_count_sent_result( rocketnet_ack_endpoint_record_sent_classified( &client->ack, sequence, wire_bytes, packet_id, 1, current_time ),
+    rocketnet_ack_count_sent_result( rocketnet_ack_endpoint_record_sent_classified( &client->ack, sequence, wire_bytes, packet_id, 1, current_time,
+                                                                                    ack_block_bytes, false, complete_through ),
                                      &client->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_LOST],
                                      &client->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_OVERFLOW] );
 
@@ -2240,7 +2249,10 @@ int rocketnet_client_protocol_write_payload( struct rocketnet_client_protocol_t 
 
     uint8_t plaintext[ROCKETNET_ACK_BLOCK_MAX_BYTES + ROCKETNET_MAX_PACKET_PAYLOAD_BYTES];
 
-    int block_bytes = rocketnet_session_ack_block_build( plaintext, packet_bytes, payload_bytes, &client->accepted_session );
+    uint64_t complete_through = 0;
+    const bool confirm = client->ack_of_ack;
+    int block_bytes = rocketnet_session_ack_block_build( plaintext, packet_bytes, payload_bytes, &client->accepted_session,
+                                                         confirm ? client->ack.confirmed : 0, confirm ? &complete_through : NULL );
     memcpy( plaintext + block_bytes, payload_data, (size_t) payload_bytes );
 
     // proofs/tla/SessionSendSequence.tla ControlTake and ControlSeal: the
@@ -2261,7 +2273,8 @@ int rocketnet_client_protocol_write_payload( struct rocketnet_client_protocol_t 
     }
 
 
-    rocketnet_ack_count_sent_result( rocketnet_ack_endpoint_record_sent_classified( &client->ack, sequence, bytes, 0, 0, current_time ),
+    rocketnet_ack_count_sent_result( rocketnet_ack_endpoint_record_sent_classified( &client->ack, sequence, bytes, 0, 0, current_time,
+                                                                                    block_bytes, false, complete_through ),
                                      &client->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_LOST],
                                      &client->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_OVERFLOW] );
 
@@ -2354,6 +2367,7 @@ void rocketnet_client_protocol_accept_payload( struct rocketnet_client_protocol_
         return;
     }
 
+    rocketnet_ack_endpoint_accept( &client->ack, sequence );
     rocketnet_replay_advance( &client->accepted_session, sequence );
 
     client->ack.ack_debt++;

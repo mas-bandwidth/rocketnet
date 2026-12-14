@@ -191,7 +191,8 @@ bool rocketnet_session_elicits_ack( uint8_t packet_type );
 
 struct rocketnet_replay_protection_t;
 
-int rocketnet_session_ack_block_build( uint8_t * output, int packet_bytes, int other_bytes, const struct rocketnet_replay_protection_t * accepted );
+int rocketnet_session_ack_block_build( uint8_t * output, int packet_bytes, int other_bytes, const struct rocketnet_replay_protection_t * accepted,
+                                       uint64_t confirmed = 0, uint64_t * complete_through = nullptr );
 
 // The cookie: address validation before any asymmetric work. The MAC is a
 // 16-byte keyed generichash over the exact input encoding from the standard:

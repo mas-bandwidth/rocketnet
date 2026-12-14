@@ -8573,6 +8573,8 @@ static const char * rocketnet_test_exports[] = {
     "rocketnet_client_receive_messages",
     "rocketnet_client_receipts",
     "rocketnet_client_set_send_kbps",
+    "rocketnet_client_set_ack_of_ack",
+    "rocketnet_client_ack_stats",
     "rocketnet_client_stats",
     "rocketnet_client_conditions",
     "rocketnet_server_default_config_internal",
@@ -8616,6 +8618,8 @@ static const char * rocketnet_test_exports[] = {
     "rocketnet_server_receive_messages",
     "rocketnet_server_receipts",
     "rocketnet_server_set_send_kbps",
+    "rocketnet_server_set_ack_of_ack",
+    "rocketnet_server_client_ack_stats",
     "rocketnet_server_stats",
     "rocketnet_server_client_stats",
     "rocketnet_server_client_conditions",
@@ -8649,6 +8653,8 @@ static const char * rocketnet_test_public_null_case_exports[] = {
     "rocketnet_client_receive_messages",
     "rocketnet_client_receipts",
     "rocketnet_client_set_send_kbps",
+    "rocketnet_client_set_ack_of_ack",
+    "rocketnet_client_ack_stats",
     "rocketnet_client_stats",
     "rocketnet_client_conditions",
     "rocketnet_server_default_config_internal",
@@ -8690,6 +8696,8 @@ static const char * rocketnet_test_public_null_case_exports[] = {
     "rocketnet_server_receive_messages",
     "rocketnet_server_receipts",
     "rocketnet_server_set_send_kbps",
+    "rocketnet_server_set_ack_of_ack",
+    "rocketnet_server_client_ack_stats",
     "rocketnet_server_stats",
     "rocketnet_server_client_stats",
     "rocketnet_server_client_conditions",
@@ -8783,6 +8791,8 @@ static const char * rocketnet_test_layer_exports[] = {
     "rocketnet_client_transport_disconnect",
     "rocketnet_client_transport_counters",
     "rocketnet_client_transport_stats",
+    "rocketnet_client_transport_set_ack_of_ack",
+    "rocketnet_client_transport_ack_stats",
     "rocketnet_client_transport_acked_packets",
     "rocketnet_server_transport_default_config",
     "rocketnet_server_transport_default_config_sized",
@@ -8825,6 +8835,8 @@ static const char * rocketnet_test_layer_exports[] = {
     "rocketnet_server_transport_client_packet_bytes",
     "rocketnet_server_transport_stats",
     "rocketnet_server_transport_client_stats",
+    "rocketnet_server_transport_set_ack_of_ack",
+    "rocketnet_server_transport_client_ack_stats",
     "rocketnet_server_transport_acked_packets",
     "rocketnet_server_transport_acked_connection_ids",
     "rocketnet_message_default_config",
@@ -8927,6 +8939,8 @@ static const char * rocketnet_test_layer_null_case_exports[] = {
     "rocketnet_client_transport_disconnect",
     "rocketnet_client_transport_counters",
     "rocketnet_client_transport_stats",
+    "rocketnet_client_transport_set_ack_of_ack",
+    "rocketnet_client_transport_ack_stats",
     "rocketnet_client_transport_acked_packets",
     "rocketnet_server_transport_default_config",
     "rocketnet_server_transport_default_config_sized",
@@ -8967,6 +8981,8 @@ static const char * rocketnet_test_layer_null_case_exports[] = {
     "rocketnet_server_transport_client_packet_bytes",
     "rocketnet_server_transport_stats",
     "rocketnet_server_transport_client_stats",
+    "rocketnet_server_transport_set_ack_of_ack",
+    "rocketnet_server_transport_client_ack_stats",
     "rocketnet_server_transport_acked_packets",
     "rocketnet_server_transport_acked_connection_ids",
     "rocketnet_message_default_config",
@@ -9138,6 +9154,15 @@ void rocketnet_test_public_api_null()
     RN_TEST_ONE_MISUSE( rocketnet_check( rocketnet_client_receipts( NULL, receipts, 2 ) == 0 ) );
     RN_TEST_ONE_MISUSE( rocketnet_check( rocketnet_client_set_send_kbps( NULL, 1000 ) != ROCKETNET_STATUS_OK ) );
 
+    RN_TEST_ONE_MISUSE( rocketnet_client_set_ack_of_ack( NULL, true ) );
+    {
+        struct rocketnet_ack_stats_t stats;
+        RN_TEST_ONE_MISUSE( rocketnet_client_ack_stats( NULL, NULL ) );
+        memset( &stats, 0xA5, sizeof( stats ) );
+        RN_TEST_ONE_MISUSE( rocketnet_client_ack_stats( NULL, &stats ) );
+        rocketnet_check( stats.messages_resent == 0 && stats.standalone_acks_sent == 0 && stats.ack_block_bytes_sent == 0 );
+    }
+
     // stats: a NULL stats pointer is one counted misuse and writes nothing; a
     // NULL client is one counted misuse that zeroes the struct except the two
     // process-wide fields, read after the misuse is counted
@@ -9213,6 +9238,14 @@ void rocketnet_test_public_api_null()
     RN_TEST_ONE_MISUSE( rocketnet_check( !rocketnet_server_can_send_message( NULL, 0, 0, ROCKETNET_RELIABILITY_RELIABLE, 4 ) ) );
     RN_TEST_ONE_MISUSE( rocketnet_check( rocketnet_server_receive_messages( NULL ) == NULL ) );
     RN_TEST_ONE_MISUSE( rocketnet_check( rocketnet_server_receipts( NULL, 0, receipts, 2 ) == 0 ) );
+    RN_TEST_ONE_MISUSE( rocketnet_server_set_ack_of_ack( NULL, true ) );
+    {
+        struct rocketnet_ack_stats_t stats;
+        RN_TEST_ONE_MISUSE( rocketnet_server_client_ack_stats( NULL, 0, NULL ) );
+        memset( &stats, 0xA5, sizeof( stats ) );
+        RN_TEST_ONE_MISUSE( rocketnet_server_client_ack_stats( NULL, 0, &stats ) );
+        rocketnet_check( stats.messages_resent == 0 && stats.standalone_acks_sent == 0 && stats.ack_block_bytes_sent == 0 );
+    }
     RN_TEST_ONE_MISUSE( rocketnet_check( rocketnet_server_set_send_kbps( NULL, 0, 1000 ) != ROCKETNET_STATUS_OK ) );
 
     {
@@ -9439,6 +9472,14 @@ void rocketnet_test_public_api_null_is_a_counted_no_op()
     rocketnet_check( rocketnet_api_misuse_count() == before + 1 );
 
     before = rocketnet_api_misuse_count();
+    rocketnet_client_transport_set_ack_of_ack( NULL, true );
+    rocketnet_check( rocketnet_api_misuse_count() == before + 1 );
+
+    before = rocketnet_api_misuse_count();
+    rocketnet_client_transport_ack_stats( NULL, NULL );
+    rocketnet_check( rocketnet_api_misuse_count() == before + 1 );
+
+    before = rocketnet_api_misuse_count();
     rocketnet_client_transport_stop( NULL );
     rocketnet_check( rocketnet_api_misuse_count() == before + 1 );
 
@@ -9592,6 +9633,14 @@ void rocketnet_test_public_api_null_is_a_counted_no_op()
 
     before = rocketnet_api_misuse_count();
     rocketnet_server_transport_client_stats( NULL, 0, NULL );
+    rocketnet_check( rocketnet_api_misuse_count() == before + 1 );
+
+    before = rocketnet_api_misuse_count();
+    rocketnet_server_transport_set_ack_of_ack( NULL, true );
+    rocketnet_check( rocketnet_api_misuse_count() == before + 1 );
+
+    before = rocketnet_api_misuse_count();
+    rocketnet_server_transport_client_ack_stats( NULL, 0, NULL );
     rocketnet_check( rocketnet_api_misuse_count() == before + 1 );
 
     before = rocketnet_api_misuse_count();
@@ -10403,6 +10452,68 @@ void rocketnet_test_ack_endpoint_processing()
     uint64_t unknown = 0;
     uint64_t batch_full = 0;
 
+    // Only a confirmed, complete carrier can retire older runs. The
+    // first carrier is lost and a payload crowds out the second block.
+    {
+        struct rocketnet_replay_protection_t accepted = {};
+        rocketnet_replay_advance( &accepted, 1 );
+        rocketnet_replay_advance( &accepted, 5 );
+        rocketnet_replay_advance( &accepted, 8 );
+        uint8_t bytes[ROCKETNET_ACK_BLOCK_MAX_BYTES];
+        uint64_t through = 0;
+        struct rocketnet_ack_block_t reply = {};
+        reply.first_range_length = 1;
+        const rocketnet_time_t sent = ROCKETNET_TIME_SECONDS( 1 );
+        const rocketnet_time_t now = ROCKETNET_TIME_SECONDS( 2 );
+
+        rocketnet_check( rocketnet_ack_block_build( bytes, 15, &accepted, 0, &through ) == 15 && through == 8 );
+        rocketnet_ack_endpoint_record_sent_classified( endpoint, 1, 64, 0, 0, sent, 15, true, through );
+        rocketnet_check( rocketnet_ack_block_build( bytes, 11, &accepted, 0, &through ) == 11 && through == 0 );
+        rocketnet_ack_endpoint_record_sent_classified( endpoint, 2, 64, 0, 0, sent, 11, false, through );
+        reply.largest = 2;
+        rocketnet_check( rocketnet_ack_endpoint_process_block( endpoint, &reply, now, acked, 64, &acked_count, &unknown, &batch_full ) == 1 );
+        rocketnet_check( endpoint->confirmed == 0 );
+
+        // A late arrival before confirmation must survive even a delayed
+        // ACK of a block that did not include it.
+        rocketnet_check( rocketnet_ack_block_build( bytes, 15, &accepted, endpoint->confirmed, &through ) == 15 );
+        rocketnet_ack_endpoint_record_sent_classified( endpoint, 3, 64, 0, 0, sent, 15, true, through );
+        rocketnet_ack_endpoint_accept( endpoint, 6 );
+        rocketnet_replay_advance( &accepted, 6 );
+        reply.largest = 3;
+        rocketnet_check( rocketnet_ack_endpoint_process_block( endpoint, &reply, now, acked, 64, &acked_count, &unknown, &batch_full ) == 1 );
+        rocketnet_check( endpoint->confirmed == 5 );
+        rocketnet_check( rocketnet_ack_block_build( bytes, 11, &accepted, endpoint->confirmed, &through ) == 11 && through == 8 );
+        struct rocketnet_ack_block_t report;
+        rocketnet_check( rocketnet_ack_block_read( &report, bytes, 11, 8 ) == 11 );
+        rocketnet_check( report.range_gap[0] == 1 && report.range_length[0] == 2 );
+        rocketnet_ack_endpoint_record_sent_classified( endpoint, 4, 64, 42, 1, sent, 11, false, through );
+
+        // An old carrier cannot confirm a new checkpoint. A full delivery
+        // batch also cannot confirm it until the record is actually applied.
+        reply.largest = 1;
+        rocketnet_check( rocketnet_ack_endpoint_process_block( endpoint, &reply, now, acked, 64, &acked_count, &unknown, &batch_full ) == 1 );
+        rocketnet_check( endpoint->confirmed == 5 );
+        reply.largest = 4;
+        rocketnet_check( rocketnet_ack_endpoint_process_block( endpoint, &reply, now, acked, 0, &acked_count, &unknown, &batch_full ) == 0 );
+        rocketnet_check( endpoint->confirmed == 5 && batch_full == 1 );
+        rocketnet_check( rocketnet_ack_endpoint_process_block( endpoint, &reply, now, acked, 64, &acked_count, &unknown, &batch_full ) == 1 );
+        rocketnet_check( endpoint->confirmed == 8 && acked_count == 1 && acked[0] == 42 );
+        rocketnet_check( rocketnet_ack_block_build( bytes, 7, &accepted, endpoint->confirmed, &through ) == 7 );
+
+        // Reopen an already confirmed suffix. Turning off the optimization
+        // still shows the intact history, including the newly filled hole.
+        rocketnet_ack_endpoint_accept( endpoint, 3 );
+        rocketnet_replay_advance( &accepted, 3 );
+        rocketnet_check( rocketnet_ack_block_build( bytes, 19, &accepted, endpoint->confirmed, &through ) == 15 );
+        rocketnet_check( rocketnet_ack_block_build( bytes, 19, &accepted ) == 19 );
+        rocketnet_check( endpoint->standalone_acks_sent == 2 && endpoint->ack_block_bytes_sent == 52 );
+        rocketnet_ack_endpoint_reset( endpoint );
+        rocketnet_check( !endpoint->confirmed && !endpoint->checkpoint && !endpoint->standalone_acks_sent && !endpoint->ack_block_bytes_sent );
+        acked_count = 0;
+        batch_full = 0;
+    }
+
     // ten sent packets, ids 100..109, sequences 1..10
 
     for ( uint64_t s = 1; s <= 10; s++ )
@@ -10489,9 +10600,8 @@ void rocketnet_test_ack_endpoint_processing()
     rocketnet_check( acked_count == 2 );
     rocketnet_check( unknown == 1 );
 
-    // a full batch defers, never loses: the overflow stays unacknowledged
-    // and counted, and the next block -- every block restates the recent
-    // interval -- surfaces it into a drained batch
+    // A full batch defers the overflow. Repeating the same block after
+    // the batch drains surfaces the deferred ids.
 
     rocketnet_ack_endpoint_reset( endpoint );
     for ( uint64_t s = 1; s <= 8; s++ )

@@ -20,6 +20,7 @@ naming `<struct>.<member>`.
 | Struct | Field | What it is | Decision | Reason |
 |---|---|---|---|---|
 | `rocketnet_client_protocol_t` | `packet_filter`, `send_rate`, `counters`, `defer_payload_acks` | configuration and this connection's counters | KEEP | the object is destroyed with the connection; public session counters are read from the connection that is held |
+| | `ack_of_ack` | ACK confirmation setting | KEEP | the client handle keeps the setting across connections |
 | | `state` | terminal state / disconnect reason | KEEP | observable until the next connection attempt |
 | | `token`, `token_fields`, `server_address` | parsed attempt and server | RESET | belongs to one attempt |
 | | `connection_salt`, ephemeral keypair, `return_cookie`, `has_cookie`, `latest_cookie`, `has_latest_cookie`, `send_latest_cookie` | handshake material | RESET | secret and attempt material must not cross attempts |
@@ -39,6 +40,7 @@ naming `<struct>.<member>`.
 | | `probe_ruled`, `probe_waiting`, `probe_retries`, `probe_retry_time` | a ruled-out size and its re-try schedule | RESET | a rule-out belongs to one path: a new connection may be on another |
 | | `confirm_bytes`, `confirm_next_time` | the confirm of a raise | RESET | an unanswered confirm never reaches the next connection |
 | `rocketnet_ack_endpoint_t` | sequence heads, ack debt, sent/received records and bitmaps | delivery and ack history | RESET | a new connection starts with no packet history |
+| | `confirmed`, `checkpoint`, `checkpoint_sequence` | ACK confirmation progress | RESET | a new connection has no confirmed history or pending checkpoint |
 | | RTT, jitter, loss and bandwidth estimates | connection quality | RESET | statistics describe one session |
 | `rocketnet_client_transport_t` | payload rings | staged connection packets | RESET | invalid after the terminal transition |
 | | `received_packets` | the last update's batch of delivered payloads | KEEP | counted `CLIENT_PAYLOAD_DELIVERED`, so the caller reads them until the next update clears the batch, also when the connection ended inside that update (`proofs/tla/RNClientDelivery.tla` `CountedImpliesHanded`); a transport runs one connection, so no later connection reads them |
@@ -73,11 +75,12 @@ other session state.
 | | timeout, handshake deadline and receive time | expiry clocks | RESET | one mapping |
 | `rocketnet_client_slots_t` | per-index identity, mapping, confirmation and user data | slot record | RESET | slot release clears the record and removes its flat-index entry |
 | | hash key, flat-index allocation and free-stack geometry | table owner | KEEP | server-lifetime allocation |
-| `rocketnet_server_acks_t` | `endpoints[client_index]` | ack rings, bitfields and quality estimates | RESET | packet history is per connection |
+| `rocketnet_server_acks_t` | `endpoints[client_index]` | ACK rings, bitfields, confirmation progress and quality estimates | RESET | packet history is per connection |
 | | acked batch rows for this index | pending receipts | RESET | compacted out before reuse |
 | | other endpoints and rows | other clients | KEEP | reset touches only its slot |
 | `rocketnet_server_protocol_t` | `connection_ids[client_index]` | slot incarnation tag | RESET | free slots have id zero |
 | | `end_reasons[client_index]` | why the slot's connection ended (`TIMED_OUT`, `CLIENT_DISCONNECTED`, `SERVER_DISCONNECTED`, `PROTOCOL_VIOLATION` for the integrity limit or an internal fault) | WRITTEN by the reset | the ending path's reason, which the message object reads when it observes the slot dropped; cleared to `NONE` when the slot is next assigned |
+| | `ack_of_ack` | ACK confirmation setting | KEEP | the server handle keeps the setting across slot reuse and restarts |
 | | `next_connection_id` | lifetime id source | KEEP | ids never repeat in one server life |
 | | component pointers | allocation owners | KEEP | their named per-slot records reset |
 | | update output tags | receipt attribution | KEEP | produced rows retain attribution for the update |
@@ -159,6 +162,10 @@ material is overwritten in place with `sodium_memzero`:
 
 ## Statistics lifecycle and public counter contract
 
+- [ACK statistics](ACKS.md#measure-one-connection) reset per connection.
+  Both `rocketnet_client_ack_stats` and `rocketnet_server_client_ack_stats`
+  read zero without a connected client. Changing the confirmation setting
+  leaves all three counts intact.
 - **Session-scoped quality and rate metrics (RESET)**: RTT (`rtt_ms`), jitter
   (`jitter_ms`), packet loss (`packet_loss_percent`), bandwidth estimates
   (`send_kbps`, `receive_kbps`, `ack_kbps`), and the underlying ACK history

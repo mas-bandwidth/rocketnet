@@ -1868,6 +1868,10 @@ static int rocketnet_server_process_sealed_packet( struct rocketnet_server_proto
 
     if ( rocketnet_session_ack_eligible_on_open( packet_type ) )
     {
+        if ( server->acks )
+        {
+            rocketnet_ack_endpoint_accept( &server->acks->endpoints[client_index], sequence );
+        }
         rocketnet_replay_advance( &mapping->accepted_session, sequence );
     }
 
@@ -2320,7 +2324,10 @@ static int rocketnet_server_write_session_packet( struct rocketnet_server_protoc
     // whatever the replay window's depth
 
     const int packet_bytes = rocketnet_server_protocol_mapping_packet_bytes( mapping );
-    int block_bytes = rocketnet_session_ack_block_build( plaintext, packet_bytes, type_data_bytes, &mapping->accepted_session );
+    uint64_t complete_through = 0;
+    const bool confirm = server->ack_of_ack && server->acks && client_index >= 0;
+    int block_bytes = rocketnet_session_ack_block_build( plaintext, packet_bytes, type_data_bytes, &mapping->accepted_session,
+                                                         confirm ? server->acks->endpoints[client_index].confirmed : 0, confirm ? &complete_through : NULL );
     if ( type_data_bytes > 0 )
     {
         memcpy( plaintext + block_bytes, type_data, (size_t) type_data_bytes );
@@ -2360,7 +2367,8 @@ static int rocketnet_server_write_session_packet( struct rocketnet_server_protoc
         // (rocketnet_server_acks_settle)
         rocketnet_server_acks_settle( server->acks, client_index );
         struct rocketnet_ack_endpoint_t * endpoint = &server->acks->endpoints[client_index];
-        rocketnet_ack_count_sent_result( rocketnet_ack_endpoint_record_sent_classified( endpoint, sequence, bytes, 0, 0, current_time ),
+        rocketnet_ack_count_sent_result( rocketnet_ack_endpoint_record_sent_classified( endpoint, sequence, bytes, 0, 0, current_time,
+                                                                                        block_bytes, packet_type == ROCKETNET_CONNECTION_ACK_PACKET, complete_through ),
                                          &server->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_LOST],
                                          &server->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_OVERFLOW] );
         endpoint->ack_debt = 0;
@@ -2605,7 +2613,10 @@ int rocketnet_server_protocol_seal_payload_frame( struct rocketnet_server_protoc
     // minimum always fits.
 
     uint8_t ack_block[ROCKETNET_ACK_BLOCK_MAX_BYTES];
-    int ack_block_bytes = rocketnet_session_ack_block_build( ack_block, packet_bytes, payload_bytes, &mapping->accepted_session );
+    uint64_t complete_through = 0;
+    const bool confirm = server->ack_of_ack && server->acks && client_index >= 0;
+    int ack_block_bytes = rocketnet_session_ack_block_build( ack_block, packet_bytes, payload_bytes, &mapping->accepted_session,
+                                                             confirm ? server->acks->endpoints[client_index].confirmed : 0, confirm ? &complete_through : NULL );
 
     int wire_bytes = rocketnet_write_sealed_payload_in_place( wire_start, server->packet_filter, sequence,
                                                               ack_block, ack_block_bytes,
@@ -2622,7 +2633,8 @@ int rocketnet_server_protocol_seal_payload_frame( struct rocketnet_server_protoc
         // the fill runs with the acks closed: nothing is queued
         rocketnet_assert( server->acks->phase == ROCKETNET_SERVER_ACKS_CLOSED );
         struct rocketnet_ack_endpoint_t * endpoint = &server->acks->endpoints[client_index];
-        rocketnet_ack_count_sent_result( rocketnet_ack_endpoint_record_sent_classified( endpoint, sequence, wire_bytes, packet_id, 1, current_time ),
+        rocketnet_ack_count_sent_result( rocketnet_ack_endpoint_record_sent_classified( endpoint, sequence, wire_bytes, packet_id, 1, current_time,
+                                                                                        ack_block_bytes, false, complete_through ),
                                          &server->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_LOST],
                                          &server->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_OVERFLOW] );
         rocketnet_platform_atomic_store_u64( &endpoint->ack_debt, 0 );      // fill-phase threads reset concurrently
@@ -2668,7 +2680,10 @@ int rocketnet_server_protocol_write_payload( struct rocketnet_server_protocol_t 
 
     uint8_t plaintext[ROCKETNET_ACK_BLOCK_MAX_BYTES + ROCKETNET_MAX_PACKET_PAYLOAD_BYTES];
 
-    int block_bytes = rocketnet_session_ack_block_build( plaintext, packet_bytes, payload_bytes, &mapping->accepted_session );
+    uint64_t complete_through = 0;
+    const bool confirm = server->ack_of_ack && server->acks && client_index >= 0;
+    int block_bytes = rocketnet_session_ack_block_build( plaintext, packet_bytes, payload_bytes, &mapping->accepted_session,
+                                                         confirm ? server->acks->endpoints[client_index].confirmed : 0, confirm ? &complete_through : NULL );
     memcpy( plaintext + block_bytes, payload_data, (size_t) payload_bytes );
 
     // proofs/tla/SessionSendSequence.tla ControlTake and ControlSeal: the
@@ -2694,7 +2709,8 @@ int rocketnet_server_protocol_write_payload( struct rocketnet_server_protocol_t 
         // the fill runs with the acks closed: nothing is queued
         rocketnet_assert( server->acks->phase == ROCKETNET_SERVER_ACKS_CLOSED );
         struct rocketnet_ack_endpoint_t * endpoint = &server->acks->endpoints[client_index];
-        rocketnet_ack_count_sent_result( rocketnet_ack_endpoint_record_sent_classified( endpoint, sequence, bytes, 0, 0, current_time ),
+        rocketnet_ack_count_sent_result( rocketnet_ack_endpoint_record_sent_classified( endpoint, sequence, bytes, 0, 0, current_time,
+                                                                                        block_bytes, false, complete_through ),
                                          &server->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_LOST],
                                          &server->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_OVERFLOW] );
         endpoint->ack_debt = 0;
@@ -2811,6 +2827,10 @@ void rocketnet_server_protocol_accept_payload( struct rocketnet_server_protocol_
     if ( rocketnet_replay_already_received( &mapping->accepted_session, sequence ) )
     {
         return;
+    }
+    if ( server->acks )
+    {
+        rocketnet_ack_endpoint_accept( &server->acks->endpoints[client_index], sequence );
     }
     rocketnet_replay_advance( &mapping->accepted_session, sequence );
     if ( server->acks )

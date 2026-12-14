@@ -69,7 +69,7 @@
     /// The SDK version as text. Development builds use "dev" and 255 for each
     /// numeric component.
 
-    #define ROCKETNET_VERSION_FULL                         "v1.5.0"
+    #define ROCKETNET_VERSION_FULL                         "v1.6.0"
 
     /// The major component of the SDK version.
 
@@ -77,7 +77,7 @@
 
     /// The minor component of the SDK version.
 
-    #define ROCKETNET_VERSION_MINOR                        5
+    #define ROCKETNET_VERSION_MINOR                        6
 
     /// The patch component of the SDK version.
 
@@ -810,6 +810,27 @@ enum rocketnet_client_state_t
 // in this header reads them: an application sees their effect through the
 // stats structs below, the client state and the disconnect reason.
 
+/// Cumulative counts for one connection, reset on reconnect or slot reuse.
+/// Both sides count outgoing traffic, with or without ACK confirmation.
+
+struct rocketnet_ack_stats_t
+{
+    /// Reliable messages resent, counted the same way as messages_resent
+    /// in the client and server stats.
+
+    uint64_t messages_resent;
+
+    /// Datagrams sent solely to acknowledge receipt.
+
+    uint64_t standalone_acks_sent;
+
+    /// Bytes of ACK blocks sent both alone and with other data. The
+    /// protocol counts both ACK totals when it seals each datagram,
+    /// before simulated loss or duplication.
+
+    uint64_t ack_block_bytes_sent;
+};
+
 /// rocketnet_client_stats fills this struct.
 /// Packet, byte, payload, resend, duplicate, receipt and budget counts are
 /// the connection that is held. They start at 0 when that connection starts,
@@ -1269,8 +1290,9 @@ struct rocketnet_client_t;
 /// refused or counted. From that call on, in every build, the three calls,
 /// rocketnet_server_update_client and the main thread calls that change
 /// the server (update, the split update's receive and finish, send_packets,
-/// receive_messages, receipts, a client's send rate, the disconnects, stop
-/// and rocketnet_server_stopped, whose poll takes a stop step) are checked,
+/// receive_messages, receipts, a client's send rate, ACK confirmation,
+/// the disconnects, stop and rocketnet_server_stopped, whose poll takes
+/// a stop step) are checked,
 /// and between rocketnet_server_update_receive and
 /// rocketnet_server_update_finish only rocketnet_server_update_client and
 /// the update calls may run (see rocketnet_server_update_receive). One that
@@ -3357,6 +3379,24 @@ ROCKETNET_EXPORT int rocketnet_client_receipts( struct rocketnet_client_t * clie
 
 ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_client_set_send_kbps( struct rocketnet_client_t * client, int kbps );
 
+/// Controls ACK confirmation for this and future connections. When enabled,
+/// the client can omit older ACK ranges once the server confirms receipt
+/// of those ranges. This is on by default. The server can choose independently.
+/// Thread: the caller owns the client one thread at a time.
+///
+/// @param client The client. NULL counts as API misuse.
+/// @param enabled True to omit confirmed ranges, false to keep repeating them.
+
+ROCKETNET_EXPORT void rocketnet_client_set_ack_of_ack( struct rocketnet_client_t * client, bool enabled );
+
+/// Copies the client's outgoing ACK and resend counts. The counts are zero
+/// while disconnected. Thread: the caller owns the client one thread at a time.
+///
+/// @param client The client. NULL counts as API misuse and zeroes stats.
+/// @param stats The stats to fill. NULL counts as API misuse and does nothing.
+
+ROCKETNET_EXPORT void rocketnet_client_ack_stats( const struct rocketnet_client_t * client, struct rocketnet_ack_stats_t * stats );
+
 /// Fills stats with the client's current stats.
 ///
 /// Callable in every client state. Packet, byte, payload, resend, duplicate,
@@ -4245,6 +4285,27 @@ ROCKETNET_EXPORT int rocketnet_server_receipts( struct rocketnet_server_t * serv
 /// rate the config's per_client_send_kbps refuses.
 
 ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_server_set_send_kbps( struct rocketnet_server_t * server, int client_index, int kbps );
+
+/// Controls ACK confirmation for all current and future clients, including
+/// after a server restart. As with rocketnet_client_set_ack_of_ack, each
+/// side can choose independently. This is on by default.
+/// Thread: the caller owns the server one thread at a time.
+///
+/// @param server The server. NULL counts as API misuse.
+/// @param enabled True to omit confirmed ranges, false to keep repeating them.
+
+ROCKETNET_EXPORT void rocketnet_server_set_ack_of_ack( struct rocketnet_server_t * server, bool enabled );
+
+/// Copies the server's outgoing ACK and resend counts for this client slot.
+/// The counts are zero while stopped or for a slot without a connected client.
+/// Thread: the caller owns the server one thread at a time.
+///
+/// @param server The server. NULL counts as API misuse and zeroes stats.
+/// @param client_index The slot, 0 to max_clients - 1. Any other index logs
+/// an error, counts as API misuse and zeroes stats.
+/// @param stats The stats to fill. NULL counts as API misuse and does nothing.
+
+ROCKETNET_EXPORT void rocketnet_server_client_ack_stats( const struct rocketnet_server_t * server, int client_index, struct rocketnet_ack_stats_t * stats );
 
 /// Fills stats with the server's current stats.
 ///

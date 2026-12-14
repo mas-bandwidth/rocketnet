@@ -405,7 +405,7 @@ REGISTER_UNIT_TEST( test_public_receipts_report_available_on_both_ends );
 // `want` from the server, all tagged `tag` and in order; anything with another
 // tag fails the test.
 
-static void lifecycle_exchange( lifecycle_world_t * world, int client, uint8_t tag, int want )
+static void lifecycle_exchange( lifecycle_world_t * world, int client, uint8_t tag, int want, bool drop_first = false )
 {
     rocketnet_client_t * c = world->clients[client];
     const int index = rocketnet_client_index( c );
@@ -415,6 +415,15 @@ static void lifecycle_exchange( lifecycle_world_t * world, int client, uint8_t t
     {
         lifecycle_client_send( c, tag, (uint8_t) i );
         lifecycle_server_send( world->server, (uint64_t) index, tag, (uint8_t) i );
+    }
+
+    if ( drop_first )
+    {
+        rocketnet_client_network_simulator( c, 0, 0, 100, 0 );
+        rocketnet_server_network_simulator( world->server, 0, 0, 100, 0 );
+        lifecycle_pump( world );
+        rocketnet_client_network_simulator( c, 0, 0, 0, 0 );
+        rocketnet_server_network_simulator( world->server, 0, 0, 0, 0 );
     }
 
     int at_server = 0, at_client = 0;
@@ -469,6 +478,90 @@ static void lifecycle_disconnect( lifecycle_world_t * world, int client )
     }
     check( rocketnet_server_client_connected( world->server, index ) == 0 );
 }
+
+// Give both sides a round trip to confirm a block after changing the
+// setting, then measure one payload and one standalone ACK each way.
+static void lifecycle_check_ack_blocks( lifecycle_world_t * world, uint64_t client_bytes, uint64_t server_bytes )
+{
+    rocketnet_client_t * client = world->clients[0];
+    const int slot = rocketnet_client_index( client );
+    lifecycle_exchange( world, 0, 0x32, 1 );
+    lifecycle_pump( world );
+    lifecycle_pump( world );
+
+    rocketnet_ack_stats_t c0, s0, c1, s1;
+    rocketnet_client_ack_stats( client, &c0 );
+    rocketnet_server_client_ack_stats( world->server, slot, &s0 );
+
+    lifecycle_client_send( client, 0x33, 0 );
+    lifecycle_pump( world );
+    const rocketnet_message_batch_t * batch = rocketnet_server_receive_messages( world->server );
+    check( batch && batch->num_messages == 1 && batch->bytes[0] == 2 && batch->data[0][0] == 0x33 );
+    check( rocketnet_server_receive_messages( world->server ) == NULL );
+    lifecycle_pump( world );
+    lifecycle_pump( world );
+
+    lifecycle_server_send( world->server, (uint64_t) slot, 0x34, 0 );
+    lifecycle_pump( world );
+    lifecycle_pump( world );
+    batch = rocketnet_client_receive_messages( client );
+    check( batch && batch->num_messages == 1 && batch->bytes[0] == 2 && batch->data[0][0] == 0x34 );
+    check( rocketnet_client_receive_messages( client ) == NULL );
+    lifecycle_pump( world );
+
+    rocketnet_client_ack_stats( client, &c1 );
+    rocketnet_server_client_ack_stats( world->server, slot, &s1 );
+    check( c1.standalone_acks_sent == c0.standalone_acks_sent + 1 );
+    check( s1.standalone_acks_sent == s0.standalone_acks_sent + 1 );
+    check( c1.ack_block_bytes_sent == c0.ack_block_bytes_sent + 2 * client_bytes );
+    check( s1.ack_block_bytes_sent == s0.ack_block_bytes_sent + 2 * server_bytes );
+    check( c1.messages_resent == 1 && s1.messages_resent == 1 );
+}
+
+static void test_public_ack_of_ack()
+{
+    lifecycle_world_t world;
+    lifecycle_world_create( &world, 2, 2 );
+    lifecycle_connect( &world, 0, 1 );
+    lifecycle_connect( &world, 1, 2 );
+    rocketnet_client_t * client = world.clients[0];
+    const int slot = rocketnet_client_index( client );
+
+    // Lose one reliable packet each way. The resends arrive on new packet
+    // numbers, leaving a gap worth four bytes beyond the seven-byte header.
+    lifecycle_exchange( &world, 0, 0x36, 1, true );
+    lifecycle_check_ack_blocks( &world, 7, 7 );
+    rocketnet_server_set_ack_of_ack( world.server, false );
+    lifecycle_check_ack_blocks( &world, 7, 11 );
+    rocketnet_client_set_ack_of_ack( client, false );
+    lifecycle_check_ack_blocks( &world, 11, 11 );
+    rocketnet_client_set_ack_of_ack( client, true );
+    rocketnet_server_set_ack_of_ack( world.server, true );
+    lifecycle_check_ack_blocks( &world, 7, 7 );
+
+    rocketnet_ack_stats_t c, s;
+    rocketnet_server_client_ack_stats( world.server, rocketnet_client_index( world.clients[1] ), &s );
+    check( s.messages_resent == 0 );
+
+    // Slot reuse clears counters. The server keeps its setting and the
+    // client can disable confirmation while disconnected.
+    rocketnet_server_set_ack_of_ack( world.server, false );
+    lifecycle_disconnect( &world, 0 );
+    rocketnet_client_ack_stats( client, &c );
+    rocketnet_server_client_ack_stats( world.server, slot, &s );
+    check( c.messages_resent == 0 && c.standalone_acks_sent == 0 && c.ack_block_bytes_sent == 0 );
+    check( s.messages_resent == 0 && s.standalone_acks_sent == 0 && s.ack_block_bytes_sent == 0 );
+    rocketnet_client_set_ack_of_ack( client, false );
+    lifecycle_connect( &world, 0, 3 );
+    check( rocketnet_client_index( client ) == slot );
+    rocketnet_client_ack_stats( client, &c );
+    rocketnet_server_client_ack_stats( world.server, slot, &s );
+    check( c.messages_resent == 0 && s.messages_resent == 0 );
+    lifecycle_exchange( &world, 0, 0x38, 1, true );
+    lifecycle_check_ack_blocks( &world, 11, 11 );
+    lifecycle_world_destroy( &world );
+}
+REGISTER_UNIT_TEST( test_public_ack_of_ack );
 
 static void test_client_reconnects_with_a_second_token()
 {
