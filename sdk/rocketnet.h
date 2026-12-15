@@ -197,8 +197,12 @@
 
 #define ROCKETNET_CONNECT_TOKEN_USER_DATA_BYTES            64
 
-/// Low bandwidth mode limits outstanding events and their size in bytes.
+/// Maximum outstanding event descriptors in low bandwidth mode.
+
 #define ROCKETNET_LOW_BANDWIDTH_EVENTS                     4
+
+/// Maximum payload bytes per event in low bandwidth mode.
+
 #define ROCKETNET_LOW_BANDWIDTH_EVENT_BYTES                64
 
 /// Packet-filter bytes in each config.
