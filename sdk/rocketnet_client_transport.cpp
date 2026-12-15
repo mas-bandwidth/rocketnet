@@ -4255,6 +4255,11 @@ int rocketnet_client_transport_link_mtu( rocketnet_client_transport_t * client_t
     return rocketnet_link_mtu_entry( protocol->link_mtus, protocol->num_link_mtus, protocol->server_address.type, packet_bytes );
 }
 
+void rocketnet_client_transport_low_bandwidth( struct rocketnet_client_transport_t * transport )
+{
+    transport->protocol.low_bandwidth = true;
+}
+
 int rocketnet_client_transport_packet_bytes( rocketnet_client_transport_t * client_transport )
 {
     if ( !rocketnet_api_null_guard( client_transport ) )

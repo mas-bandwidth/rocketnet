@@ -569,6 +569,7 @@ void rn_window_ack_init( rn_window_ack_t * ack, rn_window_send_t * send, rn_regi
     }
 
     memset( ack, 0, sizeof( *ack ) );
+    ack->low_bandwidth = config->low_bandwidth != 0;
     ack->send = send;
     ack->region = region;
 
@@ -1284,6 +1285,11 @@ void rn_window_ack_packet_failed( rn_window_ack_t * ack, const uint64_t * number
 // (ProbeOnlyU), released by the first Ack of a reliable number.
 bool rn_window_ack_probing( const rn_window_ack_t * ack, rocketnet_time_t now )
 {
+    // Low bandwidth retries the entire bounded set, even after a long silence.
+    if ( ack->low_bandwidth )
+    {
+        return false;
+    }
 #if ROCKETNET_FIXED_POINT
     if ( ack->reliable_timeout > 0 || !ack->has_oldest || ack->send->U >= ack->send->next )
 #else // #if ROCKETNET_FIXED_POINT

@@ -1793,6 +1793,23 @@ struct rn_ordered_plan_t
     uint32_t capacity;
 };
 
+static bool rn_ordered_can_number_head( const rn_ordered_t * ordered )
+{
+    const rn_channels_t * channels = &ordered->channels;
+    if ( channels->ready_head == RN_DESCRIPTOR_NONE || ordered->send.stalled )
+    {
+        return false;
+    }
+    const rn_region_t * region = channels->region;
+    const uint32_t d = region->channel_send[channels->ready_head].queue_head;
+    if ( d == RN_DESCRIPTOR_NONE )
+    {
+        return false;
+    }
+    const rn_send_descriptor_t * head = &region->send_descriptors[d];
+    return rn_window_send_would_number( &ordered->send, head->reliability, head->bytes, head->fragments ) != 0;
+}
+
 // One part of one resend FIFO's walk for rn_ordered_write, oldest first
 // (RNWindow!WriteOldest). A FIFO is its numbers never sent, then from its
 // sent mark its numbers on the wire by last send (rn_window_ack_resend_sent),
@@ -1844,7 +1861,12 @@ static bool rn_ordered_walk( rn_ordered_t * ordered, bool chunk, bool on_wire, r
 
         // a refused resend is on the wire with a due-now stamp, so the time test passes at once
         const bool unsent = !on_wire;
-        if ( on_wire && !( now >= slot->last_send + delay ) )
+        // A low bandwidth connection sends small events together. A fresh event or
+        // one due retry carries the remaining outstanding events with it.
+        // A flush with no work still waits for the normal retry deadline.
+        const bool carry = ack->low_bandwidth && !chunk &&
+                           ( plan->count || rn_ordered_can_number_head( ordered ) || rn_window_ack_resend_first( ack, false ) != mark );
+        if ( on_wire && !carry && !( now >= slot->last_send + delay ) )
         {
             return true;
         }

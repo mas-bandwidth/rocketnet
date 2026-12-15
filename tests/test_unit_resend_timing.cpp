@@ -466,21 +466,18 @@ static void test_resend_timing_witness_replays()
 REGISTER_UNIT_TEST( test_resend_timing_witness_replays );
 #endif // #if ROCKETNET_DEV
 
-// test_message_config_abi_size_is_unchanged: the ABI canary. The resend schedule's
-// interval and RTT scale are constants, so they add no field: revision 1's 15
-// int fields keep their layout as the prefix ABI1 callers allocate, and the
-// struct is revision 2 (the two R6 send budget fields, docs/ABI-EVOLUTION.md
-// 4). A field added to ROCKETNET_MESSAGE_CONFIG_TABLE without a new revision
-// grows this and fails here first.
-static void test_message_config_abi_size_is_unchanged()
+// Revision 1 has fifteen ints. Revision 2 adds two send budgets and
+// revision 3 adds the low bandwidth flag. Keep both prefixes intact.
+static void test_message_config_revision_sizes()
 {
     check( ROCKETNET_MESSAGE_CONFIG_BYTES_1 == ROCKETNET_MESSAGE_CONFIG_ABI1_BYTES );
     check( offsetof( rocketnet_message_config_t, reliable_message_timeout_ms ) == ROCKETNET_MESSAGE_CONFIG_ABI1_BYTES - sizeof( int ) );
-    check( sizeof( rocketnet_message_config_t ) == ROCKETNET_MESSAGE_CONFIG_BYTES_2 );
-    check( sizeof( rocketnet_message_config_t ) == ROCKETNET_MESSAGE_CONFIG_ABI1_BYTES + 2 * sizeof( int ) );
+    check( offsetof( rocketnet_message_config_t, low_bandwidth ) == ROCKETNET_MESSAGE_CONFIG_BYTES_2 );
+    check( sizeof( rocketnet_message_config_t ) == ROCKETNET_MESSAGE_CONFIG_BYTES_3 );
+    check( sizeof( rocketnet_message_config_t ) == ROCKETNET_MESSAGE_CONFIG_ABI1_BYTES + 3 * sizeof( int ) );
 }
 
-REGISTER_UNIT_TEST( test_message_config_abi_size_is_unchanged );
+REGISTER_UNIT_TEST( test_message_config_revision_sizes );
 
 // ---------------------------------------------------------------------------
 // The chunks of a block wait the resend delay alone (standard/MESSAGES.md m9.3;

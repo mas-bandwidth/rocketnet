@@ -20,6 +20,7 @@ naming `<struct>.<member>`.
 | Struct | Field | What it is | Decision | Reason |
 |---|---|---|---|---|
 | `rocketnet_client_protocol_t` | `packet_filter`, `send_rate`, `counters`, `defer_payload_acks` | configuration and this connection's counters | KEEP | the object is destroyed with the connection; public session counters are read from the connection that is held |
+| | `low_bandwidth` | idle keepalive interval | KEEP | the client config sets the policy for every connection on this endpoint |
 | | `ack_of_ack` | ACK confirmation setting | KEEP | the client handle keeps the setting across connections |
 | | `state` | terminal state / disconnect reason | KEEP | observable until the next connection attempt |
 | | `token`, `token_fields`, `server_address` | parsed attempt and server | RESET | belongs to one attempt |
@@ -80,6 +81,7 @@ other session state.
 | | other endpoints and rows | other clients | KEEP | reset touches only its slot |
 | `rocketnet_server_protocol_t` | `connection_ids[client_index]` | slot incarnation tag | RESET | free slots have id zero |
 | | `end_reasons[client_index]` | why the slot's connection ended (`TIMED_OUT`, `CLIENT_DISCONNECTED`, `SERVER_DISCONNECTED`, `PROTOCOL_VIOLATION` for the integrity limit or an internal fault) | WRITTEN by the reset | the ending path's reason, which the message object reads when it observes the slot dropped; cleared to `NONE` when the slot is next assigned |
+| | `low_bandwidth` | idle keepalive interval | KEEP | the server config sets the policy for every connection on this endpoint |
 | | `ack_of_ack` | ACK confirmation setting | KEEP | the server handle keeps the setting across slot reuse and restarts |
 | | `next_connection_id` | lifetime id source | KEEP | ids never repeat in one server life |
 | | component pointers | allocation owners | KEEP | their named per-slot records reset |

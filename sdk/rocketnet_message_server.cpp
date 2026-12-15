@@ -1571,6 +1571,20 @@ static int rn_message_send_transport_max( const struct rn_message_object_t * obj
     return unreliable && object->link.max_payload_bytes ? object->link.max_payload_bytes( object->link.transport ) : ROCKETNET_MAX_PACKET_PAYLOAD_BYTES;
 }
 
+// Keep the outstanding set small enough to send together,
+// even at the minimum link MTU. This is a local allocation bound.
+static bool rn_low_bandwidth_send_allowed( const rn_message_connection_t * connection, int channel, int reliability, int bytes )
+{
+    if ( !connection->ordered.ack.low_bandwidth )
+    {
+        return true;
+    }
+    const rn_region_t * region = connection->region;
+    return channel == 0 && reliability == ROCKETNET_RELIABILITY_RELIABLE_ORDERED &&
+           bytes > 0 && bytes <= ROCKETNET_LOW_BANDWIDTH_EVENT_BYTES &&
+           region->queue - region->descriptors_free < ROCKETNET_LOW_BANDWIDTH_EVENTS;
+}
+
 // proofs/tla/RNWriterFinish.tla StartSmall, StartLarge and StartReliable: in place when the update has capacity, otherwise marked as having none.
 uint8_t * rn_message_object_start( struct rn_message_object_t * object, int index, int channel, int reliability, int bytes )
 {
@@ -1612,6 +1626,12 @@ uint8_t * rn_message_object_start( struct rn_message_object_t * object, int inde
     if ( !rn_message_send_connected( object, connection ) )
     {
         rn_message_count( object, ROCKETNET_COUNTER_MESSAGE_SEND_NOT_CONNECTED );
+        return NULL;
+    }
+
+    if ( !rn_low_bandwidth_send_allowed( connection, channel, reliability, bytes ) )
+    {
+        rn_message_count( object, ROCKETNET_COUNTER_MESSAGE_SEND_REFUSED );
         return NULL;
     }
 
@@ -1853,6 +1873,10 @@ bool rn_message_object_send_room( const struct rn_message_object_t * object, int
     }
 
     const rn_message_connection_t * connection = &object->connections[index];
+    if ( !rn_low_bandwidth_send_allowed( connection, channel, reliability, bytes ) )
+    {
+        return false;
+    }
     if ( !rn_message_send_connected( object, connection ) || connection->open.pending )
     {
         return false;
@@ -3011,6 +3035,10 @@ static struct rocketnet_message_server_t * rn_message_server_create( void * cont
     }
 
     rn_message_link_t link;
+    if ( message_config && message_config->low_bandwidth )
+    {
+        rocketnet_server_transport_low_bandwidth( transport );
+    }
     rn_message_server_link( &link, transport );
 
 #if ROCKETNET_FIXED_POINT

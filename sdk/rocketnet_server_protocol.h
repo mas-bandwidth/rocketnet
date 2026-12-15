@@ -194,6 +194,7 @@ struct rocketnet_server_protocol_t
     uint64_t payload_sequence;
     int defer_payload_acks;
     bool ack_of_ack;
+    bool low_bandwidth;
 #if ROCKETNET_DEV
     // One protocol call consumes this private development fault. It lets the
     // unit suite make a fixed-size writer return an impossible size after a

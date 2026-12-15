@@ -69,7 +69,7 @@
     /// The SDK version as text. Development builds use "dev" and 255 for each
     /// numeric component.
 
-    #define ROCKETNET_VERSION_FULL                         "v1.6.0"
+    #define ROCKETNET_VERSION_FULL                         "v1.7.0"
 
     /// The major component of the SDK version.
 
@@ -77,7 +77,7 @@
 
     /// The minor component of the SDK version.
 
-    #define ROCKETNET_VERSION_MINOR                        6
+    #define ROCKETNET_VERSION_MINOR                        7
 
     /// The patch component of the SDK version.
 
@@ -196,6 +196,14 @@
 /// connection request stays inside a 576-byte MTU.
 
 #define ROCKETNET_CONNECT_TOKEN_USER_DATA_BYTES            64
+
+/// Maximum outstanding event descriptors in low bandwidth mode.
+
+#define ROCKETNET_LOW_BANDWIDTH_EVENTS                     4
+
+/// Maximum payload bytes per event in low bandwidth mode.
+
+#define ROCKETNET_LOW_BANDWIDTH_EVENT_BYTES                64
 
 /// Packet-filter bytes in each config.
 
@@ -1637,7 +1645,7 @@ ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_loopback_hub_destroy( struct 
 
 /// Initialize each config with its default_config function, then set the
 /// fields the game needs. Environment values override config values. Every
-/// field except callbacks, loopback_hub, the server config's reserved_0 and
+/// field except callbacks, loopback_hub, reserved fields and
 /// config_bytes names its environment variable.
 /// Overrides are logged with the displaced value. Invalid values refuse
 /// create. Values are not clamped. Empty variables are ignored and logged.
@@ -1923,6 +1931,14 @@ struct rocketnet_client_config_t
     /// Set by ROCKETNET_CLIENT_LINK_MTUS with the list. Default is 1.
 
     int num_link_mtus;
+
+    /// Preserve the previous config's trailing padding. Leave zero.
+    int reserved_0;
+
+    /// ROCKETNET_CLIENT_LOW_BANDWIDTH defaults to 0. Set to 1 for
+    /// small reliable ordered events on channel zero. Enable on
+    /// both endpoints. Applies to every connection for this client.
+    int low_bandwidth;
 };
 
 /// The server config starts without a server key or protocol id. Supply both
@@ -2397,6 +2413,16 @@ struct rocketnet_server_config_t
 
     int payload_ring_packets;
 #endif // #if ROCKETNET_FIXED_POINT
+
+#if ROCKETNET_FIXED_POINT
+    /// Preserve the previous config's trailing padding. Leave zero.
+    int reserved_1;
+#endif // #if ROCKETNET_FIXED_POINT
+
+    /// ROCKETNET_SERVER_LOW_BANDWIDTH defaults to 0. Set to 1 for
+    /// small reliable ordered events on channel zero. Enable on
+    /// both endpoints. Applies to every connection for this server.
+    int low_bandwidth;
 };
 
 /// Messages

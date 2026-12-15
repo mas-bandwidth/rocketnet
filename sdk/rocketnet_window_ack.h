@@ -97,6 +97,7 @@ struct rn_window_ack_t
     rocketnet_time_t last_ack;               // the last update that acknowledged any message packet
     rocketnet_time_t silence_end;            // the last ack after RN_PROBE_SECONDS owed none came (m9.2 RTT filter)
     uint8_t has_last_ack;
+    bool low_bandwidth;                     // reset with the connection
 
     rocketnet_time_t srtt;                   // 5% smoothed RTT
     rocketnet_time_t rttvar;                 // deviation estimate
@@ -173,7 +174,22 @@ static inline rocketnet_time_t rn_window_ack_compute_resend_delay( rocketnet_tim
 // A single-packet record waits for its adaptive resend delay on every resend.
 static inline rocketnet_time_t rn_window_ack_resend_delay( const rn_window_ack_t * ack )
 {
-    return ack->resend_delay;
+    if ( !ack->low_bandwidth )
+    {
+        return ack->resend_delay;
+    }
+
+    // Start at 10 Hz. Once measured, respect a longer adaptive delay.
+    // The configured interval bounds still apply, including a fixed interval.
+    const rocketnet_time_t target = ROCKETNET_TIME_MS( 100 );
+    const rocketnet_time_t retry = ack->has_rtt && ack->resend_delay > target ? ack->resend_delay : target;
+    const rocketnet_time_t delay = retry < ack->resend_delay_min ? ack->resend_delay_min : ( retry > ack->resend_delay_max ? ack->resend_delay_max : retry );
+    // Two tick timestamps can fall just short of the nominal boundary.
+#if ROCKETNET_FIXED_POINT
+    return delay - 1;
+#else // #if ROCKETNET_FIXED_POINT
+    return delay - 1.0e-9;
+#endif // #if ROCKETNET_FIXED_POINT
 }
 
 // The resend delay of a chunk of a block uses the same adaptive resend delay,

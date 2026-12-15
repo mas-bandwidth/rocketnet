@@ -267,7 +267,7 @@ static void test_sized_config_accepts_every_known_size()
 // the caller's prefix.
 static void test_sized_config_message_revision_1_reads_budget_defaults()
 {
-    check( ROCKETNET_MESSAGE_CONFIG_BYTES_1 + 2 * sizeof( int ) == sizeof( struct rocketnet_message_config_t ) );
+    check( ROCKETNET_MESSAGE_CONFIG_BYTES_1 + 2 * sizeof( int ) == ROCKETNET_MESSAGE_CONFIG_BYTES_2 );
 
     struct rocketnet_message_config_t defaults;
     rocketnet_message_default_config( &defaults );
@@ -285,6 +285,7 @@ static void test_sized_config_message_revision_1_reads_budget_defaults()
     check( read.reliable_message_timeout_ms == 5000 );
     check( read.client_send_kbps == 1000 );
     check( read.server_send_kbps == 10000 );
+    check( read.low_bandwidth == 0 );
 }
 
 static void test_sized_config_refuses_unknown_size()
@@ -893,7 +894,7 @@ static void test_public_server_disconnect_allowance_revision_and_copy()
     check( defaults.disconnect_packets_per_update == ROCKETNET_DEFAULT_SERVER_DISCONNECT_PACKETS_PER_UPDATE );
     check( defaults.handshakes_per_update == ROCKETNET_DEFAULT_SERVER_HANDSHAKES_PER_UPDATE );
     check( ROCKETNET_SERVER_CONFIG_BYTES_1 < ROCKETNET_SERVER_CONFIG_BYTES_2 );
-    check( ROCKETNET_SERVER_CONFIG_BYTES_2 < ROCKETNET_SERVER_CONFIG_BYTES_3 && ROCKETNET_SERVER_CONFIG_BYTES_3 < ROCKETNET_SERVER_CONFIG_BYTES_4 && ROCKETNET_SERVER_CONFIG_BYTES_4 < ROCKETNET_SERVER_CONFIG_BYTES_5 && ROCKETNET_SERVER_CONFIG_BYTES_5 < ROCKETNET_SERVER_CONFIG_BYTES_6 && ROCKETNET_SERVER_CONFIG_BYTES_6 < ROCKETNET_SERVER_CONFIG_BYTES_7 && ROCKETNET_SERVER_CONFIG_BYTES_7 < ROCKETNET_SERVER_CONFIG_BYTES_8 && ROCKETNET_SERVER_CONFIG_BYTES_8 < ROCKETNET_SERVER_CONFIG_BYTES_9 && ROCKETNET_SERVER_CONFIG_BYTES_9 == sizeof( defaults ) );
+    check( ROCKETNET_SERVER_CONFIG_BYTES_2 < ROCKETNET_SERVER_CONFIG_BYTES_3 && ROCKETNET_SERVER_CONFIG_BYTES_3 < ROCKETNET_SERVER_CONFIG_BYTES_4 && ROCKETNET_SERVER_CONFIG_BYTES_4 < ROCKETNET_SERVER_CONFIG_BYTES_5 && ROCKETNET_SERVER_CONFIG_BYTES_5 < ROCKETNET_SERVER_CONFIG_BYTES_6 && ROCKETNET_SERVER_CONFIG_BYTES_6 < ROCKETNET_SERVER_CONFIG_BYTES_7 && ROCKETNET_SERVER_CONFIG_BYTES_7 < ROCKETNET_SERVER_CONFIG_BYTES_8 && ROCKETNET_SERVER_CONFIG_BYTES_8 < ROCKETNET_SERVER_CONFIG_BYTES_9 && ROCKETNET_SERVER_CONFIG_BYTES_9 < ROCKETNET_SERVER_CONFIG_BYTES_11 && ROCKETNET_SERVER_CONFIG_BYTES_11 == sizeof( defaults ) );
 
     struct rocketnet_server_config_t old_caller;
     memset( &old_caller, 0xCD, sizeof( old_caller ) );
@@ -982,6 +983,32 @@ static void test_public_config_short_transport_name_is_copied_whole()
 }
 #endif // #if ROCKETNET_DEV
 
+// The v1.6.0 prefix ends before low_bandwidth. Poison the tail so a read
+// fails validation and check that default initialization leaves it alone.
+static void test_public_config_bytes_before_low_bandwidth()
+{
+    rocketnet_client_config_t client = {};
+    client.config_bytes = ROCKETNET_CLIENT_CONFIG_BYTES_5;
+    client.low_bandwidth = -1;
+    check( rocketnet_client_default_config_internal( &client ) == ROCKETNET_STATUS_OK );
+    check( client.low_bandwidth == -1 );
+    sized_config_client_filter( &client );
+    check( rocketnet_client_required_memory( &client ) > 0 );
+
+    rocketnet_server_config_t server = {};
+#if ROCKETNET_FIXED_POINT
+    server.config_bytes = ROCKETNET_SERVER_CONFIG_BYTES_10;
+#else // #if ROCKETNET_FIXED_POINT
+    server.config_bytes = ROCKETNET_SERVER_CONFIG_BYTES_9;
+#endif // #if ROCKETNET_FIXED_POINT
+    server.low_bandwidth = -1;
+    check( rocketnet_server_default_config_internal( &server ) == ROCKETNET_STATUS_OK );
+    check( server.low_bandwidth == -1 );
+    sized_config_test_keys( &server );
+    server.max_clients = 1;
+    check( rocketnet_server_required_memory( &server ) > 0 );
+}
+
 static void test_public_config_bytes_newer_larger_ignores_the_tail()
 {
     struct sized_config_newer_client_t newer_client;
@@ -1055,9 +1082,7 @@ static void test_public_config_bytes_newer_larger_ignores_the_tail()
     check( status == ROCKETNET_STATUS_CONFIG_OUT_OF_RANGE );
 }
 
-// The public client config has five revisions and the server config nine
-// (ROCKETNET_CLIENT_CONFIG_BYTES_1 .. _5 and ROCKETNET_SERVER_CONFIG_BYTES_1
-// .. _9 in sdk/rocketnet_layers.h; docs/ABI-EVOLUTION.md section 4):
+// Public sized configs (sdk/rocketnet_layers.h and docs/ABI-EVOLUTION.md)
 // the plain default fills every current field, and the plain create reads
 // every field in the caller's declared revision. The network simulator is a
 // call, not a field. Every case runs in memory: the loopback transport, step
@@ -1281,6 +1306,7 @@ REGISTER_UNIT_TEST( test_sized_config_client_create_checks_the_config );
 REGISTER_UNIT_TEST( test_sized_config_server_create_checks_the_config );
 REGISTER_UNIT_TEST( test_public_config_bytes_zeroed_is_refused );
 REGISTER_UNIT_TEST( test_public_config_bytes_older_smaller_reads_the_prefix );
+REGISTER_UNIT_TEST( test_public_config_bytes_before_low_bandwidth );
 REGISTER_UNIT_TEST( test_public_config_bytes_newer_larger_ignores_the_tail );
 #if ROCKETNET_DEV
 REGISTER_UNIT_TEST( test_public_config_short_transport_name_is_copied_whole );

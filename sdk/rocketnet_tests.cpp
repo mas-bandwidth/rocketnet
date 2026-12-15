@@ -12937,6 +12937,8 @@ static const struct rn_test_config_field_t rn_test_client_config_fields[] = {
     RN_TEST_CONFIG_FIELD( rocketnet_client_config_t, token_epoch_unix_seconds ),
     RN_TEST_CONFIG_FIELD( rocketnet_client_config_t, link_mtus ),
     RN_TEST_CONFIG_FIELD( rocketnet_client_config_t, num_link_mtus ),
+    RN_TEST_CONFIG_FIELD( rocketnet_client_config_t, reserved_0 ),
+    RN_TEST_CONFIG_FIELD( rocketnet_client_config_t, low_bandwidth ),
 };
 
 static const struct rn_test_config_field_t rn_test_server_config_fields[] = {
@@ -12986,7 +12988,9 @@ static const struct rn_test_config_field_t rn_test_server_config_fields[] = {
     RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, num_link_mtus ),
 #if ROCKETNET_FIXED_POINT
     RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, payload_ring_packets ),
+    RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, reserved_1 ),
 #endif // #if ROCKETNET_FIXED_POINT
+    RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, low_bandwidth ),
 };
 
 #undef RN_TEST_CONFIG_FIELD
@@ -13070,7 +13074,7 @@ static void rocketnet_test_public_config_fields_have_env( const char * type, con
         offsets[i] = descriptors[i].offset;
         sizes[i] = descriptors[i].size;
 
-        if ( strcmp( name, "config_bytes" ) == 0 || strcmp( name, "state_change_callback" ) == 0 || strcmp( name, "time_callback" ) == 0 || strcmp( name, "loopback_hub" ) == 0 || strcmp( name, "reserved_0" ) == 0 )
+        if ( strcmp( name, "config_bytes" ) == 0 || strcmp( name, "state_change_callback" ) == 0 || strcmp( name, "time_callback" ) == 0 || strcmp( name, "loopback_hub" ) == 0 || strcmp( name, "reserved_0" ) == 0 || strcmp( name, "reserved_1" ) == 0 )
         {
             continue;
         }
@@ -14035,6 +14039,24 @@ void rocketnet_test_handshake_deadline_is_configured()
 
     config.handshake_deadline_seconds = 60;
     rocketnet_check( rocketnet_config_validate( "server", &config, fields, num_fields ) );
+}
+
+static void rocketnet_test_low_bandwidth_timing()
+{
+    rn_window_ack_t ack = {};
+    ack.resend_delay_max = ROCKETNET_TIME_MS( 2000 );
+    ack.resend_delay = ack.resend_delay_max;
+    rocketnet_check( rn_window_ack_resend_delay( &ack ) == ack.resend_delay );
+    ack.low_bandwidth = true;
+    rocketnet_check( rn_window_ack_resend_delay( &ack ) > ROCKETNET_TIME_MS( 99 ) );
+    rocketnet_check( rn_window_ack_resend_delay( &ack ) <= ROCKETNET_TIME_MS( 100 ) );
+    ack.has_rtt = 1;
+    ack.resend_delay = ROCKETNET_TIME_MS( 350 );
+    rocketnet_check( rn_window_ack_resend_delay( &ack ) > ROCKETNET_TIME_MS( 349 ) );
+    rocketnet_check( rn_window_ack_resend_delay( &ack ) <= ack.resend_delay );
+    ack.resend_delay_min = ack.resend_delay_max = ROCKETNET_TIME_MS( 50 );
+    rocketnet_check( rn_window_ack_resend_delay( &ack ) > ROCKETNET_TIME_MS( 49 ) );
+    rocketnet_check( rn_window_ack_resend_delay( &ack ) <= ROCKETNET_TIME_MS( 50 ) );
 }
 
 void rocketnet_test_config_validation()
@@ -16688,6 +16710,7 @@ static const struct rocketnet_unit_test_t rocketnet_unit_tests[] = {
     { "test_config_bytes_exact", rocketnet_test_config_bytes_exact },
 #endif // #if ROCKETNET_DEV
     { "test_handshake_deadline_is_configured", rocketnet_test_handshake_deadline_is_configured },
+    { "test_low_bandwidth_timing", rocketnet_test_low_bandwidth_timing },
     { "test_config_validation", rocketnet_test_config_validation },
     { "test_transport_order_parse", rocketnet_test_transport_order_parse },
     { "test_portable_server_release_gate", rocketnet_test_portable_server_release_gate },
