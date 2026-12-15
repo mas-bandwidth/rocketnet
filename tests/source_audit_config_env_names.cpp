@@ -618,7 +618,9 @@ static void test_config_env_every_name_read_is_documented()
     check( server_transport_apply.payload_ring_packets == 4096 );
     check( env_names_contains( documented, "ROCKETNET_SERVER_BIND_IPV4_ADDRESS" ) );
     check( env_names_contains( documented, "ROCKETNET_SERVER_BIND_IPV6_ADDRESS" ) );
-    check( documented.size() == ( ROCKETNET_DEV ? 82u : 80u ) );
+    check( documented.size() == ( ROCKETNET_DEV ? 84u : 82u ) );
+    check( env_names_contains( overrides, "ROCKETNET_CLIENT_LOW_BANDWIDTH" ) );
+    check( env_names_contains( overrides, "ROCKETNET_SERVER_LOW_BANDWIDTH" ) );
     check( env_names_contains( documented, "ROCKETNET_SERVER_NUM_XDP_QUEUES" ) );          // retired: read only to warn (rocketnet_config_warn_retired_server_env)
     check( !env_names_contains( documented, "ROCKETNET_SERVER_SERVER_SECRET_KEY" ) );
     check( !env_names_contains( documented, "ROCKETNET_SERVER_PUBLIC_ADDRESS" ) );

@@ -1935,8 +1935,8 @@ struct rocketnet_client_config_t
     /// Preserve the previous config's trailing padding. Leave zero.
     int reserved_0;
 
-    /// Set ROCKETNET_CLIENT_LOW_BANDWIDTH or this field to 1 for
-    /// small reliable ordered events on channel zero. Default 0. Enable on
+    /// ROCKETNET_CLIENT_LOW_BANDWIDTH defaults to 0. Set to 1 for
+    /// small reliable ordered events on channel zero. Enable on
     /// both endpoints. Applies to every connection for this client.
     int low_bandwidth;
 };
@@ -2419,8 +2419,8 @@ struct rocketnet_server_config_t
     int reserved_1;
 #endif // #if ROCKETNET_FIXED_POINT
 
-    /// Set ROCKETNET_SERVER_LOW_BANDWIDTH or this field to 1 for
-    /// small reliable ordered events on channel zero. Default 0. Enable on
+    /// ROCKETNET_SERVER_LOW_BANDWIDTH defaults to 0. Set to 1 for
+    /// small reliable ordered events on channel zero. Enable on
     /// both endpoints. Applies to every connection for this server.
     int low_bandwidth;
 };

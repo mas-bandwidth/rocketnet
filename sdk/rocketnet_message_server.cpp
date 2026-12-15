@@ -1571,7 +1571,7 @@ static int rn_message_send_transport_max( const struct rn_message_object_t * obj
     return unreliable && object->link.max_payload_bytes ? object->link.max_payload_bytes( object->link.transport ) : ROCKETNET_MAX_PACKET_PAYLOAD_BYTES;
 }
 
-// Keep the entire outstanding set small enough for one data packet,
+// Keep the outstanding set small enough to send together,
 // even at the minimum link MTU. This is a local allocation bound.
 static bool rn_low_bandwidth_send_allowed( const rn_message_connection_t * connection, int channel, int reliability, int bytes )
 {

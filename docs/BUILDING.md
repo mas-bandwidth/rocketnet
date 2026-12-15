@@ -404,6 +404,7 @@ in both directions against the SDK reads and the public header.
 * Environment: ROCKETNET_CLIENT_MESSAGE_RESEND_DELAY_MIN_MS
 * Environment: ROCKETNET_CLIENT_MESSAGE_RESEND_DELAY_MAX_MS
 * Environment: ROCKETNET_CLIENT_RELIABLE_MESSAGE_TIMEOUT_MS
+* Environment: ROCKETNET_CLIENT_LOW_BANDWIDTH
 * Environment: ROCKETNET_DEV_CLIENT_PACKET_LOSS_PERCENT (development only; a production library ignores it)
 * Environment: ROCKETNET_DEV_CLIENT_LATENCY_MS (development only; a production library ignores it)
 * Environment: ROCKETNET_DEV_CLIENT_JITTER_MS (development only; a production library ignores it)
@@ -449,6 +450,7 @@ in both directions against the SDK reads and the public header.
 * Environment: ROCKETNET_SERVER_MESSAGE_RESEND_DELAY_MIN_MS
 * Environment: ROCKETNET_SERVER_MESSAGE_RESEND_DELAY_MAX_MS
 * Environment: ROCKETNET_SERVER_RELIABLE_MESSAGE_TIMEOUT_MS
+* Environment: ROCKETNET_SERVER_LOW_BANDWIDTH
 * Environment: ROCKETNET_DEV_SERVER_PACKET_LOSS_PERCENT (development only; a production library ignores it)
 * Environment: ROCKETNET_DEV_SERVER_LATENCY_MS (development only; a production library ignores it)
 * Environment: ROCKETNET_DEV_SERVER_JITTER_MS (development only; a production library ignores it)
