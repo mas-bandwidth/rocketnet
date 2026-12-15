@@ -23,7 +23,7 @@ running a client and server in separate processes over UDP.
 | Build, install, or embed the SDK | [Building](docs/BUILDING.md) |
 | Build a browser game and run the Go gateway | [WebAssembly and browser transport](proxy/README.md) |
 | Measure and reduce ACK traffic | [ACK confirmation and statistics](docs/ACKS.md) |
-| Send small, infrequent game events | [Low bandwidth mode](docs/RELEASE-NOTES-v1.6.1.md) |
+| Send small, infrequent game events | [Low bandwidth mode](docs/RELEASE-NOTES-v1.7.0.md) |
 | Opt into fixed-point time | [Clock formats](docs/RELEASE-NOTES-v1.5.0.md#choose-one-clock-per-game) |
 | Update, receive, simulate, queue, and send each frame | [Integration guide](docs/USAGE.md#frame-loop) |
 | Understand tokens and key ownership | [Sessions](docs/SESSION.md), [Keys](docs/KEYS.md) |

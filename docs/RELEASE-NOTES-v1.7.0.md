@@ -1,4 +1,4 @@
-# RocketNet v1.6.1
+# RocketNet v1.7.0
 
 Low bandwidth mode reduces idle traffic for games that send small, infrequent
 events. It defaults to off. After initializing the configs and before
