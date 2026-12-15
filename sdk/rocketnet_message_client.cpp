@@ -274,7 +274,9 @@ static struct rocketnet_message_client_t * rn_message_client_create( void * cont
 
     rn_message_link_t link;
     if ( message_config && message_config->low_bandwidth )
+    {
         rocketnet_client_transport_low_bandwidth( transport );
+    }
     rn_message_client_link( &link, transport );
 
 #if ROCKETNET_FIXED_POINT

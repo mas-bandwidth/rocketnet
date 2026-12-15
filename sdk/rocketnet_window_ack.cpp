@@ -1287,7 +1287,9 @@ bool rn_window_ack_probing( const rn_window_ack_t * ack, rocketnet_time_t now )
 {
     // Low bandwidth retries the entire bounded set, even after a long silence.
     if ( ack->low_bandwidth )
+    {
         return false;
+    }
 #if ROCKETNET_FIXED_POINT
     if ( ack->reliable_timeout > 0 || !ack->has_oldest || ack->send->U >= ack->send->next )
 #else // #if ROCKETNET_FIXED_POINT

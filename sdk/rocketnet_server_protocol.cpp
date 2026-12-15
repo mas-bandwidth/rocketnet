@@ -2484,7 +2484,9 @@ static int rocketnet_server_keep_alive_due( const struct rocketnet_server_protoc
                                  ? (int) server->acks->endpoints[client_index].keep_alive_acked
                                  : 0;
     if ( acknowledged && server->low_bandwidth && mapping->control->timeout_seconds >= 5 )
+    {
         return current_time - mapping->last_send_time >= ROCKETNET_TIME_ONE;
+    }
     const rocketnet_time_t last = acknowledged ? mapping->last_send_time : mapping->last_keep_alive_send_time;
 #if ROCKETNET_FIXED_POINT
     return !( current_time - last < ROCKETNET_TIME_ONE / send_rate );     // the interval rounded down to a 2^-32 s unit

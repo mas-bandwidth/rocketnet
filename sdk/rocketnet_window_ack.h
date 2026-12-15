@@ -175,7 +175,9 @@ static inline rocketnet_time_t rn_window_ack_compute_resend_delay( rocketnet_tim
 static inline rocketnet_time_t rn_window_ack_resend_delay( const rn_window_ack_t * ack )
 {
     if ( !ack->low_bandwidth )
+    {
         return ack->resend_delay;
+    }
 
     // An explicitly fixed interval wins. Otherwise retry at 10 Hz.
     const rocketnet_time_t delay = ack->resend_delay_min == ack->resend_delay_max ? ack->resend_delay_min : ROCKETNET_TIME_MS( 100 );

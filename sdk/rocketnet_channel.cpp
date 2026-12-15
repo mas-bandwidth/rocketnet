@@ -1848,7 +1848,7 @@ static bool rn_ordered_walk( rn_ordered_t * ordered, bool chunk, bool on_wire, r
         // one due retry carries the remaining outstanding events with it.
         // A flush with no work still waits for the normal retry deadline.
         const bool carry = ack->low_bandwidth && !chunk &&
-            ( plan->count || ordered->channels.ready_head != RN_DESCRIPTOR_NONE || rn_window_ack_resend_first( ack, false ) != mark );
+                           ( plan->count || ordered->channels.ready_head != RN_DESCRIPTOR_NONE || rn_window_ack_resend_first( ack, false ) != mark );
         if ( on_wire && !carry && !( now >= slot->last_send + delay ) )
         {
             return true;

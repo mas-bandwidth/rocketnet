@@ -1576,7 +1576,9 @@ static int rn_message_send_transport_max( const struct rn_message_object_t * obj
 static bool rn_low_bandwidth_send_allowed( const rn_message_connection_t * connection, int channel, int reliability, int bytes )
 {
     if ( !connection->ordered.ack.low_bandwidth )
+    {
         return true;
+    }
     const rn_region_t * region = connection->region;
     return channel == 0 && reliability == ROCKETNET_RELIABILITY_RELIABLE_ORDERED &&
            bytes > 0 && bytes <= ROCKETNET_LOW_BANDWIDTH_EVENT_BYTES &&
@@ -1611,7 +1613,9 @@ uint8_t * rn_message_object_start( struct rn_message_object_t * object, int inde
 
     rn_message_connection_t * connection = &object->connections[index];
     if ( !rn_low_bandwidth_send_allowed( connection, channel, reliability, bytes ) )
+    {
         return NULL;
+    }
     rn_message_open_t * open = &connection->open;
 
     if ( open->in_place < 0 )
@@ -1868,7 +1872,9 @@ bool rn_message_object_send_room( const struct rn_message_object_t * object, int
 
     const rn_message_connection_t * connection = &object->connections[index];
     if ( !rn_low_bandwidth_send_allowed( connection, channel, reliability, bytes ) )
+    {
         return false;
+    }
     if ( !rn_message_send_connected( object, connection ) || connection->open.pending )
     {
         return false;
@@ -3028,7 +3034,9 @@ static struct rocketnet_message_server_t * rn_message_server_create( void * cont
 
     rn_message_link_t link;
     if ( message_config && message_config->low_bandwidth )
+    {
         rocketnet_server_transport_low_bandwidth( transport );
+    }
     rn_message_server_link( &link, transport );
 
 #if ROCKETNET_FIXED_POINT

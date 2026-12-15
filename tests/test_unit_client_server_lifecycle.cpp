@@ -490,7 +490,9 @@ static void test_low_bandwidth_config()
         lifecycle_world_t world;
         lifecycle_world_create( &world, 2, 2, mode != 0 );
         for ( int i = 0; i < 2; ++i )
+        {
             lifecycle_connect( &world, i, (uint64_t) ( 41 + i ) );
+        }
 
         // Check the setting on every slot and again after reconnecting.
         for ( int i = 0; i < 3; ++i )
@@ -516,12 +518,18 @@ static void test_low_bandwidth_config()
 
         rocketnet_client_t * client = world.clients[0];
         const int slot = rocketnet_client_index( client );
-        for ( int i = 0; i < 250; ++i ) lifecycle_pump( &world );
+        for ( int i = 0; i < 250; ++i )
+        {
+            lifecycle_pump( &world );
+        }
         rocketnet_client_stats_t c0, c1;
         rocketnet_server_client_stats_t s0, s1;
         rocketnet_client_stats( client, &c0 );
         rocketnet_server_client_stats( world.server, slot, &s0 );
-        for ( int i = 0; i < 210; ++i ) lifecycle_pump( &world );
+        for ( int i = 0; i < 210; ++i )
+        {
+            lifecycle_pump( &world );
+        }
         rocketnet_client_stats( client, &c1 );
         rocketnet_server_client_stats( world.server, slot, &s1 );
         if ( mode )
