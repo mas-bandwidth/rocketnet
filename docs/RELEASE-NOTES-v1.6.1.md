@@ -2,12 +2,8 @@
 
 Low bandwidth mode reduces idle traffic for games that send small, infrequent
 events. It defaults to off. After initializing the configs and before
-creating either endpoint, set the same option on both.
-
-```c
-client_config.low_bandwidth = 1;
-server_config.low_bandwidth = 1;
-```
+creating either endpoint, set `client_config.low_bandwidth = 1` and
+`server_config.low_bandwidth = 1`.
 
 The setting covers all connections on that endpoint. The corresponding
 environment variables are `ROCKETNET_CLIENT_LOW_BANDWIDTH` and
