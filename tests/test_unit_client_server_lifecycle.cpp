@@ -128,7 +128,7 @@ struct lifecycle_world_t
     double time;
 };
 
-static void lifecycle_world_create( lifecycle_world_t * world, int max_clients, int num_clients )
+static void lifecycle_world_create( lifecycle_world_t * world, int max_clients, int num_clients, bool low_bandwidth = false )
 {
     memset( world, 0, sizeof( *world ) );
     rocketnet_quiet( 1 );
@@ -138,6 +138,8 @@ static void lifecycle_world_create( lifecycle_world_t * world, int max_clients, 
 
     rocketnet_server_config_t server_config;
     lifecycle_server_config( &server_config, &world->identity, max_clients );
+    check( server_config.low_bandwidth == 0 );
+    server_config.low_bandwidth = low_bandwidth;
     world->server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &server_config, NULL );
     check( world->server != NULL );
     check( rocketnet_server_running( world->server ) == 0 );
@@ -149,6 +151,8 @@ static void lifecycle_world_create( lifecycle_world_t * world, int max_clients, 
     {
         rocketnet_client_config_t client_config;
         lifecycle_client_config( &client_config );
+        check( client_config.low_bandwidth == 0 );
+        client_config.low_bandwidth = low_bandwidth;
         world->clients[i] = rocketnet_client_create( NULL, &client_config, NULL );
         check( world->clients[i] != NULL );
         check( rocketnet_client_state( world->clients[i] ) == ROCKETNET_CLIENT_STATE_DISCONNECTED );
@@ -478,6 +482,65 @@ static void lifecycle_disconnect( lifecycle_world_t * world, int client )
     }
     check( rocketnet_server_client_connected( world->server, index ) == 0 );
 }
+
+static void test_low_bandwidth_config()
+{
+    for ( int mode = 0; mode <= 1; ++mode )
+    {
+        lifecycle_world_t world;
+        lifecycle_world_create( &world, 2, 2, mode != 0 );
+        for ( int i = 0; i < 2; ++i )
+            lifecycle_connect( &world, i, (uint64_t) ( 41 + i ) );
+
+        // Check the setting on every slot and again after reconnecting.
+        for ( int i = 0; i < 3; ++i )
+        {
+            if ( i == 2 )
+            {
+                lifecycle_disconnect( &world, 0 );
+                lifecycle_connect( &world, 0, 43 );
+            }
+            rocketnet_client_t * client = world.clients[i % 2];
+            const int slot = rocketnet_client_index( client );
+            check( ( rocketnet_client_start_message( client, 0, ROCKETNET_RELIABILITY_UNRELIABLE, 1 ) == NULL ) == ( mode != 0 ) );
+            check( ( rocketnet_server_start_message( world.server, (uint64_t) slot, 0, ROCKETNET_RELIABILITY_UNRELIABLE, 1 ) == NULL ) == ( mode != 0 ) );
+            if ( !mode )
+            {
+                rocketnet_client_abort_message( client );
+                rocketnet_server_abort_message( world.server );
+                continue;
+            }
+            check( !rocketnet_client_start_message( client, 0, ROCKETNET_RELIABILITY_RELIABLE_ORDERED, 65 ) );
+            check( !rocketnet_server_start_message( world.server, (uint64_t) slot, 1, ROCKETNET_RELIABILITY_RELIABLE_ORDERED, 1 ) );
+        }
+
+        rocketnet_client_t * client = world.clients[0];
+        const int slot = rocketnet_client_index( client );
+        for ( int i = 0; i < 250; ++i ) lifecycle_pump( &world );
+        rocketnet_client_stats_t c0, c1;
+        rocketnet_server_client_stats_t s0, s1;
+        rocketnet_client_stats( client, &c0 );
+        rocketnet_server_client_stats( world.server, slot, &s0 );
+        for ( int i = 0; i < 210; ++i ) lifecycle_pump( &world );
+        rocketnet_client_stats( client, &c1 );
+        rocketnet_server_client_stats( world.server, slot, &s1 );
+        if ( mode )
+        {
+            check( c1.packets_sent - c0.packets_sent == 2 );
+            check( s1.packets_sent - s0.packets_sent == 2 );
+            const double start = world.time;
+            lifecycle_exchange( &world, 0, 0x61, 4, true );
+            check( world.time - start >= 0.10 && world.time - start < 0.15 );
+        }
+        else
+        {
+            check( c1.packets_sent - c0.packets_sent > 10 );
+            check( s1.packets_sent - s0.packets_sent > 10 );
+        }
+        lifecycle_world_destroy( &world );
+    }
+}
+REGISTER_UNIT_TEST( test_low_bandwidth_config );
 
 // Give both sides a round trip to confirm a block after changing the
 // setting, then measure one payload and one standalone ACK each way.

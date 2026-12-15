@@ -12937,6 +12937,8 @@ static const struct rn_test_config_field_t rn_test_client_config_fields[] = {
     RN_TEST_CONFIG_FIELD( rocketnet_client_config_t, token_epoch_unix_seconds ),
     RN_TEST_CONFIG_FIELD( rocketnet_client_config_t, link_mtus ),
     RN_TEST_CONFIG_FIELD( rocketnet_client_config_t, num_link_mtus ),
+    RN_TEST_CONFIG_FIELD( rocketnet_client_config_t, reserved_0 ),
+    RN_TEST_CONFIG_FIELD( rocketnet_client_config_t, low_bandwidth ),
 };
 
 static const struct rn_test_config_field_t rn_test_server_config_fields[] = {
@@ -12986,7 +12988,9 @@ static const struct rn_test_config_field_t rn_test_server_config_fields[] = {
     RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, num_link_mtus ),
 #if ROCKETNET_FIXED_POINT
     RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, payload_ring_packets ),
+    RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, reserved_1 ),
 #endif // #if ROCKETNET_FIXED_POINT
+    RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, low_bandwidth ),
 };
 
 #undef RN_TEST_CONFIG_FIELD
@@ -13070,7 +13074,7 @@ static void rocketnet_test_public_config_fields_have_env( const char * type, con
         offsets[i] = descriptors[i].offset;
         sizes[i] = descriptors[i].size;
 
-        if ( strcmp( name, "config_bytes" ) == 0 || strcmp( name, "state_change_callback" ) == 0 || strcmp( name, "time_callback" ) == 0 || strcmp( name, "loopback_hub" ) == 0 || strcmp( name, "reserved_0" ) == 0 )
+        if ( strcmp( name, "config_bytes" ) == 0 || strcmp( name, "state_change_callback" ) == 0 || strcmp( name, "time_callback" ) == 0 || strcmp( name, "loopback_hub" ) == 0 || strcmp( name, "reserved_0" ) == 0 || strcmp( name, "reserved_1" ) == 0 )
         {
             continue;
         }

@@ -666,7 +666,8 @@ static int rocketnet_client_write_session_packet( struct rocketnet_client_protoc
 
 static bool rocketnet_client_send_due( const struct rocketnet_client_protocol_t * client, rocketnet_time_t current_time )
 {
-    return current_time - client->last_send_time >= ROCKETNET_TIME_ONE / client->send_rate - ROCKETNET_SEND_INTERVAL_TOLERANCE_SECONDS;
+    const bool idle = client->ack.low_bandwidth && client->state == ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECTED && client->timeout_seconds >= 5;
+    return current_time - client->last_send_time >= ROCKETNET_TIME_ONE / ( idle ? 1 : client->send_rate ) - ROCKETNET_SEND_INTERVAL_TOLERANCE_SECONDS;
 }
 
 // the early send counts only in the two states whose advance arms it

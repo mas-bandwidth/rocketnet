@@ -6621,6 +6621,11 @@ int rocketnet_server_transport_client_max_payload_bytes( struct rocketnet_server
     return packet_bytes > 0 ? rocketnet_link_mtu_payload_bytes( packet_bytes ) : 0;
 }
 
+void rocketnet_server_transport_low_bandwidth( struct rocketnet_server_transport_t * transport )
+{
+    transport->protocol.low_bandwidth = true;
+}
+
 int rocketnet_server_transport_client_packet_bytes( struct rocketnet_server_transport_t * server_transport, int client_index )
 {
     if ( !rocketnet_api_null_guard( server_transport ) )

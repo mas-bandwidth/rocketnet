@@ -80,7 +80,7 @@ uint32_t rocketnet_version( void )
 #define RN_PUBLIC_MESSAGE_FIELDS( X ) \
     X( num_channels ) X( reliable_messages_in_flight ) X( receive_message_buffer_bytes ) X( max_message_bytes ) X( send_message_buffer_bytes ) \
     X( send_queue_messages ) X( packets_in_flight ) X( packets_per_update ) X( unreliable_messages_per_update )      \
-    X( sequenced_messages_held ) X( max_message_receipts ) X( message_resend_delay_initial_ms ) X( message_resend_delay_min_ms ) X( message_resend_delay_max_ms ) X( reliable_message_timeout_ms )
+    X( sequenced_messages_held ) X( max_message_receipts ) X( message_resend_delay_initial_ms ) X( message_resend_delay_min_ms ) X( message_resend_delay_max_ms ) X( reliable_message_timeout_ms ) X( low_bandwidth )
 
 // the send budget fields: one int each, read under the endpoint's env name.
 // 0 is the directional default rate, ROCKETNET_SEND_KBPS_UNLIMITED is no
@@ -802,6 +802,8 @@ static constexpr size_t rn_client_config_field_ends[] = {
     RN_PUBLIC_FIELD_END( rocketnet_client_config_t, token_epoch_unix_seconds ),
     RN_PUBLIC_FIELD_END( rocketnet_client_config_t, num_link_mtus ),
     ROCKETNET_CLIENT_CONFIG_BYTES_5,
+    RN_PUBLIC_FIELD_END( rocketnet_client_config_t, low_bandwidth ),
+    ROCKETNET_CLIENT_CONFIG_BYTES_6,
 };
 static_assert( rn_client_config_field_ends[sizeof( rn_client_config_field_ends ) / sizeof( rn_client_config_field_ends[0] ) - 1] == sizeof( struct rocketnet_client_config_t ), "client config field ends" );
 
@@ -855,6 +857,8 @@ static constexpr size_t rn_server_config_field_ends[] = {
     RN_PUBLIC_FIELD_END( rocketnet_server_config_t, payload_ring_packets ),
     ROCKETNET_SERVER_CONFIG_BYTES_10,
 #endif // #if ROCKETNET_FIXED_POINT
+    RN_PUBLIC_FIELD_END( rocketnet_server_config_t, low_bandwidth ),
+    ROCKETNET_SERVER_CONFIG_BYTES_11,
 };
 static_assert( rn_server_config_field_ends[sizeof( rn_server_config_field_ends ) / sizeof( rn_server_config_field_ends[0] ) - 1] == sizeof( struct rocketnet_server_config_t ), "server config field ends" );
 

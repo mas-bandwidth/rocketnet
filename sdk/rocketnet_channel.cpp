@@ -1844,7 +1844,12 @@ static bool rn_ordered_walk( rn_ordered_t * ordered, bool chunk, bool on_wire, r
 
         // a refused resend is on the wire with a due-now stamp, so the time test passes at once
         const bool unsent = !on_wire;
-        if ( on_wire && !( now >= slot->last_send + delay ) )
+        // A low bandwidth connection sends small events together. A fresh event or
+        // one due retry carries the remaining outstanding events with it.
+        // A flush with no work still waits for the normal retry deadline.
+        const bool carry = ack->low_bandwidth && !chunk &&
+            ( plan->count || ordered->channels.ready_head != RN_DESCRIPTOR_NONE || rn_window_ack_resend_first( ack, false ) != mark );
+        if ( on_wire && !carry && !( now >= slot->last_send + delay ) )
         {
             return true;
         }

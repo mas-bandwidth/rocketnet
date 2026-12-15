@@ -41,6 +41,8 @@ extern "C"
 #define ROCKETNET_SERVER_CONFIG_BYTES_7 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_config_t, num_msgx_transmit_workers ) + sizeof( int ), sizeof( void * ) )
 #define ROCKETNET_SERVER_CONFIG_BYTES_8 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_config_t, portable_reserve_cpu_0 ) + sizeof( int ), sizeof( void * ) )
 #define ROCKETNET_CLIENT_CONFIG_BYTES_5 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_client_config_t, num_link_mtus ) + sizeof( int ), sizeof( void * ) )
+#define ROCKETNET_CLIENT_CONFIG_BYTES_6 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_client_config_t, low_bandwidth ) + sizeof( int ), sizeof( uint64_t ) )
+#define ROCKETNET_SERVER_CONFIG_BYTES_11 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_config_t, low_bandwidth ) + sizeof( int ), sizeof( uint64_t ) )
 #define ROCKETNET_SERVER_CONFIG_BYTES_9 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_config_t, num_link_mtus ) + sizeof( int ), sizeof( void * ) )
 #if ROCKETNET_FIXED_POINT
 #define ROCKETNET_SERVER_CONFIG_BYTES_10 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_config_t, payload_ring_packets ) + sizeof( int ), sizeof( uint64_t ) )
@@ -1748,6 +1750,8 @@ struct rocketnet_message_config_t
     int client_send_kbps;                // client default budget; 0 or lower uncapped; <= ROCKETNET_SEND_BUDGET_MAX_KBPS
     /** @brief Default per-client server send budget in kilobits per second; zero or less is uncapped, positive values may not exceed ROCKETNET_SEND_BUDGET_MAX_KBPS. */
     int server_send_kbps;                // server per-client default budget; 0 or lower uncapped; <= ROCKETNET_SEND_BUDGET_MAX_KBPS
+    /** @brief Sparse ordered events on channel zero, 0 (default) or 1. */
+    int low_bandwidth;
 };
 
 // a NULL config is a counted no-op
@@ -1939,6 +1943,9 @@ void rocketnet_message_client_destroy( struct rocketnet_message_client_t * clien
 // the client's transport, for its stats and state; never its batches. a NULL client is a counted no-op that returns NULL
 struct rocketnet_client_transport_t * rocketnet_message_client_transport( struct rocketnet_message_client_t * client );
 
+// Internal, called once during creation before the first update.
+void rocketnet_client_transport_low_bandwidth( struct rocketnet_client_transport_t * transport );
+
 // ROCKETNET_CLIENT_TRANSPORT_STATE_*. a NULL client is a counted no-op that returns DISCONNECTED
 int rocketnet_message_client_state( struct rocketnet_message_client_t * client );
 
@@ -2077,6 +2084,9 @@ void rocketnet_message_server_destroy( struct rocketnet_message_server_t * serve
 
 // the server's transport, for its port, stats and stop; never its batches. a NULL server is a counted no-op that returns NULL
 struct rocketnet_server_transport_t * rocketnet_message_server_transport( struct rocketnet_message_server_t * server );
+
+// Internal, called once during creation before the first update.
+void rocketnet_server_transport_low_bandwidth( struct rocketnet_server_transport_t * transport );
 
 // ROCKETNET_UPDATE_OK, or ROCKETNET_UPDATE_MESSAGE_NOT_RELEASED. a NULL server is a counted no-op that returns ROCKETNET_UPDATE_OK
 int rocketnet_message_server_update( struct rocketnet_message_server_t * server, rocketnet_time_t time );
