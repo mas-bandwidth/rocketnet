@@ -4257,7 +4257,7 @@ int rocketnet_client_transport_link_mtu( rocketnet_client_transport_t * client_t
 
 void rocketnet_client_transport_low_bandwidth( struct rocketnet_client_transport_t * transport )
 {
-    transport->protocol.ack.low_bandwidth = true;
+    transport->protocol.low_bandwidth = true;
 }
 
 int rocketnet_client_transport_packet_bytes( rocketnet_client_transport_t * client_transport )

@@ -1612,10 +1612,6 @@ uint8_t * rn_message_object_start( struct rn_message_object_t * object, int inde
     channel = rn_message_send_channel( channel, reliability );
 
     rn_message_connection_t * connection = &object->connections[index];
-    if ( !rn_low_bandwidth_send_allowed( connection, channel, reliability, bytes ) )
-    {
-        return NULL;
-    }
     rn_message_open_t * open = &connection->open;
 
     if ( open->in_place < 0 )
@@ -1630,6 +1626,12 @@ uint8_t * rn_message_object_start( struct rn_message_object_t * object, int inde
     if ( !rn_message_send_connected( object, connection ) )
     {
         rn_message_count( object, ROCKETNET_COUNTER_MESSAGE_SEND_NOT_CONNECTED );
+        return NULL;
+    }
+
+    if ( !rn_low_bandwidth_send_allowed( connection, channel, reliability, bytes ) )
+    {
+        rn_message_count( object, ROCKETNET_COUNTER_MESSAGE_SEND_REFUSED );
         return NULL;
     }
 

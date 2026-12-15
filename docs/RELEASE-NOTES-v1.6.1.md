@@ -15,9 +15,10 @@ outstanding events of up to 64 bytes each. The initial CONFIG record can
 occupy one slot. If a start is refused, keep the event and retry later.
 
 Keep calling update and send_packets. A new event goes on the next flush
-with the other unacknowledged events. The sender retries pending events
-every 100 ms. To use a different fixed interval, set all three message
-resend delays to that interval. The usual send budget still applies.
+with the other unacknowledged events. Retries start at 100 ms and slow
+down when the measured round trip warrants it. The configured minimum and
+maximum still apply. To fix the interval, set all three message resend
+delays to that interval. The usual send budget still applies.
 Established connections with a timeout of at least five seconds send idle
 keepalives once a second. ACKs keep their own timing.
 

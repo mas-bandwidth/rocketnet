@@ -336,7 +336,6 @@ struct rocketnet_ack_endpoint_t
     // so a reused slot starts with no claim recorded.
 
     uint8_t keep_alive_acked;
-    uint8_t low_bandwidth;  // client keepalive policy, set at creation
 
     // The running aggregates (sdk/rocketnet_ack.cpp, proofs/tla/RNServerStats.tla).
     // Every counted window is a function of its high-water mark, the same

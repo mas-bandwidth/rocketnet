@@ -179,8 +179,11 @@ static inline rocketnet_time_t rn_window_ack_resend_delay( const rn_window_ack_t
         return ack->resend_delay;
     }
 
-    // An explicitly fixed interval wins. Otherwise retry at 10 Hz.
-    const rocketnet_time_t delay = ack->resend_delay_min == ack->resend_delay_max ? ack->resend_delay_min : ROCKETNET_TIME_MS( 100 );
+    // Start at 10 Hz. Once measured, respect a longer adaptive delay.
+    // The configured interval bounds still apply, including a fixed interval.
+    const rocketnet_time_t target = ROCKETNET_TIME_MS( 100 );
+    const rocketnet_time_t retry = ack->has_rtt && ack->resend_delay > target ? ack->resend_delay : target;
+    const rocketnet_time_t delay = retry < ack->resend_delay_min ? ack->resend_delay_min : ( retry > ack->resend_delay_max ? ack->resend_delay_max : retry );
     // Two tick timestamps can fall just short of the nominal boundary.
 #if ROCKETNET_FIXED_POINT
     return delay - 1;

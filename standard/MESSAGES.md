@@ -3095,6 +3095,22 @@ below 1000, or below `min_resend_attempts` times
 <a id="m9.3"></a>
 ### m9.3. Resend classes and the reliable timeout
 
+**Optional low bandwidth mode.** The following exception to the single-record
+delay and probe rules applies only to a sender configured for low bandwidth.
+There is no negotiation or change to the receiver. The sender admits up to
+four outstanding reliable ordered events on channel zero, each at most 64
+bytes. The initial CONFIG can occupy one slot. When a new event can be
+numbered, a first send is pending or a retry is due, the sender includes the
+other outstanding events in the same flush, subject to the normal send
+budget. A stalled queue alone MUST NOT trigger a retry.
+
+This mode starts with a 100 ms retry interval. After a valid RTT sample,
+use the longer of 100 ms and the adaptive delay. Clamp both the initial and
+measured intervals to the configured minimum and maximum. During a silence
+the sender continues retrying this bounded set together. The default
+RNResendTiming model covers the ordinary schedule only. The remaining
+rules, including timeout and acknowledgement processing, still apply.
+
 A sender MUST keep two resend queues. A single-packet reliable record is in the
 small-record queue; a fragment of a block is in the chunk queue. A number MUST
 be in at most one queue.

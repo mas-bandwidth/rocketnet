@@ -110,7 +110,6 @@ struct rocketnet_server_protocol_t
 #else // #if ROCKETNET_FIXED_POINT
     double send_rate;                                       // keep-alives per second per client, default style: 10
 #endif // #if ROCKETNET_FIXED_POINT
-    bool low_bandwidth;
     uint8_t packet_filter[ROCKETNET_FILTER_VALUE_BYTES];
 
     uint8_t server_key[ROCKETNET_TOKEN_SERVER_KEY_BYTES];          // secret: the key tokens for this server are sealed under (t6.6)
@@ -195,6 +194,7 @@ struct rocketnet_server_protocol_t
     uint64_t payload_sequence;
     int defer_payload_acks;
     bool ack_of_ack;
+    bool low_bandwidth;
 #if ROCKETNET_DEV
     // One protocol call consumes this private development fault. It lets the
     // unit suite make a fixed-size writer return an impossible size after a

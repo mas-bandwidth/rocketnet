@@ -2930,6 +2930,12 @@ index and the client slot count.
    acknowledgement latch, so its own traffic always suppresses its
    keep-alives. A client MUST NOT send a keep-alive in any other state.
 
+An endpoint with low bandwidth mode enabled uses a one-second interval
+for rules 2 and 3 when the connection timeout is at least five seconds.
+Rule 1, the handshake and acknowledgement timers keep their usual rates.
+The setting is local and defaults to off. The ClientConnection and
+ServerConnection timing models cover the default interval.
+
 A client that receives a keep-alive in `sending connection response` MUST
 store the client index and the client slot count and MUST enter `connected`.
 A client that receives a keep-alive in `connected` MUST refresh its idle

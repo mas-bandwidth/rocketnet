@@ -983,6 +983,32 @@ static void test_public_config_short_transport_name_is_copied_whole()
 }
 #endif // #if ROCKETNET_DEV
 
+// The v1.6.0 prefix ends before low_bandwidth. Poison the tail so a read
+// fails validation and check that default initialization leaves it alone.
+static void test_public_config_bytes_before_low_bandwidth()
+{
+    rocketnet_client_config_t client = {};
+    client.config_bytes = ROCKETNET_CLIENT_CONFIG_BYTES_5;
+    client.low_bandwidth = -1;
+    check( rocketnet_client_default_config_internal( &client ) == ROCKETNET_STATUS_OK );
+    check( client.low_bandwidth == -1 );
+    sized_config_client_filter( &client );
+    check( rocketnet_client_required_memory( &client ) > 0 );
+
+    rocketnet_server_config_t server = {};
+#if ROCKETNET_FIXED_POINT
+    server.config_bytes = ROCKETNET_SERVER_CONFIG_BYTES_10;
+#else // #if ROCKETNET_FIXED_POINT
+    server.config_bytes = ROCKETNET_SERVER_CONFIG_BYTES_9;
+#endif // #if ROCKETNET_FIXED_POINT
+    server.low_bandwidth = -1;
+    check( rocketnet_server_default_config_internal( &server ) == ROCKETNET_STATUS_OK );
+    check( server.low_bandwidth == -1 );
+    sized_config_test_keys( &server );
+    server.max_clients = 1;
+    check( rocketnet_server_required_memory( &server ) > 0 );
+}
+
 static void test_public_config_bytes_newer_larger_ignores_the_tail()
 {
     struct sized_config_newer_client_t newer_client;
@@ -1280,6 +1306,7 @@ REGISTER_UNIT_TEST( test_sized_config_client_create_checks_the_config );
 REGISTER_UNIT_TEST( test_sized_config_server_create_checks_the_config );
 REGISTER_UNIT_TEST( test_public_config_bytes_zeroed_is_refused );
 REGISTER_UNIT_TEST( test_public_config_bytes_older_smaller_reads_the_prefix );
+REGISTER_UNIT_TEST( test_public_config_bytes_before_low_bandwidth );
 REGISTER_UNIT_TEST( test_public_config_bytes_newer_larger_ignores_the_tail );
 #if ROCKETNET_DEV
 REGISTER_UNIT_TEST( test_public_config_short_transport_name_is_copied_whole );

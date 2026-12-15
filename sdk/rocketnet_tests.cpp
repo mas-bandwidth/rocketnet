@@ -14041,6 +14041,24 @@ void rocketnet_test_handshake_deadline_is_configured()
     rocketnet_check( rocketnet_config_validate( "server", &config, fields, num_fields ) );
 }
 
+static void rocketnet_test_low_bandwidth_timing()
+{
+    rn_window_ack_t ack = {};
+    ack.resend_delay_max = ROCKETNET_TIME_MS( 2000 );
+    ack.resend_delay = ack.resend_delay_max;
+    rocketnet_check( rn_window_ack_resend_delay( &ack ) == ack.resend_delay );
+    ack.low_bandwidth = true;
+    rocketnet_check( rn_window_ack_resend_delay( &ack ) > ROCKETNET_TIME_MS( 99 ) );
+    rocketnet_check( rn_window_ack_resend_delay( &ack ) <= ROCKETNET_TIME_MS( 100 ) );
+    ack.has_rtt = 1;
+    ack.resend_delay = ROCKETNET_TIME_MS( 350 );
+    rocketnet_check( rn_window_ack_resend_delay( &ack ) > ROCKETNET_TIME_MS( 349 ) );
+    rocketnet_check( rn_window_ack_resend_delay( &ack ) <= ack.resend_delay );
+    ack.resend_delay_min = ack.resend_delay_max = ROCKETNET_TIME_MS( 50 );
+    rocketnet_check( rn_window_ack_resend_delay( &ack ) > ROCKETNET_TIME_MS( 49 ) );
+    rocketnet_check( rn_window_ack_resend_delay( &ack ) <= ROCKETNET_TIME_MS( 50 ) );
+}
+
 void rocketnet_test_config_validation()
 {
     int num_fields = 0;
@@ -16692,6 +16710,7 @@ static const struct rocketnet_unit_test_t rocketnet_unit_tests[] = {
     { "test_config_bytes_exact", rocketnet_test_config_bytes_exact },
 #endif // #if ROCKETNET_DEV
     { "test_handshake_deadline_is_configured", rocketnet_test_handshake_deadline_is_configured },
+    { "test_low_bandwidth_timing", rocketnet_test_low_bandwidth_timing },
     { "test_config_validation", rocketnet_test_config_validation },
     { "test_transport_order_parse", rocketnet_test_transport_order_parse },
     { "test_portable_server_release_gate", rocketnet_test_portable_server_release_gate },
