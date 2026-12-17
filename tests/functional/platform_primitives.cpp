@@ -459,12 +459,12 @@ static void rocketnet_test_ack_endpoint_thread( int rounds, struct rocketnet_ack
     result->acked = 0;
 
     struct rocketnet_ack_endpoint_t * endpoint = (struct rocketnet_ack_endpoint_t *)
-        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) );
+        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     if ( !endpoint )
     {
         return;
     }
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
 
     uint64_t acked[64];
     uint64_t unknown = 0;

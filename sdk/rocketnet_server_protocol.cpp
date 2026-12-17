@@ -1837,7 +1837,10 @@ static int rocketnet_server_process_sealed_packet( struct rocketnet_server_proto
     // packet, and the type data behind it is never examined
 
     struct rocketnet_ack_block_t block;
-    int block_bytes = rocketnet_ack_block_read( &block, opened, opened_bytes, rocketnet_server_protocol_highest_sent_session( server, client_index, mapping ) );
+    const uint64_t highest_sent = rocketnet_server_protocol_highest_sent_session( server, client_index, mapping );
+    const int block_bytes = server->low_bandwidth == ROCKETNET_LOW_BANDWIDTH_COMPACT
+                                ? rn_sparse_ack_read( &block, opened, opened_bytes, highest_sent )
+                                : rocketnet_ack_block_read( &block, opened, opened_bytes, highest_sent );
     if ( block_bytes == 0 )
     {
         rocketnet_spam( "server ignored sealed packet. bad ack block" );
@@ -1902,6 +1905,10 @@ static int rocketnet_server_process_sealed_packet( struct rocketnet_server_proto
         if ( rocketnet_session_elicits_ack( packet_type ) )
         {
             endpoint->ack_debt++;
+            if ( server->acks->maintenance_after )
+            {
+                server->acks->maintenance_after[client_index] = 0;
+            }
         }
     }
 
@@ -2327,7 +2334,7 @@ static int rocketnet_server_write_session_packet( struct rocketnet_server_protoc
     uint64_t complete_through = 0;
     const bool confirm = server->ack_of_ack && server->acks && client_index >= 0;
     int block_bytes = rocketnet_session_ack_block_build( plaintext, packet_bytes, type_data_bytes, &mapping->accepted_session,
-                                                         confirm ? server->acks->endpoints[client_index].confirmed : 0, confirm ? &complete_through : NULL );
+                                                         confirm ? server->acks->endpoints[client_index].confirmed : 0, confirm ? &complete_through : NULL, server->low_bandwidth == ROCKETNET_LOW_BANDWIDTH_COMPACT );
     if ( type_data_bytes > 0 )
     {
         memcpy( plaintext + block_bytes, type_data, (size_t) type_data_bytes );
@@ -2372,6 +2379,10 @@ static int rocketnet_server_write_session_packet( struct rocketnet_server_protoc
                                          &server->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_LOST],
                                          &server->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_OVERFLOW] );
         endpoint->ack_debt = 0;
+        if ( server->acks->maintenance_after )
+        {
+            server->acks->maintenance_after[client_index] = 0;
+        }
     }
 
     mapping->last_send_time = current_time;
@@ -2523,7 +2534,7 @@ int rocketnet_server_protocol_write_keep_alive_if_due( struct rocketnet_server_p
 }
 
 int rocketnet_server_protocol_maintenance_due( const struct rocketnet_server_protocol_t * server,
-                                               int client_index, rocketnet_time_t current_time )
+                                               int client_index, rocketnet_time_t current_time, rocketnet_time_t * next_check )
 {
     rocketnet_assert( server );
 
@@ -2543,8 +2554,20 @@ int rocketnet_server_protocol_maintenance_due( const struct rocketnet_server_pro
     }
 
     const struct rocketnet_encryption_mapping_t * mapping = rocketnet_encryption_map_entry( server->encryption_map, mapping_index );
-    return rocketnet_server_keep_alive_due( server, mapping, client_index, current_time ) ||
-           ( server->acks && server->acks->endpoints[client_index].ack_debt != 0 );
+    if ( rocketnet_server_keep_alive_due( server, mapping, client_index, current_time ) ||
+         ( server->acks && server->acks->endpoints[client_index].ack_debt != 0 ) )
+    {
+        return 1;
+    }
+
+    // Cache only the established sparse clock. Handshakes, short
+    // timeouts and normal traffic continue to use the full preflight.
+    if ( next_check && server->low_bandwidth && server->acks &&
+         server->acks->endpoints[client_index].keep_alive_acked && mapping->control->timeout_seconds >= 5 )
+    {
+        *next_check = mapping->last_send_time + ( ROCKETNET_TIME_ONE - ROCKETNET_SEND_INTERVAL_TOLERANCE_SECONDS );
+    }
+    return 0;
 }
 
 // The fill-phase pair behind the acquire/commit send surface. Any number of
@@ -2620,7 +2643,7 @@ int rocketnet_server_protocol_seal_payload_frame( struct rocketnet_server_protoc
     uint64_t complete_through = 0;
     const bool confirm = server->ack_of_ack && server->acks && client_index >= 0;
     int ack_block_bytes = rocketnet_session_ack_block_build( ack_block, packet_bytes, payload_bytes, &mapping->accepted_session,
-                                                             confirm ? server->acks->endpoints[client_index].confirmed : 0, confirm ? &complete_through : NULL );
+                                                             confirm ? server->acks->endpoints[client_index].confirmed : 0, confirm ? &complete_through : NULL, server->low_bandwidth == ROCKETNET_LOW_BANDWIDTH_COMPACT );
 
     int wire_bytes = rocketnet_write_sealed_payload_in_place( wire_start, server->packet_filter, sequence,
                                                               ack_block, ack_block_bytes,
@@ -2642,6 +2665,14 @@ int rocketnet_server_protocol_seal_payload_frame( struct rocketnet_server_protoc
                                          &server->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_LOST],
                                          &server->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_OVERFLOW] );
         rocketnet_platform_atomic_store_u64( &endpoint->ack_debt, 0 );      // fill-phase threads reset concurrently
+        if ( server->acks->maintenance_after )
+        {
+#if ROCKETNET_FIXED_POINT
+            rocketnet_platform_atomic_store_time( &server->acks->maintenance_after[client_index], 0 );
+#else // #if ROCKETNET_FIXED_POINT
+            rocketnet_platform_atomic_store_double( &server->acks->maintenance_after[client_index], 0 );
+#endif // #if ROCKETNET_FIXED_POINT
+        }
     }
 
 #if ROCKETNET_FIXED_POINT
@@ -2687,7 +2718,7 @@ int rocketnet_server_protocol_write_payload( struct rocketnet_server_protocol_t 
     uint64_t complete_through = 0;
     const bool confirm = server->ack_of_ack && server->acks && client_index >= 0;
     int block_bytes = rocketnet_session_ack_block_build( plaintext, packet_bytes, payload_bytes, &mapping->accepted_session,
-                                                         confirm ? server->acks->endpoints[client_index].confirmed : 0, confirm ? &complete_through : NULL );
+                                                         confirm ? server->acks->endpoints[client_index].confirmed : 0, confirm ? &complete_through : NULL, server->low_bandwidth == ROCKETNET_LOW_BANDWIDTH_COMPACT );
     memcpy( plaintext + block_bytes, payload_data, (size_t) payload_bytes );
 
     // proofs/tla/SessionSendSequence.tla ControlTake and ControlSeal: the
@@ -2718,6 +2749,10 @@ int rocketnet_server_protocol_write_payload( struct rocketnet_server_protocol_t 
                                          &server->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_LOST],
                                          &server->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_OVERFLOW] );
         endpoint->ack_debt = 0;
+        if ( server->acks->maintenance_after )
+        {
+            server->acks->maintenance_after[client_index] = 0;
+        }
     }
 
     rocketnet_spam( "server sent payload to client %d (%d bytes)", client_index, payload_bytes );
@@ -2840,5 +2875,9 @@ void rocketnet_server_protocol_accept_payload( struct rocketnet_server_protocol_
     if ( server->acks )
     {
         server->acks->endpoints[client_index].ack_debt++;
+        if ( server->acks->maintenance_after )
+        {
+            server->acks->maintenance_after[client_index] = 0;
+        }
     }
 }

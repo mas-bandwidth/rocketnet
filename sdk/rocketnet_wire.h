@@ -139,7 +139,7 @@ static inline int rocketnet_wire_header_bytes( int address_type )
 // ROCKETNET_MAX_CLIENTS in rocketnet.h. A client of any build connects to a
 // server of any build; a count or index above it is no slot of any server.
 
-#define ROCKETNET_KEEP_ALIVE_MAX_SLOT_COUNT             32768
+#define ROCKETNET_KEEP_ALIVE_MAX_SLOT_COUNT             262144
 
 // Every handshake packet fits one datagram on the smaller family's budget:
 // 1500 - 40 - 8 = 1452 UDP payload bytes over IPv6 (ROCKETNET_MAX_PACKET_BYTES

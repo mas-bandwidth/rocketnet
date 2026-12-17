@@ -69,7 +69,7 @@
     /// The SDK version as text. Development builds use "dev" and 255 for each
     /// numeric component.
 
-    #define ROCKETNET_VERSION_FULL                         "v1.7.0"
+    #define ROCKETNET_VERSION_FULL                         "v1.7.1"
 
     /// The major component of the SDK version.
 
@@ -81,7 +81,7 @@
 
     /// The patch component of the SDK version.
 
-    #define ROCKETNET_VERSION_PATCH                        0
+    #define ROCKETNET_VERSION_PATCH                        1
 
 #else // !ROCKETNET_DEV
 
@@ -126,7 +126,7 @@
 
 #ifndef ROCKETNET_MAX_CLIENTS
     /// Maximum clients per server: 1000 unless the build defines another value
-    /// from 512 .. 32768 (-DROCKETNET_MAX_CLIENTS=10000, or the CMake option of
+    /// from 512 .. 262144 (-DROCKETNET_MAX_CLIENTS=10000, or the CMake option of
     /// the same name). The limits that serve every client derive from it
     /// (BUILDING.md, "Maximum clients"). Build the library and every file that
     /// includes this header with the same value.
@@ -135,11 +135,17 @@
 
 // The bounds are the transports' fixed geometry: below 512 a server's
 // per-update receive budget is smaller than its largest send ring allows,
-// and above 32768 the io_uring queues cannot serve every client.
+// and only low-bandwidth servers may exceed the regular queue geometry.
 
-#if ROCKETNET_MAX_CLIENTS < 512 || ROCKETNET_MAX_CLIENTS > 32768
-    #error ROCKETNET_MAX_CLIENTS must be between 512 and 32768
-#endif // #if ROCKETNET_MAX_CLIENTS < 512 || ROCKETNET_MAX_CLIENTS > 32768
+/// Maximum client count for a server using regular bandwidth.
+#define ROCKETNET_REGULAR_MAX_CLIENTS 32768
+
+/// Maximum client count in a low bandwidth build on transports supporting the larger layout.
+#define ROCKETNET_LOW_BANDWIDTH_MAX_CLIENTS 262144
+
+#if ROCKETNET_MAX_CLIENTS < 512 || ROCKETNET_MAX_CLIENTS > ROCKETNET_LOW_BANDWIDTH_MAX_CLIENTS
+    #error ROCKETNET_MAX_CLIENTS must be between 512 and 262144
+#endif // #if ROCKETNET_MAX_CLIENTS < 512 || ROCKETNET_MAX_CLIENTS > ROCKETNET_LOW_BANDWIDTH_MAX_CLIENTS
 
 /// A destination ID is a uint64_t client index. This bit is reserved;
 /// rocketnet_server_start_message refuses an ID with it set.
@@ -199,7 +205,13 @@
 
 /// Maximum outstanding event descriptors in low bandwidth mode.
 
-#define ROCKETNET_LOW_BANDWIDTH_EVENTS                     4
+#define ROCKETNET_LOW_BANDWIDTH_EVENTS                     64
+
+/// Default local number of outstanding events per connection.
+#define ROCKETNET_LOW_BANDWIDTH_DEFAULT_OUTSTANDING        32
+
+/// Compact acknowledgments and a 64-packet window. Both endpoints must select this mode.
+#define ROCKETNET_LOW_BANDWIDTH_COMPACT                    2
 
 /// Maximum payload bytes per event in low bandwidth mode.
 
@@ -1935,10 +1947,19 @@ struct rocketnet_client_config_t
     /// Preserve the previous config's trailing padding. Leave zero.
     int reserved_0;
 
-    /// ROCKETNET_CLIENT_LOW_BANDWIDTH defaults to 0. Set to 1 for
-    /// small reliable ordered events on channel zero. Enable on
-    /// both endpoints. Applies to every connection for this client.
+    /// ROCKETNET_CLIENT_LOW_BANDWIDTH defaults to 0 (normal). Set to 1 for
+    /// reliable ordered events on channel zero with the legacy wire format,
+    /// or ROCKETNET_LOW_BANDWIDTH_COMPACT (2) for compact acknowledgments.
+    /// Select the same mode at both ends.
     int low_bandwidth;
+
+    /// Reserved for compatibility with the previous layout. Leave zero.
+    int low_bandwidth_padding;
+
+    /// ROCKETNET_CLIENT_LOW_BANDWIDTH_OUTSTANDING_EVENTS sets the local
+    /// send slots per connection. Default 32, range 1..64. A slot stays occupied
+    /// until acknowledged. Each endpoint may choose a different limit.
+    int low_bandwidth_outstanding_events;
 };
 
 /// The server config starts without a server key or protocol id. Supply both
@@ -1967,7 +1988,8 @@ struct rocketnet_server_config_t
 
     /// ROCKETNET_SERVER_MAX_CLIENTS sets the client limit. Range is 1 ..
     /// ROCKETNET_MAX_CLIENTS. Default is 1000, or ROCKETNET_MAX_CLIENTS when
-    /// that is smaller.
+    /// that is smaller. Above 32768, low_bandwidth must be enabled.
+    /// Loopback hubs remain limited to 32768 clients.
     ///
     /// It also sizes the server socket's receive buffer request to hold one
     /// update's inbound traffic: ceil( max_clients x 1000 kbps x 125 x 2 /
@@ -2419,10 +2441,19 @@ struct rocketnet_server_config_t
     int reserved_1;
 #endif // #if ROCKETNET_FIXED_POINT
 
-    /// ROCKETNET_SERVER_LOW_BANDWIDTH defaults to 0. Set to 1 for
-    /// small reliable ordered events on channel zero. Enable on
-    /// both endpoints. Applies to every connection for this server.
+    /// ROCKETNET_SERVER_LOW_BANDWIDTH defaults to 0 (normal). Set to 1 for
+    /// reliable ordered events on channel zero with the legacy wire format,
+    /// or ROCKETNET_LOW_BANDWIDTH_COMPACT (2) for compact acknowledgments.
+    /// Select the same mode at both ends.
     int low_bandwidth;
+
+    /// Reserved for compatibility with the previous layout. Leave zero.
+    int low_bandwidth_padding;
+
+    /// ROCKETNET_SERVER_LOW_BANDWIDTH_OUTSTANDING_EVENTS sets the local
+    /// send slots per connection. Default 32, range 1..64. A slot stays occupied
+    /// until acknowledged. Each endpoint may choose a different limit.
+    int low_bandwidth_outstanding_events;
 };
 
 /// Messages

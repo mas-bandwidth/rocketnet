@@ -156,6 +156,10 @@ struct rocketnet_client_transport_config_table_t
     struct rocketnet_loopback_hub_t * loopback_hub;
     int link_mtus[ROCKETNET_MAX_LINK_MTUS];
     int num_link_mtus;
+#if UINTPTR_MAX == UINT64_MAX
+    uint32_t revision_3_padding;
+#endif
+    int low_bandwidth;
 };
 
 #undef ROCKETNET_CLIENT_CONFIG_STRUCT_UINT64
@@ -173,6 +177,8 @@ struct rocketnet_server_transport_config_table_t
     uint32_t revision_9_padding;
 #endif
     ROCKETNET_SERVER_TRANSPORT_CONFIG_TABLE_V5( ROCKETNET_CONFIG_STRUCT_INT, ROCKETNET_CONFIG_STRUCT_UINT64, ROCKETNET_CONFIG_STRUCT_BYTES, ROCKETNET_CONFIG_STRUCT_STRING )
+    uint32_t revision_10_padding;
+    int low_bandwidth;
 };
 
 struct rocketnet_message_config_table_t
@@ -192,6 +198,7 @@ struct rocketnet_message_config_table_t
 #define ROCKETNET_CONFIG_LAYOUT_PUBLIC struct rocketnet_client_transport_config_t
 #define ROCKETNET_CONFIG_LAYOUT_TABLE struct rocketnet_client_transport_config_table_t
 ROCKETNET_CLIENT_TRANSPORT_CONFIG_TABLE( ROCKETNET_CONFIG_LAYOUT_INT, ROCKETNET_CONFIG_LAYOUT_UINT64, ROCKETNET_CONFIG_LAYOUT_BYTES, ROCKETNET_CONFIG_LAYOUT_STRING )
+ROCKETNET_CONFIG_LAYOUT_FIELD( low_bandwidth )
 ROCKETNET_CONFIG_LAYOUT_FIELD( state_change_callback )
 ROCKETNET_CONFIG_LAYOUT_FIELD( time_callback )
 ROCKETNET_CONFIG_LAYOUT_FIELD( step_driven )
@@ -208,6 +215,7 @@ static_assert( sizeof( ROCKETNET_CONFIG_LAYOUT_PUBLIC ) == sizeof( ROCKETNET_CON
 #define ROCKETNET_CONFIG_LAYOUT_PUBLIC struct rocketnet_server_transport_config_t
 #define ROCKETNET_CONFIG_LAYOUT_TABLE struct rocketnet_server_transport_config_table_t
 ROCKETNET_SERVER_TRANSPORT_CONFIG_TABLE( ROCKETNET_CONFIG_LAYOUT_INT, ROCKETNET_CONFIG_LAYOUT_UINT64, ROCKETNET_CONFIG_LAYOUT_BYTES, ROCKETNET_CONFIG_LAYOUT_STRING )
+ROCKETNET_CONFIG_LAYOUT_FIELD( low_bandwidth )
 ROCKETNET_CONFIG_LAYOUT_FIELD( loopback_hub )
 ROCKETNET_CONFIG_LAYOUT_FIELD( link_mtus )
 ROCKETNET_CONFIG_LAYOUT_FIELD( num_link_mtus )

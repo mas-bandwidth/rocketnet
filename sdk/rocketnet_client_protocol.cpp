@@ -108,7 +108,7 @@ void rocketnet_client_protocol_zero_state( struct rocketnet_client_protocol_t * 
     typedef rocketnet_client_protocol_t T;
 
     const rocketnet_span_t skip[] = {
-        { offsetof( T, ack ) + offsetof( rocketnet_ack_endpoint_t, sent ), sizeof( rocketnet_ack_endpoint_t ) - offsetof( rocketnet_ack_endpoint_t, sent ) },
+        { offsetof( T, ack ) + offsetof( rocketnet_ack_endpoint_t, sent ), offsetof( T, ack_storage ) + sizeof( rn_full_history_t ) - offsetof( T, ack ) - offsetof( rocketnet_ack_endpoint_t, sent ) },
         { offsetof( T, acked_packet_ids ), sizeof( ( (T *) 0 )->acked_packet_ids ) },
     };
 
@@ -133,7 +133,7 @@ void rocketnet_client_protocol_init( struct rocketnet_client_protocol_t * client
     client->state_first_send_time = -ROCKETNET_TIME_ONE;
     client->link_mtus[0] = ROCKETNET_LINK_MTU_MAX;
     client->num_link_mtus = 1;
-    rocketnet_ack_endpoint_reset( &client->ack );
+    rocketnet_ack_endpoint_reset( &client->ack, &client->ack_storage, client->low_bandwidth );
 }
 
 // proofs/tla/RNPathProbe.tla ClientSendData: after connect, every session
@@ -617,7 +617,7 @@ static int rocketnet_client_write_session_packet( struct rocketnet_client_protoc
     uint64_t complete_through = 0;
     const bool confirm = client->ack_of_ack;
     int block_bytes = rocketnet_session_ack_block_build( plaintext, packet_bytes, type_data_bytes, &client->accepted_session,
-                                                         confirm ? client->ack.confirmed : 0, confirm ? &complete_through : NULL );
+                                                         confirm ? client->ack.confirmed : 0, confirm ? &complete_through : NULL, client->low_bandwidth == ROCKETNET_LOW_BANDWIDTH_COMPACT );
 
     if ( type_data_bytes > 0 )
     {
@@ -1724,7 +1724,10 @@ static int rocketnet_client_open_session( struct rocketnet_client_protocol_t * c
     // malformed block refuses the whole packet
 
     struct rocketnet_ack_block_t block;
-    const int block_bytes = rocketnet_ack_block_read( &block, opened, opened_bytes, rocketnet_client_protocol_highest_sent_session( client ) );
+    const uint64_t highest_sent = rocketnet_client_protocol_highest_sent_session( client );
+    const int block_bytes = client->low_bandwidth == ROCKETNET_LOW_BANDWIDTH_COMPACT
+                                ? rn_sparse_ack_read( &block, opened, opened_bytes, highest_sent )
+                                : rocketnet_ack_block_read( &block, opened, opened_bytes, highest_sent );
     if ( block_bytes == 0 )
     {
         rocketnet_spam( "client ignored session packet. bad ack block" );
@@ -1811,7 +1814,8 @@ static int rocketnet_client_validate_keep_alive( struct rocketnet_client_protoco
     const uint32_t client_index = rocketnet_read_uint32( &p );
     const uint32_t max_clients = rocketnet_read_uint32( &p );
 
-    if ( max_clients > ROCKETNET_KEEP_ALIVE_MAX_SLOT_COUNT || client_index >= max_clients )
+    const uint32_t slot_limit = client->low_bandwidth ? ROCKETNET_KEEP_ALIVE_MAX_SLOT_COUNT : ROCKETNET_REGULAR_MAX_CLIENTS;
+    if ( max_clients > slot_limit || client_index >= max_clients )
     {
         rocketnet_spam( "client rejected keep-alive. invalid index" );
 
@@ -2198,7 +2202,7 @@ int rocketnet_client_protocol_seal_payload_frame( struct rocketnet_client_protoc
     uint64_t complete_through = 0;
     const bool confirm = client->ack_of_ack;
     int ack_block_bytes = rocketnet_session_ack_block_build( ack_block, packet_bytes, payload_bytes, &client->accepted_session,
-                                                             confirm ? client->ack.confirmed : 0, confirm ? &complete_through : NULL );
+                                                             confirm ? client->ack.confirmed : 0, confirm ? &complete_through : NULL, client->low_bandwidth == ROCKETNET_LOW_BANDWIDTH_COMPACT );
 
     int wire_bytes = rocketnet_write_sealed_payload_in_place( wire_start, client->packet_filter, sequence,
                                                               ack_block, ack_block_bytes,
@@ -2253,7 +2257,7 @@ int rocketnet_client_protocol_write_payload( struct rocketnet_client_protocol_t 
     uint64_t complete_through = 0;
     const bool confirm = client->ack_of_ack;
     int block_bytes = rocketnet_session_ack_block_build( plaintext, packet_bytes, payload_bytes, &client->accepted_session,
-                                                         confirm ? client->ack.confirmed : 0, confirm ? &complete_through : NULL );
+                                                         confirm ? client->ack.confirmed : 0, confirm ? &complete_through : NULL, client->low_bandwidth == ROCKETNET_LOW_BANDWIDTH_COMPACT );
     memcpy( plaintext + block_bytes, payload_data, (size_t) payload_bytes );
 
     // proofs/tla/SessionSendSequence.tla ControlTake and ControlSeal: the

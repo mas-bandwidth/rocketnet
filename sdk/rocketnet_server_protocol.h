@@ -194,7 +194,7 @@ struct rocketnet_server_protocol_t
     uint64_t payload_sequence;
     int defer_payload_acks;
     bool ack_of_ack;
-    bool low_bandwidth;
+    uint8_t low_bandwidth;
 #if ROCKETNET_DEV
     // One protocol call consumes this private development fault. It lets the
     // unit suite make a fixed-size writer return an impossible size after a
@@ -393,7 +393,7 @@ int rocketnet_server_protocol_write_keep_alive_if_due( struct rocketnet_server_p
 // standalone ACK writer may need a frame; the writers retain priority and
 // all packet/state changes. Also leaves a missing mapping for the transport's diagnostic.
 int rocketnet_server_protocol_maintenance_due( const struct rocketnet_server_protocol_t * server,
-                                               int client_index, rocketnet_time_t current_time );
+                                               int client_index, rocketnet_time_t current_time, rocketnet_time_t * next_check = nullptr );
 
 // Records the same missing-mapping diagnostic as the protocol writers when
 // the transport cannot look up an address for an internally allowed -1 slot.

@@ -1541,7 +1541,7 @@ WINDOWS_LIFECYCLE_CELL_CASES( rio )
 
 #include "rocketnet_server_iocp.h"
 
-extern void rocketnet_server_iocp_set_create_for_test( rocketnet_server_iocp_t * ( *function )(void *, rocketnet_address_t *, int, int, int, int, int, int *) );
+extern void rocketnet_server_iocp_set_create_for_test( decltype( &rocketnet_server_iocp_create_threads ) function );
 
 // defined in tests/functional/rocketnet_functional_tests.cpp: the suite's log function back
 void rocketnet_functional_restore_log_function();
@@ -1549,10 +1549,10 @@ void rocketnet_functional_restore_log_function();
 #define WINDOWS_AUTO_FALL_CYCLES 50
 
 static rocketnet_server_iocp_t * windows_iocp_fails_at_stage_4( void * context, rocketnet_address_t * bind_address, int workers, int send_threads,
-                                                                int max_clients, int fail_stage, int flags, int * status )
+                                                                int max_clients, int fail_stage, int flags, int * status, bool low_bandwidth )
 {
     (void) fail_stage;
-    return rocketnet_server_iocp_create_threads( context, bind_address, workers, send_threads, max_clients, 4, flags, status );
+    return rocketnet_server_iocp_create_threads( context, bind_address, workers, send_threads, max_clients, 4, flags, status, low_bandwidth );
 }
 
 struct windows_auto_fall_t

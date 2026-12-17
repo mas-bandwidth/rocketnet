@@ -2245,6 +2245,7 @@ static rocketnet_client_transport_t * rocketnet_client_transport_create_impl( vo
 #endif // #if ROCKETNET_FIXED_POINT
 
     client_transport->config = *config;
+    client_transport->protocol.low_bandwidth = (uint8_t) config->low_bandwidth;
     client_transport->time = time;
     client_transport->last_state = client_transport->protocol.state;
 
@@ -4257,7 +4258,11 @@ int rocketnet_client_transport_link_mtu( rocketnet_client_transport_t * client_t
 
 void rocketnet_client_transport_low_bandwidth( struct rocketnet_client_transport_t * transport )
 {
-    transport->protocol.low_bandwidth = true;
+    if ( !transport->protocol.low_bandwidth )
+    {
+        transport->protocol.low_bandwidth = 1;
+    }
+    rocketnet_ack_endpoint_reset( &transport->protocol.ack, &transport->protocol.ack_storage, true );
 }
 
 int rocketnet_client_transport_packet_bytes( rocketnet_client_transport_t * client_transport )

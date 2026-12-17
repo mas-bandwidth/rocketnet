@@ -18,18 +18,17 @@
 static const int PORTABLE_WORKERS = 2; // the TX worker (0) and the RX worker (1), placed on Linux
 #endif // #if defined( __linux__ )
 
-static void * portable_socket_create( void * context, const char * name, rocketnet_address_t * bind, int receive_buffer_bytes, int * status )
+static void * portable_socket_create( void * context, const char * name, rocketnet_address_t * bind, int send_buffer_bytes, int receive_buffer_bytes, int * status )
 {
     // adapters preserve the existing native backend entry points. New backends
     // can define their operations directly in their own implementation file.
-    // A client socket asks for ROCKETNET_SOCKET_RECEIVE_BUFFER_SIZE; a server
-    // socket asks for rocketnet_server_receive_buffer_request at its max_clients.
+    // Both requests are resolved before any socket is opened.
 
     return rocketnet_platform_socket_create_with_pump( context, bind,
 #if ROCKETNET_FIXED_POINT
-                                                       ROCKETNET_PLATFORM_SOCKET_NON_BLOCKING, 0, ROCKETNET_SOCKET_SEND_BUFFER_SIZE,
+                                                       ROCKETNET_PLATFORM_SOCKET_NON_BLOCKING, 0, send_buffer_bytes,
 #else // #if ROCKETNET_FIXED_POINT
-                                                       ROCKETNET_PLATFORM_SOCKET_NON_BLOCKING, 0.0f, ROCKETNET_SOCKET_SEND_BUFFER_SIZE,
+                                                       ROCKETNET_PLATFORM_SOCKET_NON_BLOCKING, 0.0f, send_buffer_bytes,
 #endif // #if ROCKETNET_FIXED_POINT
                                                        receive_buffer_bytes, name, status );
 }
@@ -1016,8 +1015,10 @@ static void * portable_create( void * context, const rocketnet_server_transport_
     // the kernel holds whatever arrives until the next update
 
     const int max_clients = config->transport && config->transport->max_clients > 0 ? config->transport->max_clients : ROCKETNET_DEFAULT_MAX_CLIENTS;
-    const int receive_buffer_bytes = rocketnet_server_transport_receive_buffer_request( "portable", max_clients );
-    server->socket = (rocketnet_platform_socket_t *) portable_socket_create( context, config->name, bind, receive_buffer_bytes, config->status );
+    const bool low_bandwidth = config->transport && config->transport->low_bandwidth != 0;
+    const int receive_buffer_bytes = rocketnet_server_transport_receive_buffer_request( "portable", max_clients, low_bandwidth );
+    const int send_buffer_bytes = rocketnet_server_send_buffer_request( max_clients, low_bandwidth );
+    server->socket = (rocketnet_platform_socket_t *) portable_socket_create( context, config->name, bind, send_buffer_bytes, receive_buffer_bytes, config->status );
     if ( !server->socket )
     {
         portable_server_cleanup( server );
@@ -2392,7 +2393,7 @@ static void * portable_io_client_create( void * context, const rocketnet_client_
         return NULL;
     }
 
-    client->socket = (rocketnet_platform_socket_t *) portable_socket_create( context, config->name, bind, ROCKETNET_SOCKET_RECEIVE_BUFFER_SIZE, config->status );
+    client->socket = (rocketnet_platform_socket_t *) portable_socket_create( context, config->name, bind, rocketnet_client_socket_send_buffer( config ), rocketnet_client_socket_receive_buffer( config ), config->status );
     if ( !client->socket )
     {
         rocketnet_free( context, client );
@@ -2530,7 +2531,7 @@ static const rocketnet_client_transport_io_operations_t portable_client_operatio
 #else // #if defined( ROCKETNET_PLATFORM_HAS_WAKE )
 static void * portable_client_create( void * context, const rocketnet_client_transport_io_config_t * config, rocketnet_address_t * bind )
 {
-    return portable_socket_create( context, config->name, bind, ROCKETNET_SOCKET_RECEIVE_BUFFER_SIZE, config->status );
+    return portable_socket_create( context, config->name, bind, rocketnet_client_socket_send_buffer( config ), rocketnet_client_socket_receive_buffer( config ), config->status );
 }
 
 static void portable_client_send( void * transport, const rocketnet_address_t * to, const uint8_t * data, int bytes )
@@ -2612,7 +2613,7 @@ extern const rocketnet_transport_backend_t rocketnet_msgx_transport = { &portabl
 static void * msgx_create( void * context, const rocketnet_server_transport_io_config_t * config, rocketnet_address_t * bind )
 {
     const int workers = rocketnet_network_threads_count( config->transport->num_msgx_transmit_workers, ROCKETNET_MSGX_DEFAULT_TRANSMIT_WORKERS );
-    return rocketnet_server_msgx_create( context, bind, workers, config->transport->max_clients, config->transport->packet_filter, config->status );
+    return rocketnet_server_msgx_create( context, bind, workers, config->transport->max_clients, config->transport->packet_filter, config->status, config->transport->low_bandwidth != 0 );
 }
 
 static void msgx_destroy( void * transport ) { rocketnet_server_msgx_destroy( (rocketnet_server_msgx_t *) transport ); }
@@ -2694,7 +2695,7 @@ static void * gso_create( void * context, const rocketnet_server_transport_io_co
     const int os_cpus = config->transport->num_os_cpus > 0 ? config->transport->num_os_cpus : 1; // the XDP transport's default
     const int flags = rocketnet_builtin_reserve_cpu_0( "gso", config->transport->gso_reserve_cpu_0, config->transport->num_os_cpus ) ? 0 : ROCKETNET_SERVER_GSO_CPU_0_NOT_RESERVED;
     return rocketnet_server_gso_create_pinned( context, bind, workers, config->transport->max_clients, flags, os_cpus, config->status,
-                                               config->transport->packet_filter );
+                                               config->transport->packet_filter, config->transport->low_bandwidth != 0 );
 }
 
 static void gso_destroy( void * transport ) { rocketnet_server_gso_destroy( (rocketnet_server_gso_t *) transport ); }
@@ -2759,7 +2760,7 @@ static void * io_uring_create( void * context, const rocketnet_server_transport_
     const int os_cpus = config->transport->num_os_cpus > 0 ? config->transport->num_os_cpus : 1; // the XDP transport's default
     const int flags = rocketnet_builtin_reserve_cpu_0( "io_uring", config->transport->io_uring_reserve_cpu_0, config->transport->num_os_cpus ) ? 0 : ROCKETNET_SERVER_URING_CPU_0_NOT_RESERVED;
     return rocketnet_server_uring_create_pinned( context, bind, workers, config->transport->max_clients, flags, os_cpus, config->status,
-                                                 config->transport->packet_filter );
+                                                 config->transport->packet_filter, config->transport->low_bandwidth != 0 );
 }
 
 static void io_uring_destroy( void * transport ) { rocketnet_server_uring_destroy( (rocketnet_server_uring_t *) transport ); }
@@ -2835,7 +2836,7 @@ static void * xdp_create( void * context, const rocketnet_server_transport_io_co
         second = config->transport->second_public_address;
     }
 
-    return rocketnet_server_socket_create( context, config->public_address, config->transport->packet_filter, config->transport->max_clients, queues, cpus, second, config->status );
+    return rocketnet_server_socket_create( context, config->public_address, config->transport->packet_filter, config->transport->max_clients, queues, cpus, second, config->status, config->transport->low_bandwidth != 0 );
 }
 
 static void xdp_stop( void * transport )
@@ -2953,7 +2954,7 @@ extern const rocketnet_transport_backend_t rocketnet_xdp_transport = { &xdp_oper
 #if ROCKETNET_DEV
 // Test seam: a unit test swaps the create iocp_create calls, so it reads the
 // arguments the transport is created with and no socket is opened. NULL restores it.
-typedef rocketnet_server_iocp_t * iocp_create_function_t( void *, rocketnet_address_t *, int, int, int, int, int, int * );
+typedef rocketnet_server_iocp_t * iocp_create_function_t( void *, rocketnet_address_t *, int, int, int, int, int, int *, bool );
 static iocp_create_function_t * iocp_create_function = rocketnet_server_iocp_create_threads;
 
 void rocketnet_server_iocp_set_create_for_test( iocp_create_function_t * function )
@@ -3033,9 +3034,9 @@ static void * iocp_create( void * context, const rocketnet_server_transport_io_c
     const int send_threads = config->transport->num_iocp_send_threads;
 
 #if ROCKETNET_DEV
-    rocketnet_server_iocp_t * iocp = iocp_create_function( context, bind, workers, send_threads, config->transport->max_clients, 0, 0, config->status );
+    rocketnet_server_iocp_t * iocp = iocp_create_function( context, bind, workers, send_threads, config->transport->max_clients, 0, 0, config->status, config->transport->low_bandwidth != 0 );
 #else // #if ROCKETNET_DEV
-    rocketnet_server_iocp_t * iocp = rocketnet_server_iocp_create_threads( context, bind, workers, send_threads, config->transport->max_clients, config->status );
+    rocketnet_server_iocp_t * iocp = rocketnet_server_iocp_create_threads( context, bind, workers, send_threads, config->transport->max_clients, config->status, config->transport->low_bandwidth != 0 );
 #endif // #if ROCKETNET_DEV
 
     // the completion workers refuse what main's stateless rungs would, before
@@ -3158,6 +3159,7 @@ static void * rio_create( void * context, const rocketnet_server_transport_io_co
     rocketnet_server_rio_options_t options;
     options.lanes = rio_lanes( asked, several );
     options.packet_filter = config->transport->packet_filter;
+    options.low_bandwidth = config->transport->low_bandwidth != 0;
 #if ROCKETNET_DEV
     return rocketnet_server_rio_create( context, bind, config->transport->max_clients, 0, config->status, &options );
 #else // #if ROCKETNET_DEV
@@ -3280,14 +3282,14 @@ bool rocketnet_builtin_server_memory_plan( const rocketnet_server_transport_conf
 
         // the shared socket asks for the shared send buffer and the receive
         // request at the client count; each client's connected socket asks for
-        // ROCKETNET_MSGX_CLIENT_SOCKET_BUFFER each way (rocketnet_server_msgx_create
+        // the per-client request each way (rocketnet_server_msgx_create
         // and its table's open). What Darwin grants the shared socket may be
         // less (its halving walk): the estimate is what is asked
         plan.socket_buffers_planned = true;
-        plan.socket_send_buffer_bytes = (uint64_t) ROCKETNET_SOCKET_SEND_BUFFER_SIZE +
-                                        (uint64_t) config->max_clients * (uint64_t) ROCKETNET_MSGX_CLIENT_SOCKET_BUFFER;
-        plan.socket_receive_buffer_bytes = (uint64_t) rocketnet_server_transport_receive_buffer_request( "msgx", config->max_clients ) +
-                                           (uint64_t) config->max_clients * (uint64_t) ROCKETNET_MSGX_CLIENT_SOCKET_BUFFER;
+        plan.socket_send_buffer_bytes = (uint64_t) rocketnet_server_send_buffer_request( config->max_clients, config->low_bandwidth != 0 ) +
+                                        (uint64_t) config->max_clients * (uint64_t) rocketnet_server_msgx_client_buffer( config->low_bandwidth != 0 );
+        plan.socket_receive_buffer_bytes = (uint64_t) rocketnet_server_transport_receive_buffer_request( "msgx", config->max_clients, config->low_bandwidth != 0 ) +
+                                           (uint64_t) config->max_clients * (uint64_t) rocketnet_server_msgx_client_buffer( config->low_bandwidth != 0 );
     }
 #endif // #if defined( __APPLE__ ) && ROCKETNET_PLATFORM == ROCKETNET_PLATFORM_MAC
     else if ( strcmp( transport, "portable" ) == 0 )
@@ -3330,8 +3332,8 @@ bool rocketnet_builtin_server_memory_plan( const rocketnet_server_transport_conf
         {
             return false;
         }
-        plan.transport_io_bytes = rocketnet_server_uring_allocation_bytes( queues, config->max_clients );
-        plan.mapped_ring_bytes = rocketnet_server_uring_mapped_bytes( queues );
+        plan.transport_io_bytes = rocketnet_server_uring_allocation_bytes( queues, config->max_clients, config->low_bandwidth != 0 );
+        plan.mapped_ring_bytes = rocketnet_server_uring_mapped_bytes( queues, config->low_bandwidth != 0 );
         plan.worker_threads = queues; // a worker per queue owns its ring
         plan.sockets = queues;
     }
@@ -3343,8 +3345,8 @@ bool rocketnet_builtin_server_memory_plan( const rocketnet_server_transport_conf
         {
             return false;
         }
-        plan.transport_io_bytes = rocketnet_server_xdp_allocation_bytes( queues, config->max_clients );
-        plan.umem_bytes = rocketnet_xdp_umem_bytes( queues );
+        plan.transport_io_bytes = rocketnet_server_xdp_allocation_bytes( queues, config->max_clients, config->low_bandwidth != 0 );
+        plan.umem_bytes = rocketnet_xdp_umem_bytes( queues, config->low_bandwidth != 0 );
         plan.worker_threads = queues;
         plan.sockets = queues;
     }

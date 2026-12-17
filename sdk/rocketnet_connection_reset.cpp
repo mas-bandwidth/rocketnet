@@ -36,7 +36,7 @@ void rocketnet_client_connection_reset( struct rocketnet_client_protocol_t * cli
     const double send_rate = client->send_rate;
 #endif // #if ROCKETNET_FIXED_POINT
     const bool ack_of_ack = client->ack_of_ack;
-    const bool low_bandwidth = client->low_bandwidth;
+    const uint8_t low_bandwidth = client->low_bandwidth;
     const int defer_payload_acks = client->defer_payload_acks;
     struct rocketnet_counters_t * counters = client->counters;
     const rocketnet_client_publish_keys_t publish_keys = client->publish_keys;
@@ -72,7 +72,7 @@ void rocketnet_client_connection_reset( struct rocketnet_client_protocol_t * cli
     memcpy( client->link_mtus, link_mtus, sizeof( link_mtus ) );
     client->num_link_mtus = num_link_mtus;
 
-    rocketnet_ack_endpoint_reset( &client->ack );
+    rocketnet_ack_endpoint_reset( &client->ack, &client->ack_storage, client->low_bandwidth );
 }
 
 void rocketnet_server_connection_reset( struct rocketnet_server_protocol_t * server, int client_index, int reason )
@@ -160,6 +160,8 @@ static void rocketnet_message_connection_reset( struct rn_message_object_t * obj
     memset( connection->hot->views, 0, connection->region->delivery_entries );
     connection->hot->receive_cursor = 0;
     connection->hot->held = 0;
+    connection->hot->delivered = false;
+    connection->hot->dormant = false;
     connection->hot->connection_id = 0;
     connection->hot->state = RN_MESSAGE_CONNECTION_FREE;
     connection->disconnect_reason = disconnect_reason;

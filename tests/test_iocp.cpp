@@ -3206,8 +3206,8 @@ static void test_windows_transports_sized_by_max_clients()
             (unsigned long long) region_large, (unsigned long long) iocp_small, (unsigned long long) rio_small );
     CHECK( iocp_small > 0 && iocp_small < iocp_large );
     CHECK( rio_small > 0 && rio_small < rio_large && region_large > 0 );
-    CHECK( rocketnet_server_iocp_allocation_bytes( 1, ROCKETNET_MAX_CLIENTS ) >= iocp_large );
-    CHECK( rocketnet_server_iocp_allocation_bytes( 1, 0 ) == 0 && rocketnet_server_iocp_allocation_bytes( 1, ROCKETNET_MAX_CLIENTS + 1 ) == 0 );
+    CHECK( rocketnet_server_iocp_allocation_bytes( 1, ROCKETNET_REGULAR_BUILD_MAX_CLIENTS ) >= iocp_large );
+    CHECK( rocketnet_server_iocp_allocation_bytes( 1, 0 ) == 0 && rocketnet_server_iocp_allocation_bytes( 1, ROCKETNET_REGULAR_BUILD_MAX_CLIENTS + 1 ) == 0 );
     CHECK( rocketnet_server_rio_allocation_bytes( 0 ) == 0 && rocketnet_server_rio_allocation_bytes( ROCKETNET_MAX_CLIENTS + 1 ) == 0 );
     // the send lanes, sized by rate from the configured count: 4 clients is
     // one lane of 2048 (every client slot and the 1024 headroom), 512 is eight
@@ -3238,7 +3238,7 @@ static void test_windows_transports_sized_by_max_clients()
 
     rocketnet_address_t bind = address( "127.0.0.1:0" );
     CHECK( !rocketnet_server_iocp_create( NULL, &bind, 1, 0 ) );
-    CHECK( !rocketnet_server_iocp_create( NULL, &bind, 1, ROCKETNET_MAX_CLIENTS + 1 ) );
+    CHECK( !rocketnet_server_iocp_create( NULL, &bind, 1, ROCKETNET_REGULAR_BUILD_MAX_CLIENTS + 1 ) );
 
     for ( int max_clients : { 4, large_clients } )
     {

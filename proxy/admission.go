@@ -46,8 +46,23 @@ func (g *gateway) register(token []byte, lanes int, now time.Time) bool {
 func (g *gateway) installGrant(ids grantIDs, lanes int, now, expires time.Time) int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for id, v := range g.pending {
-		if !now.Before(v.expires) {
+	// Reclaim in batches. A full table only needs another scan once a
+	// deadline passes. Admission always checks individual deadlines.
+	limit := 4 * cap(g.slots)
+	if !now.Before(g.sweep) || (len(g.pending)+4 > limit && !now.Before(g.earliest)) {
+		g.earliest = time.Time{}
+		for id, v := range g.pending {
+			if !now.Before(v.expires) {
+				delete(g.pending, id)
+			} else if g.earliest.IsZero() || v.expires.Before(g.earliest) {
+				g.earliest = v.expires
+			}
+		}
+		g.sweep = now.Add(time.Second)
+	}
+	// An ID may be reused between sweeps, but only after its own expiry.
+	for _, id := range []string{ids.wt, ids.multi, ids.single, ids.http} {
+		if v, ok := g.pending[id]; ok && !now.Before(v.expires) {
 			delete(g.pending, id)
 		}
 	}
@@ -65,8 +80,11 @@ func (g *gateway) installGrant(ids grantIDs, lanes int, now, expires time.Time) 
 	if lanes == 1 {
 		entries = 3 // the development issuer uses the same ID for both WS choices
 	}
-	if len(g.pending)+entries > 4*maxPlayers {
+	if len(g.pending)+entries > limit {
 		return http.StatusServiceUnavailable
+	}
+	if g.earliest.IsZero() || expires.Before(g.earliest) {
+		g.earliest = expires
 	}
 	add := func(id, kind string, n int) {
 		g.pending[id] = grant{bundle: &ids, expires: expires, kind: kind, count: n, remaining: (uint64(1) << n) - 1}

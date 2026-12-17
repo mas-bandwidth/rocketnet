@@ -25,8 +25,10 @@ ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_10 <= offsetof( struct ro
 #else // #if ROCKETNET_FIXED_POINT
 ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_9 <= offsetof( struct rocketnet_server_config_t, low_bandwidth ), "preserve old server configs" );
 #endif // #if ROCKETNET_FIXED_POINT
-ROCKETNET_STATIC_ASSERT( ROCKETNET_CLIENT_CONFIG_BYTES_6 == sizeof( struct rocketnet_client_config_t ), "current client config size" );
-ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_11 == sizeof( struct rocketnet_server_config_t ), "current server config size" );
+ROCKETNET_STATIC_ASSERT( ROCKETNET_CLIENT_CONFIG_BYTES_6 == offsetof( struct rocketnet_client_config_t, low_bandwidth_outstanding_events ), "preserve previous config prefix" );
+ROCKETNET_STATIC_ASSERT( ROCKETNET_CLIENT_CONFIG_BYTES_7 == sizeof( struct rocketnet_client_config_t ), "current client config size" );
+ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_11 == offsetof( struct rocketnet_server_config_t, low_bandwidth_outstanding_events ), "preserve previous config prefix" );
+ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_12 == sizeof( struct rocketnet_server_config_t ), "current server config size" );
 
 #include <sodium.h>
 #include <inttypes.h>
@@ -38,7 +40,8 @@ ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_CONFIG_BYTES_11 == sizeof( struct rock
 
 static_assert( ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_1 < ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_2, "client transport config revisions must grow" );
 static_assert( ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_2 < ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_3, "client transport config revisions must grow" );
-static_assert( ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_3 == sizeof( struct rocketnet_client_transport_config_t ), "client transport config revision 3 size" );
+static_assert( ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_3 == offsetof( struct rocketnet_client_transport_config_t, low_bandwidth ), "client transport config revision 3 remains a prefix" );
+static_assert( ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_4 == sizeof( struct rocketnet_client_transport_config_t ), "client transport config revision 4 size" );
 static_assert( ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_2 < ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_3, "server transport config revisions must grow" );
 static_assert( ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_3 < ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_4, "server transport config revisions must grow" );
 static_assert( ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_4 < ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_5, "server transport config revisions must grow" );
@@ -48,8 +51,10 @@ static_assert( ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_7 < ROCKETNET_SERVER_TRAN
 static_assert( ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_8 < ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_9, "server transport config revisions must grow" );
 static_assert( ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_9 < ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_10, "server transport config revisions must grow" );
 static_assert( ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_9 == offsetof( struct rocketnet_server_transport_config_t, payload_ring_packets ), "server transport config revision 9 remains a prefix" );
-static_assert( ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_10 == sizeof( struct rocketnet_server_transport_config_t ), "server transport config revision 10 size" );
-static_assert( ROCKETNET_MESSAGE_CONFIG_BYTES_3 == sizeof( struct rocketnet_message_config_t ), "message config revision 3 size" );
+static_assert( ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_10 == offsetof( struct rocketnet_server_transport_config_t, low_bandwidth ), "server transport config revision 10 remains a prefix" );
+static_assert( ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_11 == sizeof( struct rocketnet_server_transport_config_t ), "server transport config revision 11 size" );
+static_assert( ROCKETNET_MESSAGE_CONFIG_BYTES_3 == offsetof( struct rocketnet_message_config_t, low_bandwidth_outstanding_events ), "message config revision 3 remains a prefix" );
+static_assert( ROCKETNET_MESSAGE_CONFIG_BYTES_4 == sizeof( struct rocketnet_message_config_t ), "message config revision 4 size" );
 
 static const size_t rocketnet_client_transport_config_known_bytes[] = { ROCKETNET_CLIENT_TRANSPORT_CONFIG_KNOWN_BYTES };
 static const size_t rocketnet_server_transport_config_known_bytes[] = { ROCKETNET_SERVER_TRANSPORT_CONFIG_KNOWN_BYTES };

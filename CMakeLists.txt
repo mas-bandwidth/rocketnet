@@ -5,10 +5,10 @@ cmake_minimum_required(VERSION 3.20)
 if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum supported macOS version" FORCE)
 endif()
-# CMake's VERSION holds numbers only, so it is the 1.7.0 of v1.7.0;
+# CMake's VERSION holds numbers only, so it is the 1.7.1 of v1.7.1;
 # the release label, prerelease included, is ROCKETNET_VERSION_STRING below,
 # read from sdk/rocketnet.h, and the installed package carries both.
-project(rocketnet VERSION 1.7.0 LANGUAGES C CXX)
+project(rocketnet VERSION 1.7.1 LANGUAGES C CXX)
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/sdk/rocketnet.h" ROCKETNET_VERSION_FULL_LINE
     REGEX "^ *#define ROCKETNET_VERSION_FULL +\"v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?\"$")
 list(LENGTH ROCKETNET_VERSION_FULL_LINE ROCKETNET_VERSION_FULL_COUNT)
@@ -157,12 +157,12 @@ endif()
 # 1000 is the supported default; -DROCKETNET_MAX_CLIENTS=10000 builds a larger
 # server, and every limit that serves all clients derives from it (docs/BUILDING.md,
 # "Maximum clients").
-set(ROCKETNET_MAX_CLIENTS 1000 CACHE STRING "Maximum clients per server (512..32768)")
+set(ROCKETNET_MAX_CLIENTS 1000 CACHE STRING "Maximum clients per server (512..262144, low bandwidth required above 32768)")
 if(NOT ROCKETNET_MAX_CLIENTS MATCHES "^[0-9]+$")
     message(FATAL_ERROR "ROCKETNET_MAX_CLIENTS must be an integer")
 endif()
-if(ROCKETNET_MAX_CLIENTS LESS 512 OR ROCKETNET_MAX_CLIENTS GREATER 32768)
-    message(FATAL_ERROR "ROCKETNET_MAX_CLIENTS must be 512..32768")
+if(ROCKETNET_MAX_CLIENTS LESS 512 OR ROCKETNET_MAX_CLIENTS GREATER 262144)
+    message(FATAL_ERROR "ROCKETNET_MAX_CLIENTS must be 512..262144")
 endif()
 
 set(ROCKETNET_XDP_MEMORY_MIB 8192 CACHE STRING "Maximum XDP queues plus UMEM allocation in MiB")
@@ -1630,8 +1630,8 @@ endif()
 configure_package_config_file(cmake/RocketNetConfig.cmake.in
     "${CMAKE_CURRENT_BINARY_DIR}/RocketNetConfig.cmake"
     INSTALL_DESTINATION ${ROCKETNET_PACKAGE_DIR})
-# find_package compares numbers, so the package version is 1.7.0; the label
-# v1.7.0 rides beside it as RocketNet_VERSION_STRING; the prerelease string
+# find_package compares numbers, so the package version is 1.7.1; the label
+# v1.7.1 rides beside it as RocketNet_VERSION_STRING; the prerelease string
 # is empty for this release (cmake/RocketNetConfig.cmake.in).
 write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/RocketNetConfigVersion.cmake"
     VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)

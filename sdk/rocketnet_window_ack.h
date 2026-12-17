@@ -186,7 +186,7 @@ static inline rocketnet_time_t rn_window_ack_resend_delay( const rn_window_ack_t
     const rocketnet_time_t delay = retry < ack->resend_delay_min ? ack->resend_delay_min : ( retry > ack->resend_delay_max ? ack->resend_delay_max : retry );
     // Two tick timestamps can fall just short of the nominal boundary.
 #if ROCKETNET_FIXED_POINT
-    return delay - 1;
+    return delay - ROCKETNET_TIME_FROM_RAW( 1 );
 #else // #if ROCKETNET_FIXED_POINT
     return delay - 1.0e-9;
 #endif // #if ROCKETNET_FIXED_POINT

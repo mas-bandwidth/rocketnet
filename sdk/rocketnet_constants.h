@@ -13,6 +13,12 @@
 #include "rocketnet_wire.h"
 #include "rocketnet_protocol.h"
 
+// Regular servers, IOCP packet handles and loopback ports retain the smaller limit
+// even in builds that opt into more low-bandwidth slots.
+#define ROCKETNET_REGULAR_BUILD_MAX_CLIENTS ( ROCKETNET_MAX_CLIENTS < ROCKETNET_REGULAR_MAX_CLIENTS ? ROCKETNET_MAX_CLIENTS : ROCKETNET_REGULAR_MAX_CLIENTS )
+ROCKETNET_STATIC_ASSERT( ROCKETNET_KEEP_ALIVE_MAX_SLOT_COUNT == ROCKETNET_LOW_BANDWIDTH_MAX_CLIENTS,
+                         "the largest low-bandwidth build fits a keep-alive" );
+
 // The packet size limits, each asserted against its derivation so a change
 // to the MTU in rocketnet_wire.h is one line and a failed assert names the
 // limit that no longer follows (standard/TRANSPORT.md t8.11). The public
@@ -154,9 +160,7 @@ ROCKETNET_STATIC_ASSERT( (long long) ROCKETNET_XDP_UMEM_FRAMES * ROCKETNET_XDP_F
 // -DROCKETNET_MAX_CLIENTS=10000 build. Each owner allocates its buffers once,
 // at create, and its memory plan counts the same bytes from the same
 // functions. The one exception is the server packet lease table
-// (ROCKETNET_SERVER_PACKET_LEASES below): 131072 64-byte entries, 8 MiB,
-// fixed in every build because it already holds two packets per client up to
-// the 32768 build ceiling.
+// (ROCKETNET_SERVER_PACKET_LEASES below), sized for the build ceiling.
 //
 // The sizing count is the configured max_clients itself, any count from 1 to
 // ROCKETNET_MAX_CLIENTS: there is no player-count floor. A structure whose
@@ -269,12 +273,13 @@ static inline int rocketnet_server_send_staging_packets( int max_clients )
 ROCKETNET_STATIC_ASSERT( ROCKETNET_RECEIVE_PACKETS_PER_CLIENT >= 2 * 4,
                          "receive budget twice send: per-update receive budget holds at least twice the server-wide send staging" );
 
-// The server's packet lease table. Insert refuses past half the table, so
-// one update leases at most 65536 packets: the server-wide send staging rule,
-// two packets for every client, holds at any ROCKETNET_MAX_CLIENTS up to the
-// 32768 bound, so the table is fixed rather than derived.
-
-#define ROCKETNET_SERVER_PACKET_LEASES                                  131072
+// Leases use open addressing at half occupancy. Keep the existing floor
+// and cover the complete staging array in larger low-bandwidth builds.
+#if ROCKETNET_MAX_CLIENTS > ROCKETNET_REGULAR_MAX_CLIENTS
+#define ROCKETNET_SERVER_PACKET_LEASES ( 2 * ROCKETNET_POWER_OF_TWO_AT_LEAST( 2 * ROCKETNET_MAX_CLIENTS ) )
+#else
+#define ROCKETNET_SERVER_PACKET_LEASES 131072
+#endif
 
 ROCKETNET_STATIC_ASSERT( ROCKETNET_SERVER_PACKET_LEASES / 2 >= 2 * ROCKETNET_MAX_CLIENTS,
                          "one update leases at least two packets for every client" );
@@ -356,10 +361,11 @@ ROCKETNET_STATIC_ASSERT( ROCKETNET_FRAME_STRIDE <= ROCKETNET_FRAME_SIZE, "a fram
 // ROCKETNET_IPV4_HEADER_BYTES and ROCKETNET_UDP_HEADER_BYTES live in
 // rocketnet_wire.h, beside the MTU they derive the packet size from
 
+#define ROCKETNET_LOW_BANDWIDTH_SOCKET_BUFFER_SIZE                         65536
 #define ROCKETNET_SOCKET_SEND_BUFFER_SIZE                              1000000
 #define ROCKETNET_SOCKET_RECEIVE_BUFFER_SIZE                           1000000
 
-// A server socket's receive request holds one update's inbound packets at
+// In normal mode a server socket's receive request holds one update's inbound packets at
 // max_clients (rocketnet_server_receive_buffer_bytes, USAGE.md "Receive
 // buffer sizing"): max_clients x the per-client receive rate x the longest
 // update interval x the margin, never below ROCKETNET_SOCKET_RECEIVE_BUFFER_SIZE

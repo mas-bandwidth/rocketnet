@@ -142,6 +142,7 @@ static int32_t rn_message_object_sized_config( const struct rocketnet_message_co
 
     const int reserve_kbps = reserve_unlimited ? 0 : kbps;
     *sized = *config;
+    rn_sparse_limits( sized );
     sized->client_send_kbps = reserve_kbps;
     sized->server_send_kbps = reserve_kbps;
     return kbps;
@@ -1021,6 +1022,10 @@ static rn_message_connection_t * rn_message_admit_tagged( rn_message_object_t * 
         return NULL;
     }
 
+    if ( object->config.low_bandwidth )
+    {
+        object->hot_connections[index].dormant = false;
+    }
     return &object->connections[index];
 }
 
@@ -1126,7 +1131,8 @@ void rn_message_object_update_begin( struct rn_message_object_t * object, rocket
 
     for ( int i = 0; i < object->num_connections; i++ )
     {
-        if ( object->hot_connections[i].state != RN_MESSAGE_CONNECTION_CONNECTED )
+        if ( object->hot_connections[i].state != RN_MESSAGE_CONNECTION_CONNECTED ||
+             ( object->config.low_bandwidth && !object->hot_connections[i].delivered ) )
         {
             continue;                                   // a kicked connection's deliveries were never offered
         }
@@ -1152,9 +1158,14 @@ void rn_message_object_update_begin( struct rn_message_object_t * object, rocket
     }
 
     rn_message_object_close_in_place( object );       // RNOutgoingBuild BeginUpdate: the open builds sealed
-    for ( int i = 0; i < object->num_connections; ++i )
+    // Sparse mode accepts ordered reliable events only. No in-place
+    // unreliable build can be open, even on an aborted start.
+    if ( !object->config.low_bandwidth )
     {
-        rn_message_flush_unreliable( object, i, false );
+        for ( int i = 0; i < object->num_connections; ++i )
+        {
+            rn_message_flush_unreliable( object, i, false );
+        }
     }
 
     bool time_clamped = false;
@@ -1186,6 +1197,16 @@ void rn_message_object_update_begin( struct rn_message_object_t * object, rocket
     {
         rn_message_connection_t * connection = &object->connections[i];
 
+        // A free server slot has no region to expire. A dormant one
+        // finished its previous update with no views, writes or timers.
+        const auto & hot = object->hot_connections[i];
+        if ( object->is_server && object->config.low_bandwidth &&
+             ( hot.state == RN_MESSAGE_CONNECTION_FREE ||
+               ( hot.state == RN_MESSAGE_CONNECTION_CONNECTED && hot.dormant ) ) )
+        {
+            continue;
+        }
+
         // RNChannel EndUpdate: the last update's deliveries expire and their
         // receive descriptors return to the region (RNSlots Release's charge)
 
@@ -1193,6 +1214,10 @@ void rn_message_object_update_begin( struct rn_message_object_t * object, rocket
         memset( connection->hot->views, 0, delivered < connection->region->delivery_entries ? delivered : connection->region->delivery_entries );
         connection->hot->receive_cursor = 0;
         connection->hot->held = 0;
+        if ( object->config.low_bandwidth )
+        {
+            connection->hot->delivered = false;
+        }
 
         // proofs/tla/RNSlots.tla ResetFree: a kicked connection's region is cleared before the transport update can give the slot to another client
 
@@ -1454,7 +1479,8 @@ int rn_message_object_update_end( struct rn_message_object_t * object )
     // are connections to walk; the test names that for the reads below
     for ( int i = 0; object->connections && i < object->num_connections; i++ )
     {
-        if ( object->hot_connections[i].state != RN_MESSAGE_CONNECTION_CONNECTED )
+        if ( object->hot_connections[i].state != RN_MESSAGE_CONNECTION_CONNECTED ||
+             ( object->config.low_bandwidth && object->hot_connections[i].dormant ) )
         {
             continue;
         }
@@ -1499,9 +1525,10 @@ int rn_message_object_update_end( struct rn_message_object_t * object )
     // MessageEnd: exhaustion first, then a wire violation, then a reliable
     // message past its timeout (rn_endpoint_error)
 
-    for ( int i = 0; i < object->num_connections; i++ )
+    for ( int i = 0; object->connections && i < object->num_connections; i++ )
     {
-        if ( object->hot_connections[i].state != RN_MESSAGE_CONNECTION_CONNECTED )
+        if ( object->hot_connections[i].state != RN_MESSAGE_CONNECTION_CONNECTED ||
+             ( object->config.low_bandwidth && object->hot_connections[i].dormant ) )
         {
             continue;
         }
@@ -1514,7 +1541,13 @@ int rn_message_object_update_end( struct rn_message_object_t * object )
         // its transport reports CONNECTED, 11.3)
 
         const int transport_connected = object->is_server || object->link.connection( object->link.transport, i ) != 0;
-        rn_endpoint_config_tick( connection, transport_connected, time );   // RNEndpoint Tick, the CONFIG half
+        rn_endpoint_config_tick( connection, transport_connected, time );
+        // Mirror delivery presence in the spare bytes of the hot
+        // slot. Polling and expiry can now skip untouched cold endpoints.
+        if ( object->config.low_bandwidth )
+        {
+            object->hot_connections[i].delivered = connection->ordered.channels.deliveries != 0;
+        }
 
         const int reason = rn_endpoint_error( connection );
         if ( reason != ROCKETNET_DISCONNECT_REASON_NONE )
@@ -1523,6 +1556,17 @@ int rn_message_object_update_end( struct rn_message_object_t * object )
             // field and both values when the CONFIG was compared
 
             rn_message_object_kick( object, i, reason );
+        }
+        else if ( object->is_server && object->config.low_bandwidth )
+        {
+            // Reliable ordered only. No queued send, resend, receipt,
+            // config wait or delivered view may be suspended. Transport
+            // ACKs, keepalives and disconnects continue independently.
+            const auto & o = connection->ordered;
+            connection->hot->dormant = o.config_received && !connection->send_budget_enabled &&
+                                       !o.channels.deliveries && o.channels.ready_head == RN_DESCRIPTOR_NONE &&
+                                       o.send.U == o.send.next && o.ack.receipt_sweep == o.ack.pkt_tail &&
+                                       o.ack.receipt_head == o.ack.receipt_tail;
         }
     }
 
@@ -1571,8 +1615,8 @@ static int rn_message_send_transport_max( const struct rn_message_object_t * obj
     return unreliable && object->link.max_payload_bytes ? object->link.max_payload_bytes( object->link.transport ) : ROCKETNET_MAX_PACKET_PAYLOAD_BYTES;
 }
 
-// Keep the outstanding set small enough to send together,
-// even at the minimum link MTU. This is a local allocation bound.
+// Limit the outstanding descriptor count independently of packet size.
+// Ordered delivery may spread a burst over several packets.
 static bool rn_low_bandwidth_send_allowed( const rn_message_connection_t * connection, int channel, int reliability, int bytes )
 {
     if ( !connection->ordered.ack.low_bandwidth )
@@ -1582,7 +1626,7 @@ static bool rn_low_bandwidth_send_allowed( const rn_message_connection_t * conne
     const rn_region_t * region = connection->region;
     return channel == 0 && reliability == ROCKETNET_RELIABILITY_RELIABLE_ORDERED &&
            bytes > 0 && bytes <= ROCKETNET_LOW_BANDWIDTH_EVENT_BYTES &&
-           region->queue - region->descriptors_free < ROCKETNET_LOW_BANDWIDTH_EVENTS;
+           region->descriptors_free != 0;
 }
 
 // proofs/tla/RNWriterFinish.tla StartSmall, StartLarge and StartReliable: in place when the update has capacity, otherwise marked as having none.
@@ -1650,6 +1694,10 @@ uint8_t * rn_message_object_start( struct rn_message_object_t * object, int inde
 
     const bool unreliable = reliability == ROCKETNET_RELIABILITY_UNRELIABLE || reliability == ROCKETNET_RELIABILITY_UNRELIABLE_SEQUENCED ||
                             reliability == ROCKETNET_RELIABILITY_UNRELIABLE_WITH_ACK_RECEIPT;
+    if ( object->config.low_bandwidth )
+    {
+        connection->hot->dormant = false;
+    }
     const int transport_max = rn_message_send_transport_max( object, reliability );
     bool frame_refused = false;
     int pending = RN_MESSAGE_OPEN_PENDING;
@@ -2361,13 +2409,21 @@ void rn_message_object_send_packets( struct rn_message_object_t * object )
     rn_message_object_close_in_place( object );
     for ( int i = 0; i < object->num_connections; ++i )
     {
+        if ( object->is_server && object->config.low_bandwidth &&
+             ( object->hot_connections[i].state == RN_MESSAGE_CONNECTION_FREE || object->hot_connections[i].dormant ) )
+        {
+            continue;
+        }
 #if ROCKETNET_DEV
         if ( object->connections[i].unreliable_build.writer.payload && object->connections[i].unreliable_build.writer.records > 0 )
         {
             RN_SEND_PASS_COST( frames_finished );
         }
 #endif // #if ROCKETNET_DEV
-        rn_message_flush_unreliable( object, i, false );
+        if ( !object->config.low_bandwidth )
+        {
+            rn_message_flush_unreliable( object, i, false );
+        }
         rn_endpoint_begin_flush( &object->connections[i] );
     }
 
@@ -2421,7 +2477,8 @@ void rn_message_object_send_packets( struct rn_message_object_t * object )
     {
         const int i = ( start + offset ) % num_connections;
         RN_SEND_PASS_COST( slot_visits );
-        if ( object->hot_connections[i].state != RN_MESSAGE_CONNECTION_CONNECTED )
+        if ( object->hot_connections[i].state != RN_MESSAGE_CONNECTION_CONNECTED ||
+             ( object->config.low_bandwidth && object->hot_connections[i].dormant ) )
         {
             continue;
         }
@@ -2535,6 +2592,10 @@ static const rn_delivery_t * rn_message_object_next( struct rn_message_object_t 
 
     for ( int i = object->receive_connection; i < object->num_connections; i++ )
     {
+        if ( object->config.low_bandwidth && !object->hot_connections[i].delivered )
+        {
+            continue;
+        }
         if ( object->hot_connections[i].state == RN_MESSAGE_CONNECTION_CONNECTED )
         {
             rn_message_connection_t * connection = &object->connections[i];
@@ -2753,6 +2814,10 @@ bool rn_message_object_set_send_kbps( struct rn_message_object_t * object, int i
     if ( index < 0 || index >= object->num_connections )
     {
         return false;
+    }
+    if ( object->config.low_bandwidth )
+    {
+        object->hot_connections[index].dormant = false;
     }
     return rn_endpoint_set_send_kbps( &object->connections[index], kbps, object->time );
 }
@@ -2985,6 +3050,22 @@ static struct rocketnet_message_server_t * rn_message_server_create( void * cont
             resolved = &defaults;
         }
         kbps = resolved->server_send_kbps;
+    }
+
+    // Direct message-layer callers bypass the public config expansion.
+    rocketnet_server_transport_config_t sparse_transport;
+    if ( !resolved_memory_budget && message_config && message_config->low_bandwidth )
+    {
+        if ( transport_config )
+        {
+            sparse_transport = *transport_config;
+        }
+        else
+        {
+            rocketnet_server_transport_default_config( &sparse_transport );
+        }
+        sparse_transport.low_bandwidth = message_config->low_bandwidth;
+        transport_config = &sparse_transport;
     }
 
     // the count the transport will admit: the internal create's transport

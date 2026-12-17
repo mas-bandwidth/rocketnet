@@ -500,7 +500,8 @@ static void * rocketnet_client_iocp_create( void * context, const rocketnet_clie
 #else // #if ROCKETNET_FIXED_POINT
     client->socket = rocketnet_platform_socket_create( context, bind, ROCKETNET_PLATFORM_SOCKET_NON_BLOCKING, 0.0f,
 #endif // #if ROCKETNET_FIXED_POINT
-                                                       ROCKETNET_SOCKET_SEND_BUFFER_SIZE, ROCKETNET_SOCKET_RECEIVE_BUFFER_SIZE, config->status );
+                                                       rocketnet_client_socket_send_buffer( config ), rocketnet_client_socket_receive_buffer( config ),
+                                                       config->status );
     if ( !client->socket )
     {
         client->~rocketnet_client_iocp_io_t();

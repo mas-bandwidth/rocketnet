@@ -90,7 +90,7 @@ typedef void ( *rocketnet_client_retire_keys_t )( void * context );
     X( replay_session, struct rocketnet_replay_protection_t replay_session ) \
     X( accepted_session, struct rocketnet_replay_protection_t accepted_session ) \
     X( ack_of_ack, bool ack_of_ack ) \
-    X( low_bandwidth, bool low_bandwidth ) \
+    X( low_bandwidth, uint8_t low_bandwidth ) \
     X( defer_payload_acks, int defer_payload_acks ) \
     X( handshake_early_send, int handshake_early_send ) \
     X( integrity_failures, uint64_t integrity_failures ) \
@@ -104,6 +104,7 @@ typedef void ( *rocketnet_client_retire_keys_t )( void * context );
     X( rtt_session_sampled, int rtt_session_sampled ) \
     X( received_session_sequence, uint64_t received_session_sequence ) \
     X( ack, struct rocketnet_ack_endpoint_t ack ) \
+    X( ack_storage, alignas( rn_full_history_t ) uint8_t ack_storage[sizeof( rn_full_history_t )] ) \
     X( num_acked, int num_acked ) \
     X( acked_packet_ids, uint64_t acked_packet_ids[ROCKETNET_SENT_PACKET_BUFFER_SIZE] ) \
     X( publish_keys, rocketnet_client_publish_keys_t publish_keys ) \
@@ -158,7 +159,7 @@ typedef void ( *rocketnet_client_retire_keys_t )( void * context );
     X( replay_session, struct rocketnet_replay_protection_t replay_session ) \
     X( accepted_session, struct rocketnet_replay_protection_t accepted_session ) \
     X( ack_of_ack, bool ack_of_ack ) \
-    X( low_bandwidth, bool low_bandwidth ) \
+    X( low_bandwidth, uint8_t low_bandwidth ) \
     X( defer_payload_acks, int defer_payload_acks ) \
     X( handshake_early_send, int handshake_early_send ) \
     X( integrity_failures, uint64_t integrity_failures ) \
@@ -172,6 +173,7 @@ typedef void ( *rocketnet_client_retire_keys_t )( void * context );
     X( rtt_session_sampled, int rtt_session_sampled ) \
     X( received_session_sequence, uint64_t received_session_sequence ) \
     X( ack, struct rocketnet_ack_endpoint_t ack ) \
+    X( ack_storage, alignas( rn_full_history_t ) uint8_t ack_storage[sizeof( rn_full_history_t )] ) \
     X( num_acked, int num_acked ) \
     X( acked_packet_ids, uint64_t acked_packet_ids[ROCKETNET_SENT_PACKET_BUFFER_SIZE] ) \
     X( publish_keys, rocketnet_client_publish_keys_t publish_keys ) \

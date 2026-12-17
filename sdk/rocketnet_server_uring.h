@@ -100,9 +100,15 @@ static inline uint64_t rocketnet_server_uring_ring_mapped_bound( int entries )
 
 #define ROCKETNET_URING_SEND_PACKETS_PER_CLIENT_FRAME                        18
 
-static inline int rocketnet_server_uring_send_slots( int max_clients, int num_queues )
+static inline int rocketnet_server_uring_send_slots( int max_clients, int num_queues, bool sparse = false )
 {
     if ( max_clients < 1 || num_queues < 1 )
+    {
+        return ROCKETNET_URING_SEND_QUEUE_SIZE;
+    }
+    // Sparse writes can retry on the next update. Bound outstanding
+    // work per worker instead of reserving a burst for every idle client.
+    if ( sparse )
     {
         return ROCKETNET_URING_SEND_QUEUE_SIZE;
     }
@@ -155,8 +161,12 @@ ROCKETNET_STATIC_ASSERT( ROCKETNET_URING_MAX_QUEUES <= ROCKETNET_URING_SEND_MAX_
 // update's receives; the process view holds this many, and what one update
 // does not take waits in its queue's bank for the next.
 
-static inline int rocketnet_server_uring_bank_packets( int max_clients )
+static inline int rocketnet_server_uring_bank_packets( int max_clients, bool sparse = false )
 {
+    if ( sparse )
+    {
+        return ROCKETNET_URING_RECEIVE_BANK_FLOOR;
+    }
     const int budget = rocketnet_server_receive_packets_per_update( max_clients );
     return budget > ROCKETNET_URING_RECEIVE_BANK_FLOOR ? budget : ROCKETNET_URING_RECEIVE_BANK_FLOOR;
 }
@@ -196,7 +206,7 @@ bool rocketnet_server_uring_available();
 
 // the bytes create allocates for a queue count, 0 for a count out of range
 
-uint64_t rocketnet_server_uring_allocation_bytes( int queues, int max_clients );
+uint64_t rocketnet_server_uring_allocation_bytes( int queues, int max_clients, bool sparse = false );
 
 // bind_address is read for family and port and written back when the port
 // was zero, the contract of rocketnet_platform_socket_create. an ipv6 bind is
@@ -230,7 +240,7 @@ struct rocketnet_server_uring_t * rocketnet_server_uring_create_flags( void * co
 // num_os_cpus (default 1) reaches this through the builtin driver.
 
 struct rocketnet_server_uring_t * rocketnet_server_uring_create_pinned( void * context, struct rocketnet_address_t * bind_address, int num_queues, int max_clients, int flags, int num_os_cpus,
-                                                                        int * status = NULL, const uint8_t * packet_filter = NULL );
+                                                                        int * status = NULL, const uint8_t * packet_filter = NULL, bool sparse = false );
 
 // the cpu queue's worker pinned itself to: the cpu once it has, ROCKETNET_URING_PIN_NONE
 // when not asked or refused (a warning named the queue and the cpu, and

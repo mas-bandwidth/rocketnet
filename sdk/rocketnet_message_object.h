@@ -20,6 +20,30 @@
 #include "rocketnet_slots.h"
 #include "rocketnet_fill_phase.h"
 
+// Both ordered-event modes can narrow local work. Only compact mode
+// changes the limits compared in the CONFIG exchange with the other endpoint.
+static inline void rn_sparse_limits( rocketnet_message_config_t * message )
+{
+    if ( !message->low_bandwidth )
+    {
+        return;
+    }
+    if ( message->low_bandwidth == ROCKETNET_LOW_BANDWIDTH_COMPACT )
+    {
+        message->num_channels = 1;
+        message->reliable_messages_in_flight = ROCKETNET_LOW_BANDWIDTH_EVENTS;
+        message->packets_in_flight = ROCKETNET_LOW_BANDWIDTH_EVENTS;
+        message->receive_message_buffer_bytes = ROCKETNET_LOW_BANDWIDTH_EVENTS * ROCKETNET_LOW_BANDWIDTH_EVENT_BYTES;
+        message->max_message_bytes = ROCKETNET_MESSAGE_SINGLE_BYTES;
+    }
+    message->unreliable_messages_per_update = 1;
+    message->sequenced_messages_held = 0;
+    if ( message->packets_per_update > 2 )
+    {
+        message->packets_per_update = 2;
+    }
+}
+
 // layers 7 and 8 of the message layer (standard/MESSAGES.md m11), condensed
 // to what the C API in sdk/rocketnet.h needs: the client and the server message
 // objects over the transports. proofs/tla/RNSlots.tla is the spec of the object's
@@ -218,7 +242,9 @@ struct rn_message_link_t
     X( views, uint8_t * views ) \
     X( receive_cursor, uint32_t receive_cursor ) \
     X( held, uint32_t held ) \
-    X( state, int state )
+    X( state, int state ) \
+    X( delivered, bool delivered ) \
+    X( dormant, bool dormant )
 
 struct rn_message_connection_hot_t
 {

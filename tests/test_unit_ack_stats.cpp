@@ -7,7 +7,7 @@
 
 static rocketnet_ack_endpoint_t * stats_endpoint()
 {
-    auto * endpoint = (rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( rocketnet_ack_endpoint_t ) );
+    auto * endpoint = (rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     rocketnet_unit_check( endpoint );
 
     // the rings zeroed and every record marked written: the tests write
@@ -15,10 +15,10 @@ static rocketnet_ack_endpoint_t * stats_endpoint()
     // them, so each starts as the empty record (sequence 0) that a reset's
     // written bits stand for
 
-    memset( (void *) endpoint, 0, sizeof( rocketnet_ack_endpoint_t ) );
-    rocketnet_ack_endpoint_reset( endpoint );
-    memset( endpoint->sent_written, 0xFF, sizeof( endpoint->sent_written ) );
-    memset( endpoint->received_written, 0xFF, sizeof( endpoint->received_written ) );
+    memset( (void *) endpoint, 0, sizeof( rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
+    memset( endpoint->sent_written, 0xFF, sizeof( rn_full_history_t::written ) );
+    memset( endpoint->received_written, 0xFF, sizeof( rn_full_history_t::received_written ) );
 
     return endpoint;
 }
@@ -268,7 +268,7 @@ static void test_ack_stats_jitter_positive_samples()
     stats_update_and_compare_history( endpoint );
     rocketnet_unit_check( fabsf( endpoint->rtt - 20.0f ) < 0.001f );
     rocketnet_unit_check( fabsf( endpoint->jitter - 10.0f ) < 0.001f );
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     stats_update_and_compare_history( endpoint );
     rocketnet_unit_check( endpoint->rtt == 0 && endpoint->jitter == 0 );
     rocketnet_free( NULL, endpoint );
@@ -318,7 +318,7 @@ static void test_ack_stats_loss_excludes_newest_half()
 
     // wrap the ring: an evicted unacked record is not the new held record
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     stats_sent( endpoint, 1 );
     stats_sent( endpoint, 2 * half + 1, 1000.1 );
     stats_ack( endpoint, 2 * half + 1, 1000.2 );
@@ -374,7 +374,7 @@ static void test_ack_stats_client_uses_outbound_history()
     stats_ack( endpoint, 3, 1000.050 );
     rocketnet_client_transport_ack_stats_for_test( endpoint, &stats );
     rocketnet_unit_check( stats.packet_loss == 0 );
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     rocketnet_client_transport_ack_stats_for_test( endpoint, &stats );
     rocketnet_unit_check( stats.rtt == 0 && stats.jitter == 0 && stats.packet_loss == 0 );
     rocketnet_free( NULL, endpoint );
@@ -521,7 +521,7 @@ static void test_ack_stats_client_getter_sparse_jump()
     rocketnet_unit_check( stats.jitter == 0 );
     rocketnet_unit_check( fabsf( stats.packet_loss - 50.0f ) < 0.001f );
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     stats_sent( endpoint, 1 );
     stats_sent( endpoint, 2 * half + 1, 1000.1 );
     stats_ack( endpoint, 2 * half + 1, 1000.2 );
@@ -556,7 +556,7 @@ static void test_ack_stats_client_getter_reconnect()
     rocketnet_client_transport_ack_stats_for_test( endpoint, &stats );
     rocketnet_unit_check( fabsf( stats.packet_loss - 100.0f / 3.0f ) < 0.001f );
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     stats_client_getter_matches_ack_history( endpoint );
     stats_public_matches_ack_history( endpoint, &pub );
     rocketnet_client_transport_ack_stats_for_test( endpoint, &stats );
@@ -617,7 +617,7 @@ static void test_ack_stats_public_getter_reset_new_session()
     stats_public_matches_ack_history( endpoint, &pub );
     rocketnet_unit_check( pub.packet_loss_percent > 0.0 );
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     stats_public_matches_ack_history( endpoint, &pub );
     rocketnet_unit_check( pub.rtt_ms == 0.0 && pub.jitter_ms == 0.0 && pub.packet_loss_percent == 0.0 );
 
@@ -1009,7 +1009,7 @@ static void test_ack_received_stats_blocks_match_scan_edges()
     rocketnet_unit_check( endpoint->stats_received_count == count );
     rocketnet_unit_check( endpoint->stats_received_bytes == bytes );
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     rocketnet_unit_check( stats_received_live_matches_history( endpoint ) );
     rocketnet_unit_check( endpoint->stats_received_count == 0 );
     stats_received_step( endpoint, 17, 31, 4.0 );
@@ -1019,7 +1019,7 @@ static void test_ack_received_stats_blocks_match_scan_edges()
     // crossing the 32-bit boundary must not truncate sequence identity or
     // choose a summary by the low 32 bits alone
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     stats_received_step( endpoint, (uint64_t) UINT32_MAX - N + 1, 33, 1.0 );
     stats_received_step( endpoint, (uint64_t) UINT32_MAX, 34, 2.0 );
     stats_received_step( endpoint, (uint64_t) UINT32_MAX + 1, 35, 3.0 );
@@ -1035,7 +1035,7 @@ static void test_ack_received_stats_blocks_match_scan_edges()
     // first-sequence NaN poisons the reference span; a later NaN is ignored;
     // infinities and negative finite times retain the scan comparisons.
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     stats_received_step( endpoint, 1, 40, nan( "" ) );
     stats_received_step( endpoint, 2, 50, -2.0 );
     rocketnet_unit_check( endpoint->stats_received_count == 2 );
@@ -1043,7 +1043,7 @@ static void test_ack_received_stats_blocks_match_scan_edges()
     rocketnet_unit_check( isnan( endpoint->stats_received_low_time ) );
     rocketnet_unit_check( isnan( endpoint->stats_received_high_time ) );
     rocketnet_unit_check( endpoint->bandwidth_received_kbps == 0.0f );
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     stats_received_step( endpoint, 1, 40, -2.0 );
     stats_received_step( endpoint, 2, 50, nan( "" ) );
     stats_received_step( endpoint, 3, 60, HUGE_VAL );
@@ -1057,7 +1057,7 @@ static void test_ack_received_stats_blocks_match_scan_edges()
     // Session sequences never wrap through zero, but the retained window may
     // end at UINT64_MAX. Exercise the physical ring wrap and full-width tags.
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
 
     const uint64_t base = UINT64_MAX - N + 1;
     const uint64_t sequences[] = { base, base + N / 2 - 1, base + 3, UINT64_MAX };
@@ -1076,7 +1076,7 @@ static void test_ack_received_stats_blocks_match_scan_edges()
     // overlapping jump exercises two partial clear blocks, whole blocks, a
     // point-block rebuild and wrapped query edges in one bounded operation
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     for ( uint64_t sequence = 1; sequence <= N; ++sequence )
     {
         stats_received_step( endpoint, sequence, (int) ( 100 + sequence % 37 ), (double) sequence );
@@ -1089,7 +1089,7 @@ static void test_ack_received_stats_blocks_match_scan_edges()
     // equal-time history, ring wrap, slot aliases and late out-of-order
     // arrivals without calling update_stats first
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     rocketnet_unit_check( rocketnet_ack_endpoint_record_sent( endpoint, 1, 100, 0, 0, 2000.0 ) );
     rocketnet_unit_check( rocketnet_ack_endpoint_record_sent( endpoint, 2, 200, 0, 0, 2000.0 ) );
     stats_ack( endpoint, 1, 2000.0 );
@@ -1106,7 +1106,7 @@ static void test_ack_received_stats_blocks_match_scan_edges()
     // entries; wrap both rings, replace slot 1 with an alias N apart, refuse a
     // stale alias, and check all six fields against independent numbers
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
 
     const uint64_t S = ROCKETNET_SENT_PACKET_BUFFER_SIZE;
     const uint64_t sent_half = S / 2;
@@ -1363,7 +1363,7 @@ static void test_ack_received_stats_random_receives_match_scan()
     {
         if ( step % 20000 == 0 )
         {
-            rocketnet_ack_endpoint_reset( endpoint );
+            rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
         }
 
         const uint64_t highest = endpoint->highest_received_sequence;
@@ -1447,7 +1447,7 @@ static void test_ack_received_stats_reset_forgets_high_cache_base()
     // the slot's next connection reuses the endpoint: a high-water mark whose
     // older half starts at high + 3, the cached base's generation
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     stats_received_step( endpoint, high + N + 2, 100, 1002.0 );
     rocketnet_unit_check( endpoint->stats_received_count == 0 );
     rocketnet_unit_check( endpoint->stats_received_bytes == 0 );
@@ -1479,11 +1479,11 @@ static void test_ack_received_stats_reset_sets_every_cached_piece()
     const int words = 2 + 2 + 8 + 8;
     rocketnet_unit_check( pieces + words <= ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE );
 
-    auto * endpoint = (rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( rocketnet_ack_endpoint_t ) );
+    auto * endpoint = (rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     rocketnet_unit_check( endpoint );
-    memset( (void *) endpoint, 0xA5, sizeof( rocketnet_ack_endpoint_t ) );
+    memset( (void *) endpoint, 0xA5, sizeof( rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
 
     for ( int word = pieces; word < pieces + words; ++word )
     {
@@ -1534,9 +1534,9 @@ static void stats_slide_one_past_ring( rocketnet_ack_endpoint_t * endpoint )
 static void test_ack_stats_sent_low_scan_far_record_not_in_window()
 {
     auto * endpoint = stats_endpoint();
-    memset( endpoint->sent_written, 0, sizeof( endpoint->sent_written ) );
-    memset( endpoint->sent_held, 0, sizeof( endpoint->sent_held ) );
-    memset( endpoint->sent_unacked, 0, sizeof( endpoint->sent_unacked ) );
+    memset( endpoint->sent_written, 0, sizeof( rn_full_history_t::written ) );
+    memset( endpoint->sent_held, 0, sizeof( rn_full_history_t::held ) );
+    memset( endpoint->sent_unacked, 0, sizeof( rn_full_history_t::unacked ) );
 
     const uint64_t ring = ROCKETNET_SENT_PACKET_BUFFER_SIZE;
     const uint64_t highest = ring + 1;
@@ -1553,9 +1553,9 @@ REGISTER_UNIT_TEST( test_ack_stats_sent_low_scan_far_record_not_in_window );
 static void test_ack_stats_sent_low_scan_record_above_old_top()
 {
     auto * endpoint = stats_endpoint();
-    memset( endpoint->sent_written, 0, sizeof( endpoint->sent_written ) );
-    memset( endpoint->sent_held, 0, sizeof( endpoint->sent_held ) );
-    memset( endpoint->sent_unacked, 0, sizeof( endpoint->sent_unacked ) );
+    memset( endpoint->sent_written, 0, sizeof( rn_full_history_t::written ) );
+    memset( endpoint->sent_held, 0, sizeof( rn_full_history_t::held ) );
+    memset( endpoint->sent_unacked, 0, sizeof( rn_full_history_t::unacked ) );
 
     // ring 4096, highest 4096 -> 4097, the only present record at 4096.
     // old_top is ring/2, so 4096 is in (old_top, highest].

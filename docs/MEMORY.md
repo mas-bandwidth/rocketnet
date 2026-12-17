@@ -210,7 +210,7 @@ banks the worker has no free bank, stops reading the socket and waits,
 so the traffic that arrives in that time waits in
 the kernel's receive buffer, and a buffer too small for it drops datagrams
 before the server sees them. The GSO receive worker stops reading the same
-way once its buffer is full. Every UDP server socket therefore asks for:
+way once its buffer is full. In normal mode each shared UDP server socket asks for
 
 ```
 receive buffer bytes = ceil( max_clients x 1000 kbps x 125 x 2 / 10 Hz )
@@ -230,6 +230,22 @@ any number of the clients. Four queues at 1000 clients ask for
 4 x 25,000,000 bytes. The request is an upper
 bound: the kernel charges only for what it holds.
 
+With either low-bandwidth mode, each shared UDP socket instead budgets one
+simultaneous maximum-size packet per configured client, with a factor of
+two for accounting. The receive request is `max_clients × 1500 × 2` bytes
+clamped to [65,536, INT_MAX]. The send request uses the same calculation
+with an upper limit of 262,144 bytes. At 20,000 clients, the receive
+request is 60,000,000 bytes on each queue. The host estimate uses these
+same values. On macOS, each additional connected msgx socket requests
+16 KiB each way instead of 64 KiB. Client endpoints request 64 KiB per
+direction on all built-in socket transports.
+
+Low-bandwidth io_uring keeps full-size datagrams and reduces the number
+of provided buffers and packet slots. XDP has no UDP socket. Its RX and
+TX rings and packet storage use a quarter of the normal capacity, with
+96 MiB of UMEM per queue. The in-process loopback transport has no
+kernel socket buffers. Custom drivers control their own allocations.
+
 The kernel may grant less. Linux clamps the request to `net.core.rmem_max`
 (about 208 KB by default) without an error; macOS and the BSDs refuse a
 request above `kern.ipc.maxsockbuf` and the server walks down by halves. The
@@ -243,7 +259,7 @@ sudo sysctl -w net.core.rmem_max=25000000
 
 The GSO and io_uring transports also ask past the limit themselves. When a queue socket's
 grant is short it asks once more with `SO_RCVBUFFORCE` (and `SO_SNDBUFFORCE`
-for the send buffer, which asks for 1,000,000 bytes), which the kernel takes
+for the send buffer, which asks for 1,000,000 bytes in normal mode), which the kernel takes
 from a process with `CAP_NET_ADMIN` and refuses from any other. The server
 then logs one line per buffer at start with what it asked for, what it got
 and, when the grant is still short, why the force option did not raise it

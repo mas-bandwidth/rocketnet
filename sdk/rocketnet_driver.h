@@ -7,6 +7,7 @@
 
 #include "rocketnet_time.h"
 #include "rocketnet_internal.h"
+#include "rocketnet_constants.h"
 #include "rocketnet_packet_batch.h"
 
 // native implementation interface. None of these symbols is a public C export.
@@ -224,6 +225,17 @@ struct rocketnet_client_transport_io_config_t
     const rocketnet_client_transport_config_t * transport;
     int * status;
 };
+
+// Every candidate and both sockets of a family race use the same request.
+inline int rocketnet_client_socket_send_buffer( const rocketnet_client_transport_io_config_t * config )
+{
+    return config->transport && config->transport->low_bandwidth ? ROCKETNET_LOW_BANDWIDTH_SOCKET_BUFFER_SIZE : ROCKETNET_SOCKET_SEND_BUFFER_SIZE;
+}
+
+inline int rocketnet_client_socket_receive_buffer( const rocketnet_client_transport_io_config_t * config )
+{
+    return config->transport && config->transport->low_bandwidth ? ROCKETNET_LOW_BANDWIDTH_SOCKET_BUFFER_SIZE : ROCKETNET_SOCKET_RECEIVE_BUFFER_SIZE;
+}
 
 // a backend with wait and wake runs the client I/O thread design of
 // docs/CLIENT-IO.md; a backend without them keeps the receive thread and

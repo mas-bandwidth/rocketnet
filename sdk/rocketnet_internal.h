@@ -533,10 +533,12 @@ int rocketnet_config_read_sized( const char * type, void * config, const void * 
 #define ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_1 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_client_transport_config_t, simulated_reverse_window ) + sizeof( int ), sizeof( void * ) )
 /** @brief Size in bytes of client transport config revision 2: the loopback hub, appended. */
 #define ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_2 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_client_transport_config_t, loopback_hub ) + sizeof( void * ), sizeof( void * ) )
-/** @brief Current known client transport config size, in bytes: the link MTU list, appended. */
+/** @brief Client transport config revision 3 adds the link MTU list. */
 #define ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_3 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_client_transport_config_t, num_link_mtus ) + sizeof( int ), sizeof( void * ) )
+/** @brief The low-bandwidth buffer choice follows the previous revision. */
+#define ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_4 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_client_transport_config_t, low_bandwidth ) + sizeof( int ), sizeof( uint64_t ) )
 /** @brief Known client transport config sizes, in bytes. */
-#define ROCKETNET_CLIENT_TRANSPORT_CONFIG_KNOWN_BYTES ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_1_ORIGINAL, ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_1_PRE_SIMULATOR, ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_1_PRE_PATTERNS, ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_1, ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_2, ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_3
+#define ROCKETNET_CLIENT_TRANSPORT_CONFIG_KNOWN_BYTES ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_1_ORIGINAL, ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_1_PRE_SIMULATOR, ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_1_PRE_PATTERNS, ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_1, ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_2, ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_3, ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_4
 
 // the server transport config table -- the single declaration everything
 // derives from, per the config system comment above. Each network thread
@@ -681,8 +683,10 @@ int rocketnet_config_read_sized( const char * type, void * config, const void * 
 #define ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_9 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_transport_config_t, num_link_mtus ) + sizeof( int ), sizeof( uint64_t ) )
 /** @brief Server transport config revision 10 adds a minimum payload ring capacity. */
 #define ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_10 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_transport_config_t, payload_ring_packets ) + sizeof( int ), sizeof( uint64_t ) )
+/** @brief The low-bandwidth buffer choice follows the previous revision. */
+#define ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_11 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_transport_config_t, low_bandwidth ) + sizeof( int ), sizeof( uint64_t ) )
 /** @brief Known server transport config sizes, in bytes. */
-#define ROCKETNET_SERVER_TRANSPORT_CONFIG_KNOWN_BYTES ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_1_ORIGINAL, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_1, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_2_PRE_PATTERNS, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_2, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_3, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_4, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_5, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_6, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_7, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_8, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_9, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_10
+#define ROCKETNET_SERVER_TRANSPORT_CONFIG_KNOWN_BYTES ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_1_ORIGINAL, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_1, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_2_PRE_PATTERNS, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_2, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_3, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_4, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_5, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_6, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_7, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_8, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_9, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_10, ROCKETNET_SERVER_TRANSPORT_CONFIG_BYTES_11
 
 // the largest build-specific channel count: a WIDE record carries a u16 channel
 
@@ -740,12 +744,14 @@ ROCKETNET_STATIC_ASSERT( ROCKETNET_MESSAGE_SINGLE_BYTES >= 1400, "a 1400-byte ga
     INT_FIELD( reliable_message_timeout_ms,         0,      0, 600000,                 0 )                                         \
     INT_FIELD( client_send_kbps,         ROCKETNET_DEFAULT_CLIENT_TO_SERVER_KBPS, INT32_MIN, ROCKETNET_SEND_BUDGET_MAX_KBPS, 0 ) \
     INT_FIELD( server_send_kbps,         ROCKETNET_DEFAULT_SERVER_TO_CLIENT_KBPS, INT32_MIN, ROCKETNET_SEND_BUDGET_MAX_KBPS, 0 ) \
-    INT_FIELD( low_bandwidth, 0, 0, 1, 0 )
+    INT_FIELD( low_bandwidth, 0, 0, ROCKETNET_LOW_BANDWIDTH_COMPACT, 0 ) \
+    INT_FIELD( low_bandwidth_outstanding_events, ROCKETNET_LOW_BANDWIDTH_DEFAULT_OUTSTANDING, 1, ROCKETNET_LOW_BANDWIDTH_EVENTS, 0 )
 
 #define ROCKETNET_MESSAGE_CONFIG_BYTES_1 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_message_config_t, reliable_message_timeout_ms ) + sizeof( int ), sizeof( int ) )
 #define ROCKETNET_MESSAGE_CONFIG_BYTES_2 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_message_config_t, server_send_kbps ) + sizeof( int ), sizeof( int ) )
 #define ROCKETNET_MESSAGE_CONFIG_BYTES_3 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_message_config_t, low_bandwidth ) + sizeof( int ), sizeof( int ) )
-#define ROCKETNET_MESSAGE_CONFIG_KNOWN_BYTES ROCKETNET_MESSAGE_CONFIG_BYTES_1, ROCKETNET_MESSAGE_CONFIG_BYTES_2, ROCKETNET_MESSAGE_CONFIG_BYTES_3
+#define ROCKETNET_MESSAGE_CONFIG_BYTES_4 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_message_config_t, low_bandwidth_outstanding_events ) + sizeof( int ), sizeof( int ) )
+#define ROCKETNET_MESSAGE_CONFIG_KNOWN_BYTES ROCKETNET_MESSAGE_CONFIG_BYTES_1, ROCKETNET_MESSAGE_CONFIG_BYTES_2, ROCKETNET_MESSAGE_CONFIG_BYTES_3, ROCKETNET_MESSAGE_CONFIG_BYTES_4
 
 // the platform's network lookups, for unit tests only.
 // rocketnet_platform_client_ipv6_available opens and closes an AF_INET6 socket.
@@ -820,8 +826,11 @@ void rocketnet_sleep_set_platform_dispatch_for_test( void ( *dispatch )( rocketn
 // one socket may carry any number of them. xdp opens no UDP socket and returns
 // 0, as does a name that is not a built-in transport.
 int rocketnet_server_receive_buffer_bytes( int max_clients, int receive_kbps_per_client, int update_hz );
-int rocketnet_server_receive_buffer_request( int max_clients );
-int rocketnet_server_transport_receive_buffer_request( const char * transport, int max_clients );
+// Low bandwidth budgets one full datagram per client with the same margin.
+// Send bursts use at most 256 KiB in this mode.
+int rocketnet_server_receive_buffer_request( int max_clients, bool low_bandwidth );
+int rocketnet_server_send_buffer_request( int max_clients, bool low_bandwidth );
+int rocketnet_server_transport_receive_buffer_request( const char * transport, int max_clients, bool low_bandwidth );
 
 // logs one line per server socket with what the kernel granted and what was
 // requested. A grant below the request is a warning naming the limit to

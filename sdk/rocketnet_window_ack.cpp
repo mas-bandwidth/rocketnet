@@ -841,9 +841,31 @@ static void rn_window_ack_commit( rn_window_ack_t * ack, uint64_t packet_id, con
     const uint32_t entry_index = (uint32_t) ( ack->pkt_tail % P );
     const uint32_t ref_first = (uint32_t) ( ack->ref_tail % max_refs );
 
+    // Only ordered reliable sends are possible in sparse mode. Preserve
+    // the full low 32 bits via a per-packet base, even over a number wrap.
+    const bool compact = region->sent_index_entries == 0;
+    const uint64_t base = ack->send->U;
+    if ( compact && receipt_count != 0 )
+    {
+        ack->error = ROCKETNET_DISCONNECT_REASON_PROTOCOL_VIOLATION;
+        return;
+    }
     for ( uint32_t i = 0; i < count; i++ )
     {
-        region->sent_refs[( ack->ref_tail + i ) % max_refs] = (uint32_t) numbers[i];
+        const uint32_t slot = (uint32_t) ( ( ack->ref_tail + i ) % max_refs );
+        if ( compact )
+        {
+            if ( numbers[i] - base >= W )
+            {
+                ack->error = ROCKETNET_DISCONNECT_REASON_PROTOCOL_VIOLATION;
+                return;
+            }
+            reinterpret_cast<uint8_t *>( region->sent_refs )[slot] = (uint8_t) ( numbers[i] - base );
+        }
+        else
+        {
+            region->sent_refs[slot] = (uint32_t) numbers[i];
+        }
     }
     for ( uint32_t i = 0; i < receipt_count; i++ )
     {
@@ -857,10 +879,13 @@ static void rn_window_ack_commit( rn_window_ack_t * ack, uint64_t packet_id, con
     entry->ref_first = ref_first;
     entry->ref_count = (uint16_t) count;
     entry->unreliable_receipts = (uint16_t) receipt_count;
-    entry->receipt_first = ( ref_first + count ) % max_refs;
+    entry->receipt_first = compact ? (uint32_t) base : ( ref_first + count ) % max_refs;
     ack->pkt_tail++;
 
-    rn_sent_index_insert( region, packet_id, entry_index );
+    if ( !compact )
+    {
+        rn_sent_index_insert( region, packet_id, entry_index );
+    }
 }
 
 // proofs/tla/RNReceipts.tla WritePacket
@@ -926,12 +951,38 @@ int rn_window_ack_on_ack( rn_window_ack_t * ack, uint64_t packet_id, rocketnet_t
     rn_window_send_t * send = ack->send;
 
     uint32_t index_slot = 0;
-    if ( !rn_sent_index_find( region, packet_id, &index_slot ) )
+    const bool compact = region->sent_index_entries == 0;
+    uint32_t entry_index = 0;
+    if ( compact )
     {
-        return 0;
+        // Usually one live packet. Search only live ring positions, never
+        // the unused tail or a previous generation of this connection.
+        if ( !packet_id )
+        {
+            return 0;
+        }
+        uint64_t cursor = ack->pkt_head;
+        for ( ; cursor != ack->pkt_tail; ++cursor )
+        {
+            entry_index = (uint32_t) ( cursor % region->packets );
+            if ( region->sent_packets[entry_index].packet_id == packet_id )
+            {
+                break;
+            }
+        }
+        if ( cursor == ack->pkt_tail )
+        {
+            return 0;
+        }
     }
-
-    const uint32_t entry_index = region->sent_index[index_slot].entry;
+    else
+    {
+        if ( !rn_sent_index_find( region, packet_id, &index_slot ) )
+        {
+            return 0;
+        }
+        entry_index = region->sent_index[index_slot].entry;
+    }
     rocketnet_assert( entry_index < region->packets );
     rn_sent_packet_t * entry = &region->sent_packets[entry_index];
     rocketnet_assert( entry->packet_id == packet_id );
@@ -948,7 +999,10 @@ int rn_window_ack_on_ack( rn_window_ack_t * ack, uint64_t packet_id, rocketnet_t
 
     for ( uint32_t i = 0; i < entry->ref_count; i++ )
     {
-        const uint32_t ref_u32 = region->sent_refs[( entry->ref_first + i ) % max_refs];
+        const uint32_t ref_slot = ( entry->ref_first + i ) % max_refs;
+        const uint32_t ref_u32 = compact
+                                     ? entry->receipt_first + reinterpret_cast<const uint8_t *>( region->sent_refs )[ref_slot]
+                                     : region->sent_refs[ref_slot];
         const uint32_t slot_index = ref_u32 & ( W - 1 );
         rn_send_number_t * slot = &region->send_numbers[slot_index];
 
@@ -1042,7 +1096,10 @@ int rn_window_ack_on_ack( rn_window_ack_t * ack, uint64_t packet_id, rocketnet_t
 
     // 3. Remove the entry from sent_index and reclaim the head of sent_packets
 
-    rn_sent_index_remove_at( ack, index_slot );
+    if ( !compact )
+    {
+        rn_sent_index_remove_at( ack, index_slot );
+    }
     entry->packet_id = 0;
     rn_window_ack_reclaim_head( ack );
 

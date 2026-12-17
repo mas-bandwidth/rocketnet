@@ -2763,7 +2763,13 @@ jobs:
         # only prints it, and per commit no other Windows job enforces it
         run: |
           set -euo pipefail
-          ./bin/Release/test.exe --enforce-rss --shard ${{ matrix.shard }}/2
+          # Surface the failing case even when the test list exceeds the log viewer's limit.
+          if ! ./bin/Release/test.exe --enforce-rss --shard ${{ matrix.shard }}/2 2>&1 | tee unit-windows.log; then
+            tail -8 unit-windows.log | while IFS= read -r line; do
+              printf '::error title=Windows unit suite::%s\n' "${line%$'\r'}"
+            done
+            exit 1
+          fi
 
       - name: Enforce combined unit and functional timing
         shell: bash

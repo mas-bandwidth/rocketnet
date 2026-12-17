@@ -92,6 +92,9 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // server by 960 (the unit job: actual=15389868 and 1469501759).
 // The payload ring revision adds 48 server bytes on macOS and Linux x64.
 // Apply that same delta to the other 64-bit server pins.
+// Separating ACK storage and adding the new config fields adds 86,032
+// server bytes at 1000 slots and 64 client bytes on Linux x86-64.
+// The other 64-bit targets use the same deltas pending their CI readings.
 #define LIGHT_REQUIRED_MEMORY_SLACK_BYTES ( (size_t) 1024 * 1024 )
 // An AddressSanitizer build plans its red zones too (sdk/rocketnet_memory.h):
 // each connection a red zone after each region part and one after its views,
@@ -247,8 +250,11 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // Windows matrix; 256 fewer to the client, measured, the 64-byte rounding
 // of the client's token storage landing one line higher than on Linux, as on
 // macOS: actual=15398956 (test matrix, windows Release unit, MSVC).
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1576779279 )
-#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14350380 )
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1576865311 )
+// Low-bandwidth configuration and ACK state add 128 bytes to the normal
+// client on MSVC, as on macOS. Measured 15399084 including the caller's
+// 1 MiB slack (Windows x64 Release, DEV=ON, CI job 154452222339).
+#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14350508 )
 #elif defined( __APPLE__ )
 // macOS arm64 (studio), clang, Release.
 // The figures are the planned peak: the probe's actual= lines (server
@@ -405,8 +411,11 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // measured here, the 64-byte rounding of the client's token storage landing
 // one line higher than on Linux: actual=15046474 (studio, Apple clang, Debug,
 // DEV ON).
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1663796843 )
-#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 13997898 )
+// Separate acknowledgement history storage and configurable event windows.
+// Apple clang arm64 Debug, DEV ON, measured with the 1 MiB slack included:
+// 1664931451 on the server and 15046602 on the client.
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1663882875 )
+#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 13998026 )
 #else
 // Linux x86-64 with io_uring and XDP built (vision), gcc, Release (a Debug build reports the same figure).
 // The RTT reader added to the message link crosses the message object's
@@ -579,9 +588,9 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // arm64 the same 128 fewer than its c7g reading (2146872194 - 128 =
 // 2146872066), computed, then read: actual=2146872066 (AWS c7g.8xlarge and
 // c7g.4xlarge, Ubuntu 26.04, gcc 15, Debug, DEV ON, 2026-12-04), measured.
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145879538ULL )
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145965570ULL )
 #else // #if defined( __aarch64__ )
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145879522ULL )
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145965554ULL )
 #endif // #if defined( __aarch64__ )
 // The appended counters RECEIVE_DROPPED_STOPPED and RIO_PIN_REFUSALS add 64
 // to the client (16 bytes a counter block across a 64-byte rounding) and
@@ -629,9 +638,9 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // fewer since (15195098), computed, then read: actual=15195098 (AWS c7g.8xlarge
 // and c7g.4xlarge, the same, 2026-12-04), measured. Before that reading the client shared
 // the x86-64 pin and failed there by 8.
-#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14146586 )
+#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14146650 )
 #else // #if defined( __aarch64__ )
-#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14146578 )
+#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14146642 )
 #endif // #if defined( __aarch64__ )
 #endif // #if defined( _WIN32 )
 

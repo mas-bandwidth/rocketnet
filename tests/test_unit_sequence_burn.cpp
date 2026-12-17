@@ -96,10 +96,10 @@ static void test_sequence_burn_sender_walk_is_harmless()
 {
     const uint64_t N = ROCKETNET_SENT_PACKET_BUFFER_SIZE;
     struct rocketnet_ack_endpoint_t * ep = (struct rocketnet_ack_endpoint_t *)
-        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) );
+        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     rocketnet_unit_check( ep );
 
-    rocketnet_ack_endpoint_reset( ep );
+    rocketnet_ack_endpoint_reset( ep, ep + 1 );
 
     uint64_t * acked = (uint64_t *) rocketnet_malloc( NULL, N * sizeof( uint64_t ) );
     rocketnet_unit_check( acked );

@@ -95,6 +95,11 @@ struct rocketnet_server_msgx_t;
 // datagrams of 1200 B) fits the send buffer with room
 #define ROCKETNET_MSGX_CLIENT_SOCKET_BUFFER                          65536
 
+static inline int rocketnet_server_msgx_client_buffer( bool low_bandwidth )
+{
+    return low_bandwidth ? 16384 : ROCKETNET_MSGX_CLIENT_SOCKET_BUFFER;
+}
+
 // a full socket keeps the worker's bank; this is how long the worker waits
 // for main's wake before it tries again. After shutdown begins it retries
 // this many more times, then drops the tail counted.
@@ -136,7 +141,7 @@ struct rocketnet_server_msgx_stats_t
 // is a refusal (sendmsg_x/recvmsg_x missing, or the descriptor limit cannot
 // hold a socket per client): the server falls to its next transport.
 struct rocketnet_server_msgx_t * rocketnet_server_msgx_create( void * context, struct rocketnet_address_t * bind_address, int num_workers,
-                                                               int max_clients, const uint8_t * packet_filter, int * status = NULL );
+                                                               int max_clients, const uint8_t * packet_filter, int * status = NULL, bool low_bandwidth = false );
 
 void rocketnet_server_msgx_stop( struct rocketnet_server_msgx_t * msgx );
 bool rocketnet_server_msgx_stopped( struct rocketnet_server_msgx_t * msgx );

@@ -85,6 +85,7 @@ REGISTER_UNIT_TEST( test_server_stats_current_after_one_update );
 // The window cases below compare against the reference after every call.
 
 static struct rocketnet_ack_endpoint_t g_stats_endpoint;
+static rn_full_history_t g_stats_history;
 static struct rocketnet_ack_endpoint_t g_stats_reference;
 
 static bool stats_close( float a, float b )
@@ -123,7 +124,7 @@ static void stats_check_reference( const struct rocketnet_ack_endpoint_t * endpo
 static void test_server_stats_current_after_window_slides()
 {
     struct rocketnet_ack_endpoint_t * endpoint = &g_stats_endpoint;
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, &g_stats_history );
     g_stats_comparisons = 0;
 
     const double t0 = 1000.0;
@@ -259,7 +260,7 @@ REGISTER_UNIT_TEST( test_server_stats_current_after_window_slides );
 static void test_server_stats_current_rtt_minimum_moves()
 {
     struct rocketnet_ack_endpoint_t * endpoint = &g_stats_endpoint;
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, &g_stats_history );
 
     const double tick = 0.125;
     const double t0 = 1000.0;
@@ -402,3 +403,30 @@ static void test_stats_window_advances_after_backwards_step()
 }
 
 REGISTER_UNIT_TEST( test_stats_window_advances_after_backwards_step );
+
+// The short history updates received statistics by scanning its older half.
+// Check the incremental view against a full scan after wraps and late arrivals.
+static void test_server_stats_current_short_history()
+{
+    rocketnet_ack_endpoint_t endpoint;
+    rn_sparse_history_t history;
+    rocketnet_ack_endpoint_reset( &endpoint, &history, true );
+    for ( uint64_t sequence = 1; sequence <= 8 * RN_SPARSE_HISTORY; sequence++ )
+    {
+        const double time = 1000.0 + (double) sequence * 0.001;
+        rocketnet_ack_endpoint_record_sent( &endpoint, sequence, 120, sequence, 1, time );
+        rocketnet_ack_endpoint_record_received( &endpoint, sequence, 105, time );
+        if ( sequence > RN_SPARSE_HISTORY )
+        {
+            rocketnet_ack_endpoint_record_received( &endpoint, sequence - RN_SPARSE_HISTORY, 200, time );
+        }
+        if ( sequence > 36 && sequence % 5 != 0 )
+        {
+            stats_ack_run( &endpoint, sequence - 36, sequence - 36, time );
+        }
+        stats_check_reference( &endpoint );
+    }
+    check( endpoint.stats_received_count == RN_SPARSE_HISTORY / 2 );
+    check( endpoint.rtt > 0 && endpoint.packet_loss > 0 && endpoint.packet_loss < 100 );
+}
+REGISTER_UNIT_TEST( test_server_stats_current_short_history );

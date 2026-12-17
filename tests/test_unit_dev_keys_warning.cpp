@@ -25,6 +25,7 @@
 #endif // #if ROCKETNET_DEV
 
 #include "rocketnet.h"
+#include "rocketnet_constants.h"
 #include "rocketnet_client_io.h"
 #include "rocketnet_connect_token.h"
 #include "rocketnet_test_vectors.h"
@@ -154,7 +155,7 @@ static void dev_warning_server_config( rocketnet_server_transport_config_t * con
     memcpy( config->server_key, rocketnet_test_server_key, sizeof( config->server_key ) );
     config->protocol_id = 1;
 #endif // #if ROCKETNET_DEV
-    config->max_clients = ROCKETNET_MAX_CLIENTS;
+    config->max_clients = ROCKETNET_REGULAR_BUILD_MAX_CLIENTS;
     snprintf( config->transport, sizeof( config->transport ), "%s", "loopback" );
 }
 

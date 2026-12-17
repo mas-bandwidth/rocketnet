@@ -396,6 +396,7 @@ struct edges_state_t
     struct rocketnet_encryption_mapping_t mapping;
     struct rocketnet_encryption_mapping_control_t control;
     struct rocketnet_ack_endpoint_t endpoint;
+    rn_full_history_t history;
     struct rocketnet_counters_t counters;
     int connected;
     int confirmed;
@@ -545,6 +546,7 @@ static void edges_read_state( struct edges_world_t * world, const struct rocketn
     state->mapping = *mapping;
     state->control = *mapping->control;
     state->endpoint = world->server.acks->endpoints[client_index];
+    memcpy( (void *) &state->history, state->endpoint.sent, sizeof( state->history ) );
     state->counters = world->server_counters;
     state->connected = rocketnet_client_slots_connected( world->server.client_slots, client_index );
     state->confirmed = rocketnet_client_slots_confirmed( world->server.client_slots, client_index );
@@ -577,6 +579,7 @@ static void edges_refused( struct edges_world_t * world, const struct rocketnet_
     check( edges_same_bytes( &before->mapping, &after->mapping, sizeof( before->mapping ) ) );
     check( edges_same_bytes( &before->control, &after->control, sizeof( before->control ) ) );
     check( edges_same_bytes( &before->endpoint, &after->endpoint, sizeof( before->endpoint ) ) );
+    check( edges_same_bytes( &before->history, &after->history, sizeof( before->history ) ) );
     check( before->connected == after->connected && before->confirmed == after->confirmed );
     check( before->num_acked == after->num_acked );
 

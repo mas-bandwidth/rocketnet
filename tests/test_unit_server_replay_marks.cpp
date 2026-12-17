@@ -1014,7 +1014,9 @@ static void test_server_replay_marks_mass_disconnect_is_linear()
     for ( int i = 0; i < clients; i++ )
     {
         struct rocketnet_address_t address = server_replay_marks_address( "198.51.100.7:2000" );
-        address.port = (uint16_t) ( 2000 + i );
+        // Continue on a distinct address before the 16-bit port would wrap.
+        address.data.ipv4[3] = (uint8_t) ( 7 + i / 60000 );
+        address.port = (uint16_t) ( 2000 + i % 60000 );
         records[i] = server_replay_marks_add_client( &fixture, &address, (uint64_t) ( 1000 + i ), (uint64_t) i );
     }
 

@@ -90,7 +90,7 @@
 ROCKETNET_STATIC_ASSERT( ROCKETNET_IOCP_MAX_LANES * ROCKETNET_IOCP_LANE_PACKETS <= ROCKETNET_IOCP_MAX_OPERATIONS &&
                              ROCKETNET_IOCP_MAX_OPERATIONS == UINT16_MAX + 1,
                          "every lane's send operations fit the packet handle's sixteen index bits" );
-ROCKETNET_STATIC_ASSERT( ROCKETNET_MAX_CLIENTS + ROCKETNET_IOCP_LANE_HEADROOM <= ROCKETNET_IOCP_MAX_OPERATIONS,
+ROCKETNET_STATIC_ASSERT( ROCKETNET_REGULAR_BUILD_MAX_CLIENTS + ROCKETNET_IOCP_LANE_HEADROOM <= ROCKETNET_IOCP_MAX_OPERATIONS,
                          "one lane holds every client slot and the headroom within sixteen index bits" );
 ROCKETNET_STATIC_ASSERT( ROCKETNET_IOCP_SEND_THREADS >= 1 && ROCKETNET_IOCP_SEND_THREADS <= ROCKETNET_IOCP_MAX_SEND_THREADS &&
                              ROCKETNET_IOCP_MAX_SEND_THREADS == ROCKETNET_IOCP_MAX_LANES,
@@ -268,7 +268,7 @@ rocketnet_server_iocp_t * rocketnet_server_iocp_create_threads( void * context, 
                                                                 int fail_stage = 0, int flags = 0
 #endif // #if ROCKETNET_DEV
                                                                 ,
-                                                                int * status = NULL );
+                                                                int * status = NULL, bool low_bandwidth = false );
 void rocketnet_server_iocp_destroy( rocketnet_server_iocp_t * iocp );
 void rocketnet_server_iocp_stop( rocketnet_server_iocp_t * iocp );
 bool rocketnet_server_iocp_stopped( rocketnet_server_iocp_t * iocp );

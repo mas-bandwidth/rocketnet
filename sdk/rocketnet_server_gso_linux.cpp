@@ -1679,7 +1679,7 @@ int rocketnet_server_gso_pin_refusals( struct rocketnet_server_gso_t * gso )
 }
 
 struct rocketnet_server_gso_t * rocketnet_server_gso_create_pinned( void * context, struct rocketnet_address_t * bind_address, int num_queues, int max_clients, int flags, int num_os_cpus,
-                                                                    int * status, const uint8_t * packet_filter )
+                                                                    int * status, const uint8_t * packet_filter, bool low_bandwidth )
 {
 #if ROCKETNET_DEV
     flags |= rocketnet_server_gso_test_create_flags.load();
@@ -1780,7 +1780,7 @@ struct rocketnet_server_gso_t * rocketnet_server_gso_create_pinned( void * conte
         queue->ipv6 = gso->ipv6;
         queue->gso = gso;
 
-        queue->fd = rocketnet_server_udp_open( "gso", bind_address, i, max_clients, &bound_port, status );
+        queue->fd = rocketnet_server_udp_open( "gso", bind_address, i, max_clients, &bound_port, status, low_bandwidth );
         if ( queue->fd < 0 )
         {
             rocketnet_server_gso_abort_create( gso );
@@ -1808,8 +1808,8 @@ struct rocketnet_server_gso_t * rocketnet_server_gso_create_pinned( void * conte
         // (rocketnet_server_gso_buffer_note)
 
         {
-            const int send_buffer_size = ROCKETNET_SOCKET_SEND_BUFFER_SIZE;
-            const int receive_buffer_size = rocketnet_server_transport_receive_buffer_request( "gso", max_clients );
+            const int send_buffer_size = rocketnet_server_send_buffer_request( max_clients, low_bandwidth );
+            const int receive_buffer_size = rocketnet_server_transport_receive_buffer_request( "gso", max_clients, low_bandwidth );
             int granted_send = 0;
             int granted_receive = 0;
             bool send_force_tried = false;

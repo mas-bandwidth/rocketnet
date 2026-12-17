@@ -1349,7 +1349,7 @@ static bool stop_spread_replay_counts_read( const struct rocketnet_server_transp
     return true;
 }
 
-uint64_t rocketnet_server_socket_memory_required( int num_queues, int max_clients );
+uint64_t rocketnet_server_socket_memory_required( int num_queues, int max_clients, bool low_bandwidth );
 
 // The two synthetic queues rocketnet_server_socket_test_receive_dropped
 // builds are whole queue objects, zeroed at construction, each holding its
@@ -1359,7 +1359,7 @@ uint64_t rocketnet_server_socket_memory_required( int num_queues, int max_client
 // the process and the case's own 64-client server.
 static long stop_spread_xdp_two_queue_rss_bound_mb()
 {
-    const uint64_t plan = rocketnet_server_socket_memory_required( 2, ROCKETNET_DEFAULT_MAX_CLIENTS );
+    const uint64_t plan = rocketnet_server_socket_memory_required( 2, ROCKETNET_DEFAULT_MAX_CLIENTS, false );
     const uint64_t umem = rocketnet_xdp_umem_bytes( 2 );
     if ( !plan || !umem || plan <= umem )
     {

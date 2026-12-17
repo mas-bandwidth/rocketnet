@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -28,12 +29,15 @@ const (
 const fixtureGame = "127.0.0.1:40100"
 
 type gateway struct {
-	origin  string
-	target  netip.AddrPort // fixed before serving, shared by admission and every UDP socket
-	mu      sync.Mutex
-	pending map[string]grant
-	groups  map[string]*group
-	slots   chan struct{}
+	origin   string
+	target   netip.AddrPort // fixed before serving, shared by admission and every UDP socket
+	mu       sync.Mutex
+	pending  map[string]grant
+	groups   map[string]*group
+	slots    chan struct{}
+	sweep    time.Time
+	earliest time.Time
+	writes   sync.Pool
 }
 
 func newGateway(origin string) *gateway {
@@ -116,34 +120,58 @@ func (g *gateway) datagrams(wt *webtransport.Server) http.HandlerFunc {
 type group struct {
 	udp      *net.UDPConn
 	lanes    []*websocket.Conn // immutable length, elements protected by gateway.mu
+	out      atomic.Pointer[websocket.Conn]
 	replies  chan []byte
 	exchange sync.Mutex
 }
 
-func (g *gateway) leave(key string, p *group, lane int) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	p.lanes[lane] = nil
+// Publish the first connected lane when membership changes. The UDP
+// reader stays independent of other groups admitting or closing clients.
+// Caller holds gateway.mu.
+func (p *group) selectOutput() bool {
 	for _, ws := range p.lanes {
 		if ws != nil {
-			return
+			p.out.Store(ws)
+			return true
 		}
 	}
-	g.dropLocked(key, p)
+	p.out.Store(nil)
+	return false
+}
+
+func (g *gateway) leave(key string, p *group, lane int) {
+	g.mu.Lock()
+	if g.groups[key] != p {
+		g.mu.Unlock()
+		return
+	}
+	p.lanes[lane] = nil
+	if !p.selectOutput() {
+		g.detachLocked(key)
+		g.mu.Unlock()
+		g.release(p.udp)
+		return
+	}
+	g.mu.Unlock()
+}
+
+func (g *gateway) detachLocked(key string) {
+	delete(g.groups, key)
+	g.retireLocked(key)
 }
 
 func (g *gateway) drop(key string, p *group) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.dropLocked(key, p)
-}
-
-func (g *gateway) dropLocked(key string, p *group) {
 	if g.groups[key] != p {
+		g.mu.Unlock()
 		return
 	}
-	delete(g.groups, key)
-	g.retireLocked(key)
+	g.detachLocked(key)
+	p.out.Store(nil)
+	g.mu.Unlock()
+
+	// Once detached, leave ignores this group. Its lanes are now stable
+	// and closing a slow socket cannot hold up unrelated admissions.
 	g.release(p.udp)
 	for _, ws := range p.lanes {
 		if ws != nil {
@@ -151,6 +179,7 @@ func (g *gateway) dropLocked(key string, p *group) {
 		}
 	}
 }
+
 func (g *gateway) pump(key string, p *group) {
 	defer g.drop(key, p)
 	var buf [maxPacket + 1]byte
@@ -160,15 +189,7 @@ func (g *gateway) pump(key string, p *group) {
 			return
 		}
 		if len(p.lanes) > 0 {
-			g.mu.Lock()
-			var out *websocket.Conn
-			for _, ws := range p.lanes {
-				if ws != nil {
-					out = ws
-					break
-				}
-			}
-			g.mu.Unlock()
+			out := p.out.Load()
 			if out == nil {
 				continue
 			}
@@ -211,6 +232,7 @@ func (g *gateway) join(key string, count, lane int, ws *websocket.Conn) *group {
 			return nil
 		}
 		p.lanes[lane] = ws
+		p.selectOutput()
 	}
 	return p
 }
@@ -223,6 +245,25 @@ func (g *gateway) groupID(r *http.Request) string {
 		return ""
 	}
 	return q[6:]
+}
+
+// WebSocket messages may span frames. Only a clean message boundary
+// completes a packet, including a packet of exactly maxPacket bytes.
+func readPacket(r io.Reader, buf *[maxPacket + 1]byte) int {
+	n := 0
+	for {
+		k, err := r.Read(buf[n:])
+		n += k
+		if n > maxPacket {
+			return 0
+		}
+		if err == io.EOF {
+			return n
+		}
+		if err != nil {
+			return 0
+		}
+	}
 }
 
 func (g *gateway) socket(w http.ResponseWriter, r *http.Request) {
@@ -240,7 +281,10 @@ func (g *gateway) socket(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	upgrade := websocket.Upgrader{CheckOrigin: g.allowed, HandshakeTimeout: 3 * time.Second}
+	upgrade := websocket.Upgrader{
+		CheckOrigin: g.allowed, HandshakeTimeout: 3 * time.Second,
+		ReadBufferSize: 2048, WriteBufferSize: 2048, WriteBufferPool: &g.writes,
+	}
 	ws, err := upgrade.Upgrade(w, r, nil)
 	if err != nil {
 		return
@@ -252,12 +296,17 @@ func (g *gateway) socket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer g.leave(key, p, lane)
+	var buf [maxPacket + 1]byte
 	for {
-		kind, data, err := ws.ReadMessage()
-		if err != nil || kind != websocket.BinaryMessage || len(data) == 0 {
+		kind, reader, err := ws.NextReader()
+		if err != nil || kind != websocket.BinaryMessage {
 			return
 		}
-		if _, err = p.udp.Write(data); err != nil {
+		n := readPacket(reader, &buf)
+		if n == 0 {
+			return
+		}
+		if _, err = p.udp.Write(buf[:n]); err != nil {
 			return
 		}
 		p.udp.SetReadDeadline(time.Now().Add(idle))

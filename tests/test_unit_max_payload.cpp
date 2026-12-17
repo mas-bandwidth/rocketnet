@@ -748,7 +748,7 @@ static void test_seal_payload_frame_refuses_sizes_outside_one_to_max()
     struct rocketnet_client_protocol_t * client_before = (struct rocketnet_client_protocol_t *) malloc( sizeof( struct rocketnet_client_protocol_t ) );
     struct rocketnet_server_protocol_t * server_before = (struct rocketnet_server_protocol_t *) malloc( sizeof( struct rocketnet_server_protocol_t ) );
     struct rocketnet_encryption_mapping_t * mapping_before = (struct rocketnet_encryption_mapping_t *) malloc( sizeof( struct rocketnet_encryption_mapping_t ) );
-    struct rocketnet_ack_endpoint_t * endpoint_before = (struct rocketnet_ack_endpoint_t *) malloc( sizeof( struct rocketnet_ack_endpoint_t ) );
+    struct rocketnet_ack_endpoint_t * endpoint_before = (struct rocketnet_ack_endpoint_t *) malloc( sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     struct rocketnet_counters_t * counters_before = (struct rocketnet_counters_t *) malloc( sizeof( struct rocketnet_counters_t ) );
     check( client_before && server_before && mapping_before && endpoint_before && counters_before );
     static uint8_t frame_before[ROCKETNET_FRAME_STRIDE];
@@ -791,6 +791,7 @@ static void test_seal_payload_frame_refuses_sizes_outside_one_to_max()
         memcpy( server_before, &pair->server, sizeof( pair->server ) );
         memcpy( mapping_before, mapping, sizeof( *mapping ) );
         memcpy( endpoint_before, endpoint, sizeof( *endpoint ) );
+        memcpy( (void *) ( endpoint_before + 1 ), endpoint->sent, sizeof( rn_full_history_t ) );
         memcpy( counters_before, &pair->server_counters, sizeof( pair->server_counters ) );
 
         check( rocketnet_server_protocol_seal_payload_frame( &pair->server, 0, sequence, sequence, wire_start,
@@ -798,6 +799,7 @@ static void test_seal_payload_frame_refuses_sizes_outside_one_to_max()
         check( max_payload_same_bytes( server_before, &pair->server, sizeof( pair->server ) ) );
         check( max_payload_same_bytes( mapping_before, mapping, sizeof( *mapping ) ) );
         check( max_payload_same_bytes( endpoint_before, endpoint, sizeof( *endpoint ) ) );
+        check( max_payload_same_bytes( endpoint_before + 1, endpoint->sent, sizeof( rn_full_history_t ) ) );
         check( max_payload_same_bytes( counters_before, &pair->server_counters, sizeof( pair->server_counters ) ) );
         check( memcmp( frame_before, g_frame, sizeof( g_frame ) ) == 0 );
     }

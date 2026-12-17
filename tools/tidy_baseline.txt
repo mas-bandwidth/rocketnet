@@ -6,7 +6,6 @@ clang-tidy	sdk/rocketnet.cpp	cert-err33-c	81ffb029db994a2c
 clang-tidy	sdk/rocketnet.cpp	performance-no-int-to-ptr	af99602e72387aff
 clang-tidy	sdk/rocketnet.cpp	performance-no-int-to-ptr	fa551766f60d0bff
 clang-tidy	sdk/rocketnet_abi.cpp	bugprone-macro-parentheses	2a1f4a61fe51cefa
-clang-tidy	sdk/rocketnet_ack.cpp	bugprone-suspicious-memory-comparison,cert-exp42-c,cert-flp37-c	4a97ba010859dbf1
 clang-tidy	sdk/rocketnet_allocator.cpp	cert-dcl50-cpp	19c65f10e208306d
 clang-tidy	sdk/rocketnet_api.cpp	cert-err58-cpp	441ecd1e8064b1b2
 clang-tidy	sdk/rocketnet_api.cpp	cert-err58-cpp	8946f7648ce0df03

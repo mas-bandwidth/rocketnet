@@ -287,7 +287,7 @@ typedef bool rocketnet_server_socket_test_replay_counts_t( const struct rocketne
 bool rocketnet_server_socket_test_receive_dropped( rocketnet_server_socket_test_frames_dropped_t * dispatch,
                                                    rocketnet_server_socket_test_replay_counts_t * replay_dispatch,
                                                    const struct rocketnet_server_transport_io_operations_t * xdp );
-uint64_t rocketnet_server_socket_memory_required( int num_queues, int max_clients );
+uint64_t rocketnet_server_socket_memory_required( int num_queues, int max_clients, bool low_bandwidth );
 
 // The case builds two whole queue objects, zeroed at construction, each
 // holding its receive staging and send buffers (about 583 MiB a queue at
@@ -297,7 +297,7 @@ uint64_t rocketnet_server_socket_memory_required( int num_queues, int max_client
 // (measured 1180 MiB in a Debug build on CI).
 static long xdp_two_queue_rss_bound_mb()
 {
-    const uint64_t plan = rocketnet_server_socket_memory_required( 2, ROCKETNET_DEFAULT_MAX_CLIENTS );
+    const uint64_t plan = rocketnet_server_socket_memory_required( 2, ROCKETNET_DEFAULT_MAX_CLIENTS, false );
     const uint64_t umem = rocketnet_xdp_umem_bytes( 2 );
     if ( !plan || !umem || plan <= umem )
     {

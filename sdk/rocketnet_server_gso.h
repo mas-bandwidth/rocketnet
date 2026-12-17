@@ -302,7 +302,7 @@ struct rocketnet_server_gso_t * rocketnet_server_gso_create( void * context, str
 // on the mask it inherited.
 
 struct rocketnet_server_gso_t * rocketnet_server_gso_create_pinned( void * context, struct rocketnet_address_t * bind_address, int num_queues, int max_clients, int flags, int num_os_cpus,
-                                                                    int * status = NULL, const uint8_t * packet_filter = NULL );
+                                                                    int * status = NULL, const uint8_t * packet_filter = NULL, bool low_bandwidth = false );
 
 // the cpu queue's worker pinned itself to, ROCKETNET_GSO_PIN_NONE if it is
 // not pinned (not asked for, or refused: counted), ROCKETNET_GSO_PIN_PENDING

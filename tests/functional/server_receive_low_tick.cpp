@@ -179,7 +179,7 @@ void rocketnet_test_server_receive_buffer_sized_from_max_clients()
     rocketnet_log_level( ROCKETNET_LOG_LEVEL_INFO );
     rocketnet_log_function( server_receive_low_tick_capture, NULL );
 
-    const int request = rocketnet_server_receive_buffer_request( server_receive_low_tick_server_clients );
+    const int request = rocketnet_server_receive_buffer_request( server_receive_low_tick_server_clients, false );
     server_receive_low_tick_require( request > ROCKETNET_SOCKET_RECEIVE_BUFFER_SIZE );
 
     struct rocketnet_server_transport_config_t server_config;
@@ -318,8 +318,8 @@ void rocketnet_test_server_gso_receive_buffer_request()
     rocketnet_log_level( ROCKETNET_LOG_LEVEL_INFO );
     rocketnet_log_function( server_receive_low_tick_capture, NULL );
 
-    const int request = rocketnet_server_transport_receive_buffer_request( "gso", server_receive_low_tick_server_clients );
-    server_receive_low_tick_require( request == rocketnet_server_receive_buffer_request( server_receive_low_tick_server_clients ) );
+    const int request = rocketnet_server_transport_receive_buffer_request( "gso", server_receive_low_tick_server_clients, false );
+    server_receive_low_tick_require( request == rocketnet_server_receive_buffer_request( server_receive_low_tick_server_clients, false ) );
 
     struct rocketnet_server_transport_config_t server_config;
     rocketnet_server_transport_dev_config( &server_config );
