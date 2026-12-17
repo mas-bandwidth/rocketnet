@@ -408,8 +408,11 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // measured here, the 64-byte rounding of the client's token storage landing
 // one line higher than on Linux: actual=15046474 (studio, Apple clang, Debug,
 // DEV ON).
+// Separate acknowledgement history storage and configurable event windows.
+// Apple clang arm64 Debug, DEV ON, measured with the 1 MiB slack included:
+// 1664931451 on the server and 15046602 on the client.
 #define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1663882875 )
-#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 13997962 )
+#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 13998026 )
 #else
 // Linux x86-64 with io_uring and XDP built (vision), gcc, Release (a Debug build reports the same figure).
 // The RTT reader added to the message link crosses the message object's

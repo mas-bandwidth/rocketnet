@@ -14,7 +14,8 @@ Set `low_bandwidth` on the client and server configs before creation.
 | `ROCKETNET_LOW_BANDWIDTH_COMPACT` (`2`) | Both ends support compact mode | 7 or 15 bytes, covering up to 64 packets |
 
 **Enable compact mode at both ends together.** It changes the session wire
-format and the channel settings. There is no negotiation. Keep mode 1 for
+format ([acknowledgement block](../standard/TRANSPORT.md#t151-acknowledgement-block))
+and the channel settings. There is no negotiation. Keep mode 1 for
 a rolling upgrade and use a separate endpoint or protocol ID when enabling
 compact mode. Older clients cannot accept a server advertising more than
 32,768 slots.

@@ -2744,7 +2744,8 @@ struct rocketnet_server_acks_t * rocketnet_server_acks_create( void * context, i
 
     if ( sparse )
     {
-        static_assert( sizeof( rn_sparse_history_t ) % alignof( rocketnet_time_t ) == 0 );
+        static_assert( sizeof( rn_sparse_history_t ) % alignof( rocketnet_time_t ) == 0,
+                       "compact histories must preserve the alignment of the maintenance times" );
         auto * histories = reinterpret_cast<uint8_t *>( acks->endpoints + max_clients );
         acks->maintenance_after = reinterpret_cast<rocketnet_time_t *>( histories + size_t( max_clients ) * rn_history_bytes( true ) );
     }
