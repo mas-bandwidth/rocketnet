@@ -310,7 +310,7 @@ struct rocketnet_server_disconnect_burst_t
     int plaintext_bytes;
     int sealed;
     uint8_t connection_salt[ROCKETNET_CONNECTION_SALT_BYTES];
-    uint8_t plaintext[ROCKETNET_ACK_BLOCK_MAX_BYTES];
+    uint8_t * plaintext;
 };
 
 struct rocketnet_server_transport_t
@@ -489,15 +489,16 @@ struct rocketnet_server_transport_layout_t
     uint64_t send_to, send_packet_bytes, send_data, send_sends, send_accepted;
     uint64_t receive_from, receive_packet_bytes, receive_data;
     uint64_t ring_info, ring_data, ring_sends, ring_send_client_index, ring_accepted;
-    uint64_t disconnect_bursts_offset, disconnect_burst_keys;
+    uint64_t disconnect_bursts_offset, disconnect_burst_keys, disconnect_plaintext;
     uint64_t payload_client_index, payload_connection_id, payload_sequence, payload_data, payload_bytes, payload_storage;
     uint64_t bytes;
 };
 
-static bool rocketnet_server_transport_layout( int max_clients, int payload_ring_packets, rocketnet_server_transport_layout_t * layout )
+static bool rocketnet_server_transport_layout( int max_clients, int payload_ring_packets, rocketnet_server_transport_layout_t * layout, int mode )
 {
     memset( layout, 0, sizeof( *layout ) );
     if ( max_clients < 1 || max_clients > ROCKETNET_MAX_CLIENTS ||
+         ( !mode && max_clients > ROCKETNET_REGULAR_MAX_CLIENTS ) ||
          payload_ring_packets < 0 || payload_ring_packets > ROCKETNET_SERVER_MAX_PAYLOAD_RING_PACKETS )
     {
         return false;
@@ -505,6 +506,12 @@ static bool rocketnet_server_transport_layout( int max_clients, int payload_ring
 
     layout->send_packets = rocketnet_server_send_batch_packets( max_clients );
     layout->receive_packets = rocketnet_server_receive_packets_per_update( max_clients );
+    // Bound both copies by the same drain limit. Excess stays in the I/O queue.
+    if ( mode )
+    {
+        if ( layout->send_packets > 4096 ) layout->send_packets = 4096;
+        layout->receive_packets = 2 * layout->send_packets;
+    }
     layout->ring_slots = payload_ring_packets > layout->send_packets ? payload_ring_packets : layout->send_packets;
     layout->disconnect_bursts = rocketnet_server_disconnect_bursts( max_clients );
     layout->cookie_reply_source_words = rocketnet_server_cookie_reply_source_words( max_clients );
@@ -543,6 +550,7 @@ static bool rocketnet_server_transport_layout( int max_clients, int payload_ring
 
     layout->disconnect_bursts_offset = rocketnet_carve( carve, bursts, sizeof( rocketnet_server_disconnect_burst_t ) );
     layout->disconnect_burst_keys = rocketnet_carve( carve, bursts, ROCKETNET_KEY_BYTES );
+    layout->disconnect_plaintext = rocketnet_carve( carve, bursts, mode == ROCKETNET_LOW_BANDWIDTH_COMPACT ? RN_SPARSE_ACK_MAX_BYTES : ROCKETNET_ACK_BLOCK_MAX_BYTES );
 
     // the protocol's cookie reply source bitmap (rocketnet_server_cookie_reply_source_words)
     layout->cookie_reply_sources = rocketnet_carve( carve, (uint64_t) layout->cookie_reply_source_words, sizeof( uint64_t ) );
@@ -568,10 +576,10 @@ static void rocketnet_server_transport_drain_disconnect_bursts( struct rocketnet
 // 49 MB at 1000 clients) are never written here, so their pages are touched
 // only when a packet uses them. NULL when the layout or the allocation is
 // refused.
-static rocketnet_server_transport_t * rocketnet_server_transport_allocate( void * context, int max_clients, int payload_ring_packets )
+static rocketnet_server_transport_t * rocketnet_server_transport_allocate( void * context, int max_clients, int payload_ring_packets, int mode = 0 )
 {
     rocketnet_server_transport_layout_t layout;
-    if ( !rocketnet_server_transport_layout( max_clients, payload_ring_packets, &layout ) )
+    if ( !rocketnet_server_transport_layout( max_clients, payload_ring_packets, &layout, mode ) )
     {
         return NULL;
     }
@@ -621,6 +629,9 @@ static rocketnet_server_transport_t * rocketnet_server_transport_allocate( void 
     server_transport->disconnect_bursts = (rocketnet_server_disconnect_burst_t *) ( base + layout.disconnect_bursts_offset );
     server_transport->disconnect_burst_keys = ( uint8_t( * )[ROCKETNET_KEY_BYTES] )( base + layout.disconnect_burst_keys );
     server_transport->disconnect_burst_capacity = layout.disconnect_bursts;
+    const size_t stride = mode == ROCKETNET_LOW_BANDWIDTH_COMPACT ? RN_SPARSE_ACK_MAX_BYTES : ROCKETNET_ACK_BLOCK_MAX_BYTES;
+    for ( int i = 0; i < layout.disconnect_bursts; ++i )
+        server_transport->disconnect_bursts[i].plaintext = base + layout.disconnect_plaintext + (size_t) i * stride;
     server_transport->disconnect_burst_steady_cap = max_clients;
     memset( server_transport->disconnect_burst_keys, 0, (size_t) layout.disconnect_bursts * ROCKETNET_KEY_BYTES );
 
@@ -638,7 +649,7 @@ static rocketnet_server_transport_t * rocketnet_server_transport_allocate( void 
     payloads->payload_data = (uint8_t **) ( base + layout.payload_data );
     payloads->payload_bytes = (int *) ( base + layout.payload_bytes );
     server_transport->payload_storage = base + layout.payload_storage;
-    ROCKETNET_RED_ZONE_CARVE( base, rocketnet_server_transport_layout( max_clients, payload_ring_packets, &layout ) );     // ASan builds: poison the red zones between the carves (sdk/rocketnet_memory.h)
+    ROCKETNET_RED_ZONE_CARVE( base, rocketnet_server_transport_layout( max_clients, payload_ring_packets, &layout, mode ) );     // ASan builds: poison the red zones between the carves (sdk/rocketnet_memory.h)
     return server_transport;
 }
 
@@ -739,7 +750,7 @@ bool rocketnet_server_transport_slot_clean_for_test( struct rocketnet_server_tra
 
     if ( !member )
     {
-        struct rocketnet_ack_endpoint_t * fresh = (struct rocketnet_ack_endpoint_t *) rocketnet_malloc( server->context, sizeof( struct rocketnet_ack_endpoint_t ) );
+        struct rocketnet_ack_endpoint_t * fresh = (struct rocketnet_ack_endpoint_t *) rocketnet_malloc( server->context, sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
         if ( !fresh )
         {
             // fail closed: without scratch memory the endpoint cannot be checked
@@ -748,7 +759,7 @@ bool rocketnet_server_transport_slot_clean_for_test( struct rocketnet_server_tra
         }
         else
         {
-            rocketnet_ack_endpoint_reset( fresh );
+            rocketnet_ack_endpoint_reset( fresh, fresh + 1, protocol->acks->depth == RN_SPARSE_HISTORY );
             if ( !rocketnet_ack_endpoint_state_equal( fresh, &protocol->acks->endpoints[client_index] ) )
             {
                 member = "rocketnet_server_acks_t.endpoints";
@@ -1933,6 +1944,7 @@ void rocketnet_server_transport_set_keep_alive_acked_for_test( struct rocketnet_
     rocketnet_assert( server_transport && server_transport->protocol.acks );
     rocketnet_assert( client_index >= 0 && client_index < rocketnet_client_slots_max_clients( server_transport->protocol.client_slots ) );
     server_transport->protocol.acks->endpoints[client_index].keep_alive_acked = (uint8_t) ( acked ? 1 : 0 );
+    if ( server_transport->protocol.acks->maintenance_after ) server_transport->protocol.acks->maintenance_after[client_index] = 0;
 }
 
 uint64_t rocketnet_server_transport_fill_own_frames_for_test( const struct rocketnet_server_transport_t * server_transport )
@@ -2488,22 +2500,24 @@ bool rocketnet_server_transport_memory_plan( const rocketnet_server_transport_co
     }
 
     const int clients = config->max_clients;
-    if ( clients < 1 || clients > ROCKETNET_MAX_CLIENTS || config->num_xdp_threads < 0 || config->num_xdp_threads > ROCKETNET_XDP_MAX_THREADS )
+    if ( clients < 1 || clients > ROCKETNET_MAX_CLIENTS ||
+         ( clients > ROCKETNET_REGULAR_MAX_CLIENTS && ( strcmp( transport, "iocp" ) == 0 || strcmp( transport, "loopback" ) == 0 ) ) ||
+         config->num_xdp_threads < 0 || config->num_xdp_threads > ROCKETNET_XDP_MAX_THREADS )
     {
         return false;
     }
 
     rocketnet_server_transport_layout_t layout;
-    if ( !rocketnet_server_transport_layout( clients, config->payload_ring_packets, &layout ) )
+    if ( !rocketnet_server_transport_layout( clients, config->payload_ring_packets, &layout, config->low_bandwidth ) )
     {
         return false;
     }
     plan.transport_bytes = rocketnet_memory_allocations( { layout.bytes } );
     for ( uint64_t bytes : { rocketnet_encryption_map_allocation_bytes( clients * ROCKETNET_ENCRYPTION_MAP_RATIO ),
                              rocketnet_token_table_allocation_bytes( clients * ROCKETNET_USED_TOKEN_HISTORY_RATIO ),
-                             rocketnet_client_slots_allocation_bytes( clients ), rocketnet_server_acks_allocation_bytes( clients ),
-                             rocketnet_server_acks_defer_allocation_bytes( clients ),
-                             rocketnet_memory_allocations( { (uint64_t) clients * sizeof( uint64_t ), (uint64_t) clients * ROCKETNET_SENT_PACKET_BUFFER_SIZE * sizeof( uint64_t ),
+                             rocketnet_client_slots_allocation_bytes( clients ), rocketnet_server_acks_allocation_bytes( clients, config->low_bandwidth != 0 ),
+                             rocketnet_server_acks_defer_allocation_bytes( clients, config->low_bandwidth != 0 ),
+                             rocketnet_memory_allocations( { (uint64_t) clients * sizeof( uint64_t ), (uint64_t) clients * (uint64_t) rn_sent_depth( config->low_bandwidth != 0 ) * sizeof( uint64_t ),
                                                              (uint64_t) clients * sizeof( int ) } ),
         // The plan counts what the transport allocates, once: the per-client wire totals are a separate allocation.
                              rocketnet_memory_allocations( { (uint64_t) clients * sizeof( rocketnet_server_wire_totals_t ) } ) } )
@@ -3644,7 +3658,7 @@ static struct rocketnet_server_transport_t * rocketnet_server_transport_create_s
     const int serves_both = resolved.serves_both;
     const int max_clients = resolved.max_clients;
 
-    struct rocketnet_server_transport_t * server_transport = rocketnet_server_transport_allocate( context, max_clients, config->payload_ring_packets );
+    struct rocketnet_server_transport_t * server_transport = rocketnet_server_transport_allocate( context, max_clients, config->payload_ring_packets, config->low_bandwidth );
     if ( !server_transport )
     {
         if ( status )
@@ -3818,6 +3832,7 @@ static struct rocketnet_server_transport_t * rocketnet_server_transport_create_s
 
     struct rocketnet_server_protocol_t * protocol = &server_transport->protocol;
     protocol->protocol_id = config->protocol_id;
+    protocol->low_bandwidth = (uint8_t) config->low_bandwidth;
     protocol->send_rate = ROCKETNET_DEFAULT_SEND_RATE;
     memcpy( protocol->link_mtus, config->link_mtus, sizeof( protocol->link_mtus ) );       // checked at the resolve (rocketnet_config_link_mtus_status)
     protocol->num_link_mtus = config->num_link_mtus;
@@ -3892,7 +3907,7 @@ static struct rocketnet_server_transport_t * rocketnet_server_transport_create_s
     protocol->encryption_map = rocketnet_encryption_map_create( context, max_clients * ROCKETNET_ENCRYPTION_MAP_RATIO );
     protocol->used_token_history = rocketnet_used_token_history_create( context, max_clients * ROCKETNET_USED_TOKEN_HISTORY_RATIO );
     protocol->client_slots = rocketnet_client_slots_create( context, max_clients );
-    protocol->acks = rocketnet_server_acks_create( context, max_clients );
+    protocol->acks = rocketnet_server_acks_create( context, max_clients, config->low_bandwidth != 0 );
 
     // the deferred ack apply (rocketnet_server_acks_t): its queue, the
     // per-client id segments and claims
@@ -3915,7 +3930,7 @@ static struct rocketnet_server_transport_t * rocketnet_server_transport_create_s
     // one end reason per slot, NONE until a connection in it ends
 
     protocol->connection_ids = (uint64_t *) rocketnet_malloc( context, (size_t) max_clients * sizeof( uint64_t ) );
-    protocol->acked_connection_ids = (uint64_t *) rocketnet_malloc( context, (size_t) max_clients * ROCKETNET_SENT_PACKET_BUFFER_SIZE * sizeof( uint64_t ) );
+    protocol->acked_connection_ids = (uint64_t *) rocketnet_malloc( context, (size_t) max_clients * (size_t) rn_sent_depth( config->low_bandwidth != 0 ) * sizeof( uint64_t ) );
     protocol->end_reasons = (int *) rocketnet_malloc( context, (size_t) max_clients * sizeof( int ) );
     server_transport->client_wire_totals = (struct rocketnet_server_wire_totals_t *) rocketnet_malloc( context, (size_t) max_clients * sizeof( struct rocketnet_server_wire_totals_t ) );
     server_transport->client_wire_totals_capacity = max_clients;
@@ -5012,6 +5027,15 @@ static void rocketnet_server_transport_update_finish_body( struct rocketnet_serv
         // internal fault: the slot ends as a kick ends it, and its reason is
         // PROTOCOL_VIOLATION, as the message layer's sent index names one
 
+        // All slots retain their turn in the fair sweep. A deadline
+        // lets an idle sparse slot avoid the endpoint and mapping loads.
+        rocketnet_time_t * next_check = acks->maintenance_after ? &acks->maintenance_after[i] : nullptr;
+        if ( next_check && current_time < *next_check )
+        {
+            server_transport->maintenance_next_client = ( i + 1 ) % max_clients;
+            continue;
+        }
+
         if ( acks->endpoints[i].internal_error )
         {
             rocketnet_server_transport_disconnect_client( server_transport, i );
@@ -5020,7 +5044,7 @@ static void rocketnet_server_transport_update_finish_body( struct rocketnet_serv
             continue;
         }
 
-        if ( !rocketnet_server_protocol_maintenance_due( &server_transport->protocol, i, current_time ) )
+        if ( !rocketnet_server_protocol_maintenance_due( &server_transport->protocol, i, current_time, next_check ) )
         {
             server_transport->maintenance_next_client = ( i + 1 ) % max_clients;
             continue;
@@ -5955,7 +5979,7 @@ static void rocketnet_server_transport_defer_disconnect_burst( struct rocketnet_
     struct rocketnet_server_disconnect_burst_t * burst = &server_transport->disconnect_bursts[index];
 
     burst->plaintext_bytes = rocketnet_session_ack_block_build( burst->plaintext, rocketnet_server_protocol_mapping_packet_bytes( mapping ), 0, &mapping->accepted_session,
-                                                                protocol->ack_of_ack ? protocol->acks->endpoints[client_index].confirmed : 0 );
+                                                                protocol->ack_of_ack ? protocol->acks->endpoints[client_index].confirmed : 0, NULL, protocol->low_bandwidth == ROCKETNET_LOW_BANDWIDTH_COMPACT );
     burst->to = *client_address;
     // the whole burst's sequences are taken in one atomic add, so nothing
     // else sealed under this key can carry one of them
@@ -6623,7 +6647,10 @@ int rocketnet_server_transport_client_max_payload_bytes( struct rocketnet_server
 
 void rocketnet_server_transport_low_bandwidth( struct rocketnet_server_transport_t * transport )
 {
-    transport->protocol.low_bandwidth = true;
+    if ( !transport->protocol.low_bandwidth )
+    {
+        transport->protocol.low_bandwidth = 1;
+    }
 }
 
 int rocketnet_server_transport_client_packet_bytes( struct rocketnet_server_transport_t * server_transport, int client_index )

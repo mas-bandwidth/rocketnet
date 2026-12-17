@@ -143,6 +143,19 @@ bool rn_region_reserve_sizes( const rocketnet_message_config_t * config, rn_regi
     rocketnet_assert( config );
     rocketnet_assert( sizes );
 
+    if ( config->low_bandwidth )
+    {
+        // This mode only accepts small ordered events. The queue limit
+        // already bounds all outstanding sends, including retransmissions.
+        *sizes = {};
+        const uint32_t events = (uint32_t) config->low_bandwidth_outstanding_events;
+        if ( !events || events > ROCKETNET_LOW_BANDWIDTH_EVENTS ) return false;
+        sizes->Q = events;
+        sizes->chunks[RN_STORE_SMALL] = events;
+        sizes->S = rn_store_class_bytes( events, ROCKETNET_LOW_BANDWIDTH_EVENT_BYTES );
+        return true;
+    }
+
     const uint64_t B = (uint64_t) config->receive_message_buffer_bytes;
 
     // Local create-time payload reserve. The documented typical payloads are
@@ -261,13 +274,16 @@ bool rn_region_layout( const rocketnet_message_config_t * config, rn_region_layo
     layout->bytes[RN_PART_SEND_DESCRIPTORS] = sizeof( rn_send_descriptor_t ) * Q;
     layout->bytes[RN_PART_SEND_STORE] = S;
     layout->bytes[RN_PART_SENT_PACKETS] = sizeof( rn_sent_packet_t ) * P;
-    layout->bytes[RN_PART_SENT_INDEX] = sizeof( rn_sent_index_t ) * 2 * P;
-    layout->bytes[RN_PART_SENT_REFS] = sizeof( uint32_t ) * 16 * P;
+    // For a 64-event window every ordered reference fits in a byte
+    // relative to the packet's send base. Keep all 16 references per packet.
+    const bool compact = config->low_bandwidth && W == 64 && P == 64;
+    layout->bytes[RN_PART_SENT_INDEX] = compact ? 0 : sizeof( rn_sent_index_t ) * 2 * P;
+    layout->bytes[RN_PART_SENT_REFS] = ( compact ? 1 : sizeof( uint32_t ) ) * 16 * P;
     layout->bytes[RN_PART_DELIVERIES] = sizeof( rn_delivery_t ) * ( W + Du );
     layout->bytes[RN_PART_SEQUENCED_HOLDS] = ( sizeof( rn_sequenced_hold_t ) + sizeof( rn_sequenced_payload_t ) + 2 * sizeof( uint32_t ) ) * Ru;
     layout->bytes[RN_PART_RECEIPTS] = sizeof( rn_receipt_t ) * Rq;
     layout->bytes[RN_PART_RESEND_FIFO] = sizeof( rn_resend_link_t ) * W;
-    layout->bytes[RN_PART_UNRELIABLE_RING] = sizeof( rn_unreliable_entry_t ) * 2 * Q;
+    layout->bytes[RN_PART_UNRELIABLE_RING] = sizeof( rn_unreliable_entry_t ) * ( config->low_bandwidth ? 2 : 2 * Q );
     layout->bytes[RN_PART_SEND_SPANS] = SR;                                         // local send reserve; receive-ring wire size stays B
 
     uint64_t offset = 0;
@@ -333,14 +349,14 @@ int rn_send_store_class_for( int bytes )
 
 // proofs/tla/RNSendStoreLayout.tla Carve: nothing taken, no meta written
 
-static void rn_send_store_init_counts( rn_send_store_t * store, uint8_t * memory, const uint32_t * counts )
+static void rn_send_store_init_counts( rn_send_store_t * store, uint8_t * memory, const uint32_t * counts, bool sparse )
 {
     uint64_t offset = 0;
 
     for ( int c = 0; c < RN_STORE_NUM_CLASSES; c++ )
     {
         rn_store_class_t * cls = &store->classes[c];
-        cls->chunk_bytes = rn_class_bytes[c];
+        cls->chunk_bytes = sparse && c == RN_STORE_SMALL ? ROCKETNET_LOW_BANDWIDTH_EVENT_BYTES : rn_class_bytes[c];
         cls->num_chunks = counts[c];
         cls->data = memory + offset;
         cls->meta = (uint32_t *) ( cls->data + (uint64_t) cls->num_chunks * cls->chunk_bytes );
@@ -368,7 +384,7 @@ bool rn_send_store_find( const rn_send_store_t * store, int bytes, uint32_t * ou
     }
 
     const rn_store_class_t * cls = &store->classes[rn_send_store_class_for( bytes )];
-    if ( cls->free_count == 0 )
+    if ( cls->free_count == 0 || (uint32_t) bytes > cls->chunk_bytes )
     {
         return false;
     }
@@ -558,7 +574,7 @@ static void rn_region_point( rn_region_t * region, uint8_t * base, const rn_regi
     region->queue = (uint32_t) ( layout->bytes[RN_PART_SEND_DESCRIPTORS] / sizeof( rn_send_descriptor_t ) );
     region->packets = (uint32_t) config->packets_in_flight;
     region->held_entries = 2 * region->window;
-    region->sent_index_entries = 2 * region->packets;
+    region->sent_index_entries = (uint32_t) ( layout->bytes[RN_PART_SENT_INDEX] / sizeof( rn_sent_index_t ) );
     region->sent_ref_entries = 16 * region->packets;
     region->delivery_entries = region->window + (uint32_t) config->unreliable_messages_per_update;
     region->holds = (uint32_t) config->sequenced_messages_held;
@@ -596,7 +612,7 @@ static void rn_region_point( rn_region_t * region, uint8_t * base, const rn_regi
     region->receipts = (rn_receipt_t *) ( base + layout->offset[RN_PART_RECEIPTS] );
     region->resend_fifo = (rn_resend_link_t *) ( base + layout->offset[RN_PART_RESEND_FIFO] );
     region->unreliable_ring = (rn_unreliable_entry_t *) ( base + layout->offset[RN_PART_UNRELIABLE_RING] );
-    region->unreliable_ring_entries = (uint32_t) ( 2 * layout->bytes[RN_PART_SEND_DESCRIPTORS] / sizeof( rn_send_descriptor_t ) );
+    region->unreliable_ring_entries = (uint32_t) ( layout->bytes[RN_PART_UNRELIABLE_RING] / sizeof( rn_unreliable_entry_t ) );
     region->send_spans = base + layout->offset[RN_PART_SEND_SPANS];
     region->span_bytes = (uint32_t) layout->bytes[RN_PART_SEND_SPANS];
 
@@ -604,7 +620,7 @@ static void rn_region_point( rn_region_t * region, uint8_t * base, const rn_regi
 
     region->store_memory = base + layout->offset[RN_PART_SEND_STORE];
     region->store_bytes = layout->bytes[RN_PART_SEND_STORE];
-    rn_send_store_init_counts( &region->store, region->store_memory, layout->store_chunks );
+    rn_send_store_init_counts( &region->store, region->store_memory, layout->store_chunks, config->low_bandwidth != 0 );
 
 #if ROCKETNET_RED_ZONES
     // ASan builds: the red zone after each part (sdk/rocketnet_memory.h)
@@ -702,7 +718,7 @@ void rn_region_carve( rn_region_t * region )
         store_chunks[c] = region->store.classes[c].num_chunks;
     }
 
-    rn_send_store_init_counts( &region->store, region->store_memory, store_chunks );
+    rn_send_store_init_counts( &region->store, region->store_memory, store_chunks, region->store.classes[RN_STORE_SMALL].chunk_bytes == ROCKETNET_LOW_BANDWIDTH_EVENT_BYTES );
 
     // the send spans: empty, nothing live (proofs/tla/RNSendSpans.tla, Reset)
 
@@ -714,7 +730,7 @@ void rn_region_carve( rn_region_t * region )
 
     memset( region->sent_packets, 0, sizeof( rn_sent_packet_t ) * region->packets );
     memset( region->sent_index, 0, sizeof( rn_sent_index_t ) * region->sent_index_entries );
-    memset( region->sent_refs, 0, sizeof( uint32_t ) * region->sent_ref_entries );
+    memset( region->sent_refs, 0, ( region->sent_index_entries ? sizeof( uint32_t ) : 1 ) * region->sent_ref_entries );
     memset( region->deliveries, 0, sizeof( rn_delivery_t ) * region->delivery_entries );
 
     for ( uint32_t h = 0; h < region->holds; h++ )

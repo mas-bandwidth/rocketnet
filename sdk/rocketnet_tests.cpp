@@ -6,6 +6,7 @@
 #include "../tests/test_env_source.h"
 #include "../tests/check_count.h"
 #include "rocketnet_internal.h"
+#include "rocketnet_constants.h"
 #include "rocketnet_crypto_tally.h"
 #include "rocketnet_ack.h"
 #if ROCKETNET_FIXED_POINT
@@ -7569,13 +7570,13 @@ void rocketnet_test_client_server_lossy_wire()
     rocketnet_counters_assert_conserved( &client_counters );
 }
 
-// test_swarm's server: ROCKETNET_MAX_CLIENTS clients, the transport's map
+// test_swarm's server: the regular build limit, the transport's map
 // ratios (ROCKETNET_ENCRYPTION_MAP_RATIO 2, ROCKETNET_USED_TOKEN_HISTORY_RATIO
 // 8). The case and its bound read these, so they cannot drift apart.
 
 enum
 {
-    ROCKETNET_SWARM_CLIENTS = ROCKETNET_MAX_CLIENTS,
+    ROCKETNET_SWARM_CLIENTS = ROCKETNET_REGULAR_BUILD_MAX_CLIENTS,
     ROCKETNET_SWARM_ENCRYPTION_MAP = ROCKETNET_SWARM_CLIENTS * 2,
     ROCKETNET_SWARM_TOKEN_HISTORY = ROCKETNET_SWARM_CLIENTS * 8,
     ROCKETNET_SWARM_RSS_MARGIN_MB = 32
@@ -7655,7 +7656,7 @@ void rocketnet_test_swarm()
 #define ROCKETNET_SWARM_LEAVES( i )     ( ( (i) % 10 ) == 8 )
 #define ROCKETNET_SWARM_ABANDONS( i )   ( ( (i) % 10 ) == 9 )
 
-    // the role counts at this build's ROCKETNET_MAX_CLIENTS (800, 100 and 100
+    // the role counts at this build's regular limit (800, 100 and 100
     // at the default 1000)
 
     int num_stays = 0, num_leaves = 0, num_abandons = 0;
@@ -10310,9 +10311,9 @@ void rocketnet_test_ack_apply_skips_acked_range()
     // unknown sequence is counted, and every record in range is visited once.
 
     struct rocketnet_ack_endpoint_t * endpoint = (struct rocketnet_ack_endpoint_t *)
-        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) );
+        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     rocketnet_check( endpoint );
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
 
     uint64_t acked[64];
     int acked_count = 0;
@@ -10372,9 +10373,9 @@ void rocketnet_test_ack_apply_counts_unknown_in_acked_run()
     // side counter.
 
     struct rocketnet_ack_endpoint_t * endpoint = (struct rocketnet_ack_endpoint_t *)
-        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) );
+        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     rocketnet_check( endpoint );
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
 
     uint64_t acked[64];
     int acked_count = 0;
@@ -10443,9 +10444,9 @@ void rocketnet_test_ack_apply_counts_unknown_in_acked_run()
 void rocketnet_test_ack_endpoint_processing()
 {
     struct rocketnet_ack_endpoint_t * endpoint = (struct rocketnet_ack_endpoint_t *)
-        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) );
+        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     rocketnet_check( endpoint );
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
 
     uint64_t acked[64];
     int acked_count = 0;
@@ -10508,7 +10509,7 @@ void rocketnet_test_ack_endpoint_processing()
         rocketnet_check( rocketnet_ack_block_build( bytes, 19, &accepted, endpoint->confirmed, &through ) == 15 );
         rocketnet_check( rocketnet_ack_block_build( bytes, 19, &accepted ) == 19 );
         rocketnet_check( endpoint->standalone_acks_sent == 2 && endpoint->ack_block_bytes_sent == 52 );
-        rocketnet_ack_endpoint_reset( endpoint );
+        rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
         rocketnet_check( !endpoint->confirmed && !endpoint->checkpoint && !endpoint->standalone_acks_sent && !endpoint->ack_block_bytes_sent );
         acked_count = 0;
         batch_full = 0;
@@ -10564,7 +10565,7 @@ void rocketnet_test_ack_endpoint_processing()
     // skipped arithmetically -- this returns immediately rather than
     // iterating what the sender asserts
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     for ( uint64_t s = 20000000; s <= 20000009; s++ )
     {
         rocketnet_ack_endpoint_record_sent( endpoint, s, 100, s, 1, ROCKETNET_TIME_SECONDS( 50 ) );
@@ -10588,7 +10589,7 @@ void rocketnet_test_ack_endpoint_processing()
     // a burned sequence -- consumed by an aborted send, never on the wire --
     // named inside the window counts unknown without disturbing neighbors
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     rocketnet_ack_endpoint_record_sent( endpoint, 1, 100, 500, 1, ROCKETNET_TIME_SECONDS( 60 ) );
     rocketnet_ack_endpoint_record_sent( endpoint, 3, 100, 501, 1, ROCKETNET_TIME_SECONDS( 60 ) );    // sequence 2 burned
     memset( &block, 0, sizeof( block ) );
@@ -10603,7 +10604,7 @@ void rocketnet_test_ack_endpoint_processing()
     // A full batch defers the overflow. Repeating the same block after
     // the batch drains surfaces the deferred ids.
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     for ( uint64_t s = 1; s <= 8; s++ )
     {
         rocketnet_ack_endpoint_record_sent( endpoint, s, 100, s, 1, ROCKETNET_TIME_SECONDS( 70 ) );
@@ -10634,7 +10635,7 @@ void rocketnet_test_ack_endpoint_processing()
 
     // ranges with gaps mark exactly the described sequences
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     for ( uint64_t s = 1; s <= 20; s++ )
     {
         rocketnet_ack_endpoint_record_sent( endpoint, s, 100, s, 1, ROCKETNET_TIME_SECONDS( 80 ) );
@@ -10657,7 +10658,7 @@ void rocketnet_test_ack_endpoint_processing()
     // the stats recompute: loss over the older half, rtt the minimum sample,
     // acked bandwidth counting only acknowledged bytes
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     for ( uint64_t s = 1; s <= (uint64_t) ROCKETNET_SENT_PACKET_BUFFER_SIZE; s++ )
     {
 #if ROCKETNET_FIXED_POINT
@@ -12939,6 +12940,8 @@ static const struct rn_test_config_field_t rn_test_client_config_fields[] = {
     RN_TEST_CONFIG_FIELD( rocketnet_client_config_t, num_link_mtus ),
     RN_TEST_CONFIG_FIELD( rocketnet_client_config_t, reserved_0 ),
     RN_TEST_CONFIG_FIELD( rocketnet_client_config_t, low_bandwidth ),
+    RN_TEST_CONFIG_FIELD( rocketnet_client_config_t, low_bandwidth_padding ),
+    RN_TEST_CONFIG_FIELD( rocketnet_client_config_t, low_bandwidth_outstanding_events ),
 };
 
 static const struct rn_test_config_field_t rn_test_server_config_fields[] = {
@@ -12991,6 +12994,8 @@ static const struct rn_test_config_field_t rn_test_server_config_fields[] = {
     RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, reserved_1 ),
 #endif // #if ROCKETNET_FIXED_POINT
     RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, low_bandwidth ),
+    RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, low_bandwidth_padding ),
+    RN_TEST_CONFIG_FIELD( rocketnet_server_config_t, low_bandwidth_outstanding_events ),
 };
 
 #undef RN_TEST_CONFIG_FIELD
@@ -13074,7 +13079,7 @@ static void rocketnet_test_public_config_fields_have_env( const char * type, con
         offsets[i] = descriptors[i].offset;
         sizes[i] = descriptors[i].size;
 
-        if ( strcmp( name, "config_bytes" ) == 0 || strcmp( name, "state_change_callback" ) == 0 || strcmp( name, "time_callback" ) == 0 || strcmp( name, "loopback_hub" ) == 0 || strcmp( name, "reserved_0" ) == 0 || strcmp( name, "reserved_1" ) == 0 )
+        if ( strcmp( name, "config_bytes" ) == 0 || strcmp( name, "low_bandwidth_padding" ) == 0 || strcmp( name, "state_change_callback" ) == 0 || strcmp( name, "time_callback" ) == 0 || strcmp( name, "loopback_hub" ) == 0 || strcmp( name, "reserved_0" ) == 0 || strcmp( name, "reserved_1" ) == 0 )
         {
             continue;
         }
@@ -14041,6 +14046,58 @@ void rocketnet_test_handshake_deadline_is_configured()
     rocketnet_check( rocketnet_config_validate( "server", &config, fields, num_fields ) );
 }
 
+static void rocketnet_test_compact_acks()
+{
+    rocketnet_ack_block_t block = {};
+    rocketnet_replay_protection_t replay = {};
+    uint8_t bytes[ROCKETNET_ACK_BLOCK_MAX_BYTES] = {};
+    rocketnet_check( rn_sparse_ack_build( bytes, 6, &replay ) == 0 );
+    rocketnet_check( rn_sparse_ack_build( bytes, 7, &replay ) == 7 );
+    rocketnet_check( rn_sparse_ack_read( &block, bytes, 7, UINT64_C(1) << 32 ) == 7 && block.largest == 0 );
+    rocketnet_check( !rocketnet_ack_block_read( &block, bytes, sizeof( bytes ), 0 ) );
+    rocketnet_check( rocketnet_ack_block_build( bytes, sizeof( bytes ), &replay ) == 7 );
+    rocketnet_check( !rn_sparse_ack_read( &block, bytes, 7, 0 ) );
+
+    const uint64_t largest_values[] = { 64, 65, 4096, 4097, 0xffffffffULL, 0x100000000ULL, 0x100000001ULL };
+    const uint64_t masks[] = { 1, 3, UINT64_MAX, 0x8000000000000001ULL, 0x5555555555555555ULL, 0x82001f07ULL };
+    for ( uint64_t largest : largest_values )
+    {
+        for ( uint64_t mask : masks )
+        {
+            replay = {};
+            for ( unsigned i = 64; i > 0; --i )
+            {
+                if ( mask & ( UINT64_C(1) << ( i - 1 ) ) )
+                {
+                    rocketnet_replay_advance( &replay, largest - ( i - 1 ) );
+                }
+            }
+            for ( int capacity : { 7, 15 } )
+            {
+                const int n = rn_sparse_ack_build( bytes, capacity, &replay );
+                rocketnet_check( n == 7 || n == 15 );
+                rocketnet_check( !rocketnet_ack_block_read( &block, bytes, sizeof( bytes ), largest ) );
+                for ( int i = 0; i < n; ++i )
+                {
+                    rocketnet_check( !rn_sparse_ack_read( &block, bytes, i, largest ) );
+                }
+                rocketnet_check( !rn_sparse_ack_read( &block, bytes, n, largest - 1 ) );
+                rocketnet_check( rn_sparse_ack_read( &block, bytes, n, largest ) == n && block.largest == largest );
+                uint64_t received = 0;
+                unsigned offset = 0;
+                for ( int i = -1; i < block.num_ranges; ++i )
+                {
+                    if ( i >= 0 ) offset += block.range_gap[i];
+                    const unsigned length = i < 0 ? block.first_range_length : block.range_length[i];
+                    rocketnet_check( offset + length <= 64 );
+                    for ( unsigned j = 0; j < length; ++j ) received |= UINT64_C(1) << offset++;
+                }
+                rocketnet_check( received == ( capacity == 7 ? mask & ~( mask + 1 ) : mask ) );
+            }
+        }
+    }
+}
+
 static void rocketnet_test_low_bandwidth_buffers()
 {
     rocketnet_check( rocketnet_server_receive_buffer_request( 20000 ) == 500000000 );
@@ -14073,6 +14130,24 @@ static void rocketnet_test_low_bandwidth_buffers()
     rocketnet_server_transport_config_t config;
     rocketnet_check( rocketnet_server_config_resolve( &server, false, &config, &message, &kbps ) );
     rocketnet_check( config.low_bandwidth == 1 );
+#if ROCKETNET_DEV
+    rocketnet_test_env_guard_t client_mode, server_mode;
+    rocketnet_test_env_save( &client_mode, "ROCKETNET_CLIENT_LOW_BANDWIDTH" );
+    rocketnet_test_env_save( &server_mode, "ROCKETNET_SERVER_LOW_BANDWIDTH" );
+    rocketnet_test_env_setenv( client_mode.name, "2", 1 );
+    rocketnet_test_env_setenv( server_mode.name, "2", 1 );
+    rocketnet_check( rocketnet_client_config_resolve( &client, true, &client_transport, &message, &kbps ) );
+    rocketnet_check( client_transport.low_bandwidth == ROCKETNET_LOW_BANDWIDTH_COMPACT && message.num_channels == 1 );
+    rocketnet_check( rocketnet_server_config_resolve( &server, true, &config, &message, &kbps ) );
+    rocketnet_check( config.low_bandwidth == ROCKETNET_LOW_BANDWIDTH_COMPACT && message.packets_in_flight == 64 );
+    rocketnet_test_env_setenv( client_mode.name, "3", 1 );
+    rocketnet_test_env_setenv( server_mode.name, "3", 1 );
+    rocketnet_check( !rocketnet_client_config_resolve( &client, true, &client_transport, &message, &kbps ) );
+    rocketnet_check( !rocketnet_server_config_resolve( &server, true, &config, &message, &kbps ) );
+    rocketnet_test_env_restore( &server_mode );
+    rocketnet_test_env_restore( &client_mode );
+    rocketnet_check( rocketnet_server_config_resolve( &server, false, &config, &message, &kbps ) );
+#endif // #if ROCKETNET_DEV
     const char * transports[] = { "portable", "msgx", "gso", "io_uring", "iocp", "rio", "xdp" };
     for ( const char * transport : transports )
     {
@@ -16160,12 +16235,12 @@ void rocketnet_test_server_host_memory_estimate_bounds_the_plan()
             uint64_t receive_bytes;
         };
 
-        const uint64_t max_clients = (uint64_t) ROCKETNET_MAX_CLIENTS;
+        const uint64_t max_clients = (uint64_t) ROCKETNET_REGULAR_BUILD_MAX_CLIENTS;
         const uint64_t max_shared_receive = max_clients * 25000ull > 1000000ull ? max_clients * 25000ull : 1000000ull;
         const struct rocketnet_msgx_estimate_case_t cases[] = {
             { 1, 1065536ull, 1065536ull },
             { 1000, 66536000ull, 90536000ull },
-            { ROCKETNET_MAX_CLIENTS, 1000000ull + max_clients * 65536ull, max_shared_receive + max_clients * 65536ull },
+            { ROCKETNET_REGULAR_BUILD_MAX_CLIENTS, 1000000ull + max_clients * 65536ull, max_shared_receive + max_clients * 65536ull },
 #if !ROCKETNET_FIXED_POINT
             { ROCKETNET_MSGX_TABLE_MAX_SLOTS + 1, 0, 0 },
 #endif // #if !ROCKETNET_FIXED_POINT
@@ -16771,6 +16846,7 @@ static const struct rocketnet_unit_test_t rocketnet_unit_tests[] = {
     { "test_config_bytes_exact", rocketnet_test_config_bytes_exact },
 #endif // #if ROCKETNET_DEV
     { "test_handshake_deadline_is_configured", rocketnet_test_handshake_deadline_is_configured },
+    { "test_compact_acks", rocketnet_test_compact_acks },
     { "test_low_bandwidth_buffers", rocketnet_test_low_bandwidth_buffers },
     { "test_low_bandwidth_timing", rocketnet_test_low_bandwidth_timing },
     { "test_config_validation", rocketnet_test_config_validation },

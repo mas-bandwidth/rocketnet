@@ -931,7 +931,7 @@ static void * rocketnet_iocp_test_post_admitted_context = NULL;
 static bool rocketnet_iocp_test_accept_posts = false;
 #endif // #if ROCKETNET_DEV
 
-static_assert( ROCKETNET_POWER_OF_TWO_AT_LEAST( 2 * ROCKETNET_MAX_CLIENTS ) <= UINT16_MAX + 1,
+static_assert( ROCKETNET_POWER_OF_TWO_AT_LEAST( 2 * ROCKETNET_REGULAR_BUILD_MAX_CLIENTS ) <= UINT16_MAX + 1,
                "packet handles reserve sixteen bits for the operation index: every index of the largest send queue fits them" );
 
 static std::atomic<uint64_t> rocketnet_iocp_next_owner_epoch{ 1 };
@@ -2044,7 +2044,7 @@ struct rocketnet_iocp_sized_layout_t
 static bool rocketnet_iocp_sized_layout( int max_clients, int workers, rocketnet_iocp_sized_layout_t * layout )
 {
     memset( layout, 0, sizeof( *layout ) );
-    if ( max_clients < 1 || max_clients > ROCKETNET_MAX_CLIENTS || workers < 1 || workers > ROCKETNET_IOCP_MAX_WORKERS )
+    if ( max_clients < 1 || max_clients > ROCKETNET_REGULAR_BUILD_MAX_CLIENTS || workers < 1 || workers > ROCKETNET_IOCP_MAX_WORKERS )
     {
         return false;
     }
@@ -2543,9 +2543,9 @@ rocketnet_server_iocp_t * rocketnet_server_iocp_create_threads( void * context, 
         rocketnet_warn( "iocp transport refused: worker count %d is outside 1..%d", num_workers, ROCKETNET_IOCP_MAX_WORKERS );
         return NULL;
     }
-    if ( max_clients < 1 || max_clients > ROCKETNET_MAX_CLIENTS )
+    if ( max_clients < 1 || max_clients > ROCKETNET_REGULAR_BUILD_MAX_CLIENTS )
     {
-        rocketnet_warn( "iocp transport refused: max_clients %d is outside 1..%d", max_clients, ROCKETNET_MAX_CLIENTS );
+        rocketnet_warn( "iocp transport refused: max_clients %d is outside 1..%d", max_clients, ROCKETNET_REGULAR_BUILD_MAX_CLIENTS );
         return NULL;
     }
 

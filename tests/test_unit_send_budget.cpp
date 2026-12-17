@@ -538,6 +538,7 @@ static void test_runtime_change_takes_effect_next_window()
 
 #if ROCKETNET_DEV
 static rocketnet_ack_endpoint_t g_endpoint;
+static rn_full_history_t g_history;
 static rocketnet_replay_protection_t g_replay;
 static uint8_t g_frame[ROCKETNET_FRAME_STRIDE];
 
@@ -551,7 +552,7 @@ static void test_wire_bytes_match_the_transport()
         test_key[i] = (uint8_t) ( 0x40 + i );
     }
 
-    rocketnet_ack_endpoint_reset( &g_endpoint );
+    rocketnet_ack_endpoint_reset( &g_endpoint, &g_history );
     memset( &g_replay, 0, sizeof( g_replay ) );
 
     // a receive history with gaps, so the ack block carries ranges
@@ -623,7 +624,7 @@ static void test_wire_bytes_match_the_transport()
     // transport's bandwidth_sent_kbps over the window it measures agrees
 
     const uint32_t kbps = 1000;
-    rocketnet_ack_endpoint_reset( &g_endpoint );
+    rocketnet_ack_endpoint_reset( &g_endpoint, &g_history );
 
     rocketnet_send_budget_t budget;
     check( rocketnet_send_budget_init( &budget, kbps, 0.0 ) );

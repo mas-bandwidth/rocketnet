@@ -779,18 +779,9 @@ static void standard_receive_processing_counters()
         standard_client_teardown( &client );
     }
 
-    // the client has no opinion about the server's slot count: a keep-alive
-    // naming a count above this build's ROCKETNET_MAX_CLIENTS, up to and
-    // including ROCKETNET_KEEP_ALIVE_MAX_SLOT_COUNT (the largest buildable
-    // count), is accepted and connects the client to slot x of y.
-    //
-    // A count one above this build's ROCKETNET_MAX_CLIENTS is still a slot
-    // count some server can be built with only while this build is below the
-    // ceiling: every build except one at the ceiling (ROCKETNET_MAX_CLIENTS
-    // 32768) runs that case. At the ceiling, ROCKETNET_MAX_CLIENTS + 1 is the
-    // ceiling + 1, which the block below refuses. The exact-ceiling count
-    // (32768 accepted) and the ceiling + 1 refusal run in every build.
-#if ROCKETNET_MAX_CLIENTS < ROCKETNET_KEEP_ALIVE_MAX_SLOT_COUNT
+    // A regular server may have more clients than the local build, up to
+    // the regular wire limit. Larger counts need low-bandwidth mode.
+#if ROCKETNET_MAX_CLIENTS < ROCKETNET_REGULAR_MAX_CLIENTS
     {
         static struct standard_client_t client;
         standard_client_setup( &client, ROCKETNET_CLIENT_TRANSPORT_STATE_SENDING_CONNECTION_RESPONSE );
@@ -805,7 +796,7 @@ static void standard_receive_processing_counters()
 
         standard_client_teardown( &client );
     }
-#endif // #if ROCKETNET_MAX_CLIENTS < ROCKETNET_KEEP_ALIVE_MAX_SLOT_COUNT
+#endif // #if ROCKETNET_MAX_CLIENTS < ROCKETNET_REGULAR_MAX_CLIENTS
     {
         static struct standard_client_t client;
         standard_client_setup( &client, ROCKETNET_CLIENT_TRANSPORT_STATE_SENDING_CONNECTION_RESPONSE );
@@ -890,6 +881,45 @@ static void standard_receive_processing_counters()
         standard_client_teardown( &client );
     }
 }
+
+// Count and index stay 32-bit on the wire, including in a default client build.
+// Mode 1 uses the regular ACK block so the only difference here is slot policy.
+static void test_keep_alive_low_bandwidth_slot_limits()
+{
+    const uint32_t counts[] = { 32768u, 32769u, 262144u, 262145u };
+    for ( int mode = 0; mode <= 1; ++mode )
+    {
+        for ( const uint32_t count : counts )
+        {
+            static struct standard_client_t client;
+            standard_client_setup( &client, ROCKETNET_CLIENT_TRANSPORT_STATE_SENDING_CONNECTION_RESPONSE );
+            client.client.low_bandwidth = (uint8_t) mode;
+
+            uint8_t plaintext[ROCKETNET_ACK_BLOCK_MIN_BYTES + 8];
+            uint8_t * p = plaintext + standard_fresh_block( plaintext );
+            rocketnet_write_uint32( &p, count - 1 );
+            rocketnet_write_uint32( &p, count );
+            uint8_t packet[ROCKETNET_MAX_PACKET_BYTES];
+            const int bytes = standard_seal( ROCKETNET_CONNECTION_KEEP_ALIVE_PACKET, 1000, plaintext,
+                                             (int) ( p - plaintext ), standard_server_to_client_key, packet );
+            standard_client_process( &client, packet, bytes );
+            if ( count <= ( mode ? 262144u : 32768u ) )
+            {
+                rocketnet_unit_check( client.client.state == ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECTED );
+                rocketnet_unit_check( client.client.max_clients == (int) count );
+                rocketnet_unit_check( client.client.client_index == (int) count - 1 );
+            }
+            else
+            {
+                rocketnet_unit_check( client.client.state == ROCKETNET_CLIENT_TRANSPORT_STATE_SENDING_CONNECTION_RESPONSE );
+                rocketnet_unit_check( client.counters.values[ROCKETNET_COUNTER_CLIENT_KEEP_ALIVE_WRONG_OPENED_SIZE] == 1 );
+            }
+            standard_client_teardown( &client );
+        }
+    }
+}
+
+REGISTER_UNIT_TEST( test_keep_alive_low_bandwidth_slot_limits );
 
 static void test_standard_receive_processing_vectors()
 {

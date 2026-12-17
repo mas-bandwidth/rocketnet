@@ -1,5 +1,6 @@
 /* RocketNet. Copyright 2026 Más Bandwidth LLC. Licensed under AGPL-3.0-or-later or MBSL-1.0. See LICENSE and MBSL.md. */
 #include "rocketnet_driver.h"
+#include "rocketnet_constants.h"
 #include "rocketnet_driver_loopback.h"
 #include <atomic>
 #include <new>
@@ -71,8 +72,9 @@ struct rocketnet_loopback_hub_t
     uint16_t bound[2][65536];
 };
 
-ROCKETNET_STATIC_ASSERT( ROCKETNET_MAX_CLIENTS + 1 < 65535, "an endpoint's record index plus one fits the bound table" );
-ROCKETNET_STATIC_ASSERT( ROCKETNET_MAX_CLIENTS + 1 < ROCKETNET_LOOPBACK_LAST_PORT, "the ephemeral range can hold every endpoint without port 0" );
+// One local port per endpoint. Large low-bandwidth servers use network transports.
+ROCKETNET_STATIC_ASSERT( ROCKETNET_REGULAR_BUILD_MAX_CLIENTS + 1 < 65535, "an endpoint's record index plus one fits the bound table" );
+ROCKETNET_STATIC_ASSERT( ROCKETNET_REGULAR_BUILD_MAX_CLIENTS + 1 < ROCKETNET_LOOPBACK_LAST_PORT, "the ephemeral range can hold every endpoint without port 0" );
 ROCKETNET_STATIC_ASSERT( offsetof( rocketnet_loopback_hub_t, header ) == 0, "the hub header is at the start of the hub" );
 
 // the layout id: the sizes and offsets two copies of the library must agree on
@@ -496,7 +498,7 @@ uint64_t rocketnet_loopback_hub_bytes( int max_clients )
     // the hub's one block: the hub, the endpoint records, their send failure
     // counters, the server's queue and each client's queue, each part aligned
 
-    if ( max_clients < 1 || max_clients > ROCKETNET_MAX_CLIENTS )
+    if ( max_clients < 1 || max_clients > ROCKETNET_REGULAR_BUILD_MAX_CLIENTS )
     {
         return 0;
     }
@@ -535,9 +537,9 @@ rocketnet_loopback_hub_t * rocketnet_loopback_hub_create( void * context, int ma
         return NULL;
     }
 
-    if ( max_clients < 1 || max_clients > ROCKETNET_MAX_CLIENTS )
+    if ( max_clients < 1 || max_clients > ROCKETNET_REGULAR_BUILD_MAX_CLIENTS )
     {
-        rocketnet_error( "rocketnet_loopback_hub_create refused: max_clients is %d, expected 1 .. %d", max_clients, (int) ROCKETNET_MAX_CLIENTS );
+        rocketnet_error( "rocketnet_loopback_hub_create refused: max_clients is %d, expected 1 .. %d", max_clients, (int) ROCKETNET_REGULAR_BUILD_MAX_CLIENTS );
 
         if ( status )
         {

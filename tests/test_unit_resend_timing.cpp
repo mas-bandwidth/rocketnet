@@ -466,15 +466,16 @@ static void test_resend_timing_witness_replays()
 REGISTER_UNIT_TEST( test_resend_timing_witness_replays );
 #endif // #if ROCKETNET_DEV
 
-// Revision 1 has fifteen ints. Revision 2 adds two send budgets and
-// revision 3 adds the low bandwidth flag. Keep both prefixes intact.
+// Revision 1 has fifteen ints. Revision 2 adds two send budgets, revision
+// 3 the low bandwidth mode and revision 4 the local event limit.
 static void test_message_config_revision_sizes()
 {
     check( ROCKETNET_MESSAGE_CONFIG_BYTES_1 == ROCKETNET_MESSAGE_CONFIG_ABI1_BYTES );
     check( offsetof( rocketnet_message_config_t, reliable_message_timeout_ms ) == ROCKETNET_MESSAGE_CONFIG_ABI1_BYTES - sizeof( int ) );
     check( offsetof( rocketnet_message_config_t, low_bandwidth ) == ROCKETNET_MESSAGE_CONFIG_BYTES_2 );
-    check( sizeof( rocketnet_message_config_t ) == ROCKETNET_MESSAGE_CONFIG_BYTES_3 );
-    check( sizeof( rocketnet_message_config_t ) == ROCKETNET_MESSAGE_CONFIG_ABI1_BYTES + 3 * sizeof( int ) );
+    check( offsetof( rocketnet_message_config_t, low_bandwidth_outstanding_events ) == ROCKETNET_MESSAGE_CONFIG_BYTES_3 );
+    check( sizeof( rocketnet_message_config_t ) == ROCKETNET_MESSAGE_CONFIG_BYTES_4 );
+    check( sizeof( rocketnet_message_config_t ) == ROCKETNET_MESSAGE_CONFIG_ABI1_BYTES + 4 * sizeof( int ) );
 }
 
 REGISTER_UNIT_TEST( test_message_config_revision_sizes );

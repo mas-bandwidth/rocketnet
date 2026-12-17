@@ -286,6 +286,7 @@ static void test_sized_config_message_revision_1_reads_budget_defaults()
     check( read.client_send_kbps == 1000 );
     check( read.server_send_kbps == 10000 );
     check( read.low_bandwidth == 0 );
+    check( read.low_bandwidth_outstanding_events == 32 );
 }
 
 static void test_sized_config_refuses_unknown_size()
@@ -894,7 +895,8 @@ static void test_public_server_disconnect_allowance_revision_and_copy()
     check( defaults.disconnect_packets_per_update == ROCKETNET_DEFAULT_SERVER_DISCONNECT_PACKETS_PER_UPDATE );
     check( defaults.handshakes_per_update == ROCKETNET_DEFAULT_SERVER_HANDSHAKES_PER_UPDATE );
     check( ROCKETNET_SERVER_CONFIG_BYTES_1 < ROCKETNET_SERVER_CONFIG_BYTES_2 );
-    check( ROCKETNET_SERVER_CONFIG_BYTES_2 < ROCKETNET_SERVER_CONFIG_BYTES_3 && ROCKETNET_SERVER_CONFIG_BYTES_3 < ROCKETNET_SERVER_CONFIG_BYTES_4 && ROCKETNET_SERVER_CONFIG_BYTES_4 < ROCKETNET_SERVER_CONFIG_BYTES_5 && ROCKETNET_SERVER_CONFIG_BYTES_5 < ROCKETNET_SERVER_CONFIG_BYTES_6 && ROCKETNET_SERVER_CONFIG_BYTES_6 < ROCKETNET_SERVER_CONFIG_BYTES_7 && ROCKETNET_SERVER_CONFIG_BYTES_7 < ROCKETNET_SERVER_CONFIG_BYTES_8 && ROCKETNET_SERVER_CONFIG_BYTES_8 < ROCKETNET_SERVER_CONFIG_BYTES_9 && ROCKETNET_SERVER_CONFIG_BYTES_9 < ROCKETNET_SERVER_CONFIG_BYTES_11 && ROCKETNET_SERVER_CONFIG_BYTES_11 == sizeof( defaults ) );
+    check( ROCKETNET_SERVER_CONFIG_BYTES_2 < ROCKETNET_SERVER_CONFIG_BYTES_3 && ROCKETNET_SERVER_CONFIG_BYTES_3 < ROCKETNET_SERVER_CONFIG_BYTES_4 && ROCKETNET_SERVER_CONFIG_BYTES_4 < ROCKETNET_SERVER_CONFIG_BYTES_5 && ROCKETNET_SERVER_CONFIG_BYTES_5 < ROCKETNET_SERVER_CONFIG_BYTES_6 && ROCKETNET_SERVER_CONFIG_BYTES_6 < ROCKETNET_SERVER_CONFIG_BYTES_7 && ROCKETNET_SERVER_CONFIG_BYTES_7 < ROCKETNET_SERVER_CONFIG_BYTES_8 && ROCKETNET_SERVER_CONFIG_BYTES_8 < ROCKETNET_SERVER_CONFIG_BYTES_9 && ROCKETNET_SERVER_CONFIG_BYTES_9 < ROCKETNET_SERVER_CONFIG_BYTES_11 );
+    check( ROCKETNET_SERVER_CONFIG_BYTES_11 < ROCKETNET_SERVER_CONFIG_BYTES_12 && ROCKETNET_SERVER_CONFIG_BYTES_12 == sizeof( defaults ) );
 
     struct rocketnet_server_config_t old_caller;
     memset( &old_caller, 0xCD, sizeof( old_caller ) );
@@ -1007,6 +1009,51 @@ static void test_public_config_bytes_before_low_bandwidth()
     sized_config_test_keys( &server );
     server.max_clients = 1;
     check( rocketnet_server_required_memory( &server ) > 0 );
+}
+
+static void test_public_config_low_bandwidth_limits()
+{
+    // A v1.7.0 caller supplies low_bandwidth but no event limit. Neither
+    // default initialization nor sizing may touch the field past the prefix.
+    rocketnet_client_config_t client = {};
+    client.config_bytes = ROCKETNET_CLIENT_CONFIG_BYTES_6;
+    client.low_bandwidth_outstanding_events = -1;
+    check( rocketnet_client_default_config_internal( &client ) == ROCKETNET_STATUS_OK );
+    check( client.low_bandwidth_outstanding_events == -1 );
+    sized_config_client_filter( &client );
+    client.low_bandwidth = 1;
+    check( rocketnet_client_required_memory( &client ) > 0 );
+
+    rocketnet_server_config_t server = {};
+    server.config_bytes = ROCKETNET_SERVER_CONFIG_BYTES_11;
+    server.low_bandwidth_outstanding_events = -1;
+    check( rocketnet_server_default_config_internal( &server ) == ROCKETNET_STATUS_OK );
+    check( server.low_bandwidth_outstanding_events == -1 );
+    sized_config_test_keys( &server );
+    server.max_clients = 1;
+    server.low_bandwidth = 1;
+    check( rocketnet_server_required_memory( &server ) > 0 );
+
+    check( rocketnet_client_default_config( &client ) == ROCKETNET_STATUS_OK );
+    check( rocketnet_server_default_config( &server ) == ROCKETNET_STATUS_OK );
+    sized_config_client_filter( &client );
+    sized_config_test_keys( &server );
+    server.max_clients = 1;
+    check( client.low_bandwidth_outstanding_events == 32 );
+    check( server.low_bandwidth_outstanding_events == 32 );
+    client.low_bandwidth = server.low_bandwidth = ROCKETNET_LOW_BANDWIDTH_COMPACT;
+    const int limits[] = { 0, 1, 32, 64, 65 };
+    for ( int limit : limits )
+    {
+        client.low_bandwidth_outstanding_events = server.low_bandwidth_outstanding_events = limit;
+        const bool valid = limit >= 1 && limit <= 64;
+        check( ( rocketnet_client_required_memory( &client ) > 0 ) == valid );
+        check( ( rocketnet_server_required_memory( &server ) > 0 ) == valid );
+    }
+    client.low_bandwidth_outstanding_events = server.low_bandwidth_outstanding_events = 32;
+    client.low_bandwidth = server.low_bandwidth = 3;
+    check( rocketnet_client_required_memory( &client ) == 0 );
+    check( rocketnet_server_required_memory( &server ) == 0 );
 }
 
 static void test_public_config_bytes_newer_larger_ignores_the_tail()
@@ -1307,6 +1354,7 @@ REGISTER_UNIT_TEST( test_sized_config_server_create_checks_the_config );
 REGISTER_UNIT_TEST( test_public_config_bytes_zeroed_is_refused );
 REGISTER_UNIT_TEST( test_public_config_bytes_older_smaller_reads_the_prefix );
 REGISTER_UNIT_TEST( test_public_config_bytes_before_low_bandwidth );
+REGISTER_UNIT_TEST( test_public_config_low_bandwidth_limits );
 REGISTER_UNIT_TEST( test_public_config_bytes_newer_larger_ignores_the_tail );
 #if ROCKETNET_DEV
 REGISTER_UNIT_TEST( test_public_config_short_transport_name_is_copied_whole );

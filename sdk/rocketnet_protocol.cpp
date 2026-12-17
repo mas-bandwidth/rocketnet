@@ -508,7 +508,7 @@ bool rocketnet_session_elicits_ack( uint8_t packet_type )
 }
 
 int rocketnet_session_ack_block_build( uint8_t * output, int packet_bytes, int other_bytes, const struct rocketnet_replay_protection_t * accepted,
-                                       uint64_t confirmed, uint64_t * complete_through )
+                                       uint64_t confirmed, uint64_t * complete_through, bool sparse )
 {
     rocketnet_assert( packet_bytes >= ROCKETNET_CONNECTION_PAYLOAD_MIN_WIRE_BYTES && packet_bytes <= ROCKETNET_SEND_BUDGET );
 
@@ -516,6 +516,13 @@ int rocketnet_session_ack_block_build( uint8_t * output, int packet_bytes, int o
     if ( capacity > ROCKETNET_ACK_BLOCK_MAX_BYTES )
     {
         capacity = ROCKETNET_ACK_BLOCK_MAX_BYTES;
+    }
+    if ( sparse )
+    {
+        // A compact block only reports its 64-packet window. It cannot
+        // confirm the entire preceding range for ACK-of-ACK pruning.
+        if ( complete_through ) *complete_through = 0;
+        return rn_sparse_ack_build( output, capacity, accepted );
     }
     return rocketnet_ack_block_build( output, capacity, accepted, confirmed, complete_through );
 }

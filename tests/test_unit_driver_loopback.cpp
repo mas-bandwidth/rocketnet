@@ -14,6 +14,7 @@
 #include "rocketnet_driver_loopback.h"
 #include "rocketnet.h"
 #include "rocketnet_internal.h"
+#include "rocketnet_constants.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -910,7 +911,7 @@ static void test_server_counts_zero_length_datagram_as_too_short()
 
 static long loopback_full_hub_rss_bound_mb()
 {
-    return suite_rss_bound_mb( rocketnet_loopback_hub_bytes( ROCKETNET_MAX_CLIENTS ) + rocketnet_allocation_overhead(), 32 );
+    return suite_rss_bound_mb( rocketnet_loopback_hub_bytes( ROCKETNET_REGULAR_BUILD_MAX_CLIENTS ) + rocketnet_allocation_overhead(), 32 );
 }
 
 SUITE_CASE_RSS_BOUND( test_loopback_transport_io_holds_max_clients_plus_server, loopback_full_hub_rss_bound_mb );
@@ -929,7 +930,7 @@ static const rlim_t LOOPBACK_FULL_HUB_DESCRIPTOR_SLACK = 256;
 
 static bool loopback_full_hub_descriptors( struct rlimit * restore )
 {
-    const rlim_t need = (rlim_t) ROCKETNET_MAX_CLIENTS + LOOPBACK_FULL_HUB_DESCRIPTOR_SLACK;
+    const rlim_t need = (rlim_t) ROCKETNET_REGULAR_BUILD_MAX_CLIENTS + LOOPBACK_FULL_HUB_DESCRIPTOR_SLACK;
     if ( getrlimit( RLIMIT_NOFILE, restore ) != 0 )
     {
         printf( "error: cannot read RLIMIT_NOFILE (%s)\n", strerror( errno ) );
@@ -942,7 +943,7 @@ static bool loopback_full_hub_descriptors( struct rlimit * restore )
     if ( restore->rlim_max != RLIM_INFINITY && restore->rlim_max < need )
     {
         printf( "error: RLIMIT_NOFILE hard limit %llu is below the %llu descriptors %d loopback clients need\n", (unsigned long long) restore->rlim_max,
-                (unsigned long long) need, (int) ROCKETNET_MAX_CLIENTS );
+                (unsigned long long) need, (int) ROCKETNET_REGULAR_BUILD_MAX_CLIENTS );
         return false;
     }
     struct rlimit raised = *restore;
@@ -950,7 +951,7 @@ static bool loopback_full_hub_descriptors( struct rlimit * restore )
     if ( setrlimit( RLIMIT_NOFILE, &raised ) != 0 )
     {
         printf( "error: cannot raise RLIMIT_NOFILE from %llu to %llu for %d loopback clients (%s)\n", (unsigned long long) restore->rlim_cur,
-                (unsigned long long) need, (int) ROCKETNET_MAX_CLIENTS, strerror( errno ) );
+                (unsigned long long) need, (int) ROCKETNET_REGULAR_BUILD_MAX_CLIENTS, strerror( errno ) );
         return false;
     }
     return true;
@@ -966,7 +967,7 @@ static void test_loopback_transport_io_holds_max_clients_plus_server()
 
     debug_crt_scale_allocator_scope_t scale_allocator; // tests/msan_scale_allocator.h: the hub for every build slot
     const rocketnet_transport_backend_t * backend = &rocketnet_loopback_transport;
-    rocketnet_test_loopback_hub_clients( ROCKETNET_MAX_CLIENTS );
+    rocketnet_test_loopback_hub_clients( ROCKETNET_REGULAR_BUILD_MAX_CLIENTS );
     rocketnet_loopback_hub_t * hub = rocketnet_test_loopback_hub();
 
     rocketnet_server_transport_config_t server_config;
@@ -986,23 +987,23 @@ static void test_loopback_transport_io_holds_max_clients_plus_server()
     client_config.loopback_hub = hub;
 
     const rocketnet_client_transport_io_config_t client_setup = { "loopback", &client_config, NULL };
-    rocketnet_client_transport_io_t * clients = (rocketnet_client_transport_io_t *) calloc( ROCKETNET_MAX_CLIENTS, sizeof( rocketnet_client_transport_io_t ) );
-    rocketnet_address_t * client_addresses = (rocketnet_address_t *) calloc( ROCKETNET_MAX_CLIENTS, sizeof( rocketnet_address_t ) );
+    rocketnet_client_transport_io_t * clients = (rocketnet_client_transport_io_t *) calloc( ROCKETNET_REGULAR_BUILD_MAX_CLIENTS, sizeof( rocketnet_client_transport_io_t ) );
+    rocketnet_address_t * client_addresses = (rocketnet_address_t *) calloc( ROCKETNET_REGULAR_BUILD_MAX_CLIENTS, sizeof( rocketnet_address_t ) );
     rocketnet_unit_check( clients && client_addresses );
 
-    for ( int i = 0; i < ROCKETNET_MAX_CLIENTS; ++i )
+    for ( int i = 0; i < ROCKETNET_REGULAR_BUILD_MAX_CLIENTS; ++i )
     {
         rocketnet_unit_check( rocketnet_address_parse( &client_addresses[i], "127.0.0.1:0" ) );
         rocketnet_unit_check( rocketnet_client_transport_io_open( backend->client, NULL, &client_setup, &client_addresses[i], &clients[i] ) );
         rocketnet_unit_check( client_addresses[i].port != 0 );
     }
 
-    rocketnet_unit_check( rocketnet_loopback_endpoints_live( hub ) == ROCKETNET_MAX_CLIENTS + 1 );
+    rocketnet_unit_check( rocketnet_loopback_endpoints_live( hub ) == ROCKETNET_REGULAR_BUILD_MAX_CLIENTS + 1 );
 
     const uint8_t data[] = { 1, 2, 3, 4 };
     rocketnet_address_t to = server_address;
     set_ipv4_loopback( to );
-    for ( int i = 0; i < ROCKETNET_MAX_CLIENTS; ++i )
+    for ( int i = 0; i < ROCKETNET_REGULAR_BUILD_MAX_CLIENTS; ++i )
     {
         clients[i].operations->send( clients[i].instance, &to, data, sizeof( data ) );
     }
@@ -1012,11 +1013,11 @@ static void test_loopback_transport_io_holds_max_clients_plus_server()
     uint8_t * batch = (uint8_t *) malloc( (size_t) stride * capacity );
     rocketnet_address_t * froms = (rocketnet_address_t *) malloc( sizeof( rocketnet_address_t ) * capacity );
     int * batch_bytes = (int *) malloc( sizeof( int ) * capacity );
-    bool * seen = (bool *) calloc( ROCKETNET_MAX_CLIENTS, sizeof( bool ) );
+    bool * seen = (bool *) calloc( ROCKETNET_REGULAR_BUILD_MAX_CLIENTS, sizeof( bool ) );
     rocketnet_unit_check( batch && froms && batch_bytes && seen );
 
     int total = 0;
-    while ( total < ROCKETNET_MAX_CLIENTS )
+    while ( total < ROCKETNET_REGULAR_BUILD_MAX_CLIENTS )
     {
         const int received = server.operations->receive_batch( server.instance, froms, batch, stride, batch_bytes, capacity );
         rocketnet_unit_check( received > 0 );
@@ -1027,7 +1028,7 @@ static void test_loopback_transport_io_holds_max_clients_plus_server()
             rocketnet_unit_check( memcmp( batch + (size_t) i * stride, data, sizeof( data ) ) == 0 );
 
             int index = -1;
-            for ( int c = 0; c < ROCKETNET_MAX_CLIENTS; ++c )
+            for ( int c = 0; c < ROCKETNET_REGULAR_BUILD_MAX_CLIENTS; ++c )
             {
                 if ( client_addresses[c].port == froms[i].port )
                 {
@@ -1042,15 +1043,15 @@ static void test_loopback_transport_io_holds_max_clients_plus_server()
         }
     }
 
-    rocketnet_unit_check( total == ROCKETNET_MAX_CLIENTS );
+    rocketnet_unit_check( total == ROCKETNET_REGULAR_BUILD_MAX_CLIENTS );
 
-    for ( int i = 0; i < ROCKETNET_MAX_CLIENTS; ++i )
+    for ( int i = 0; i < ROCKETNET_REGULAR_BUILD_MAX_CLIENTS; ++i )
     {
         rocketnet_platform_send_t packet = { &client_addresses[i], data, (int) sizeof( data ) };
         server.operations->send_batch( server.instance, &packet, 1 );
     }
 
-    for ( int i = 0; i < ROCKETNET_MAX_CLIENTS; ++i )
+    for ( int i = 0; i < ROCKETNET_REGULAR_BUILD_MAX_CLIENTS; ++i )
     {
         rocketnet_address_t from;
         uint8_t buf[64];
@@ -1060,7 +1061,7 @@ static void test_loopback_transport_io_holds_max_clients_plus_server()
         rocketnet_unit_check( from.port == server_address.port );
     }
 
-    for ( int i = 0; i < ROCKETNET_MAX_CLIENTS; ++i )
+    for ( int i = 0; i < ROCKETNET_REGULAR_BUILD_MAX_CLIENTS; ++i )
     {
         rocketnet_client_transport_io_close( &clients[i] );
     }

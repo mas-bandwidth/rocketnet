@@ -155,9 +155,9 @@ static void reset_walk_passes( bool passed, const char * failure )
 static void reset_field_holds( const char * structure, const char * member, const char * decision,
                                const void * value, const void * expected, size_t bytes )
 {
-    // two RESET members are reset by their state, never their bytes: the ack
+    // The following RESET members are reset by their state, never their bytes: the ack
     // history's record rings by its written bits (its state compares through
-    // rocketnet_ack_endpoint_state_equal), and the acked packet ids by
+    // rocketnet_ack_endpoint_state_equal including ack_storage), and the acked packet ids by
     // num_acked, which is compared as its own member; the ids' bytes are
     // unreachable below a zero count and are not state
 
@@ -166,7 +166,8 @@ static void reset_field_holds( const char * structure, const char * member, cons
     {
         holds = rocketnet_ack_endpoint_state_equal( (const rocketnet_ack_endpoint_t *) value, (const rocketnet_ack_endpoint_t *) expected );
     }
-    else if ( strcmp( structure, "rocketnet_client_protocol_t" ) == 0 && strcmp( member, "acked_packet_ids" ) == 0 )
+    else if ( strcmp( structure, "rocketnet_client_protocol_t" ) == 0 &&
+              ( strcmp( member, "acked_packet_ids" ) == 0 || strcmp( member, "ack_storage" ) == 0 ) )
     {
         holds = true;
     }
@@ -209,7 +210,7 @@ static void test_connection_reset_inventory_covers_every_field()
         }
     }
 
-    check( reset_fields == 54 );
+    check( reset_fields == 55 );
     check( keep_fields == 12 );
 
     reset_walk_passes( rocketnet_reset_inventory_matches( "rocketnet_encryption_mapping_t",
@@ -1617,7 +1618,10 @@ static void test_connection_reset_server_slot_reuse_is_clean()
     reset_server_setup( &f );
 
     const int a = reset_server_assign( &f, "198.51.100.1:4000", 1 );
-    const rocketnet_ack_endpoint_t fresh_ack = f.server.acks->endpoints[a];
+    rocketnet_ack_endpoint_t fresh_ack;
+    rn_full_history_t fresh_history;
+    rocketnet_ack_endpoint_reset( &fresh_ack, &fresh_history );
+    memset( (void *) f.server.acks->endpoints[a].sent, 0xA5, sizeof( fresh_history ) );
     memset( &f.server.acks->endpoints[a], 0xA5, sizeof( f.server.acks->endpoints[a] ) );
 
     rocketnet_server_connection_reset( &f.server, a, ROCKETNET_DISCONNECT_REASON_NONE );
@@ -2584,6 +2588,7 @@ static void test_connection_reset_client_keeps_every_keep_member()
     for ( int round = 0; round < 3; round++ )
     {
         client->state = terminal[round];
+        client->low_bandwidth = (uint8_t) round;
         memset( &client->keys, 0xA5, sizeof( client->keys ) );
         hooks.key_byte_at_retire = 0;
 
@@ -2601,6 +2606,9 @@ static void test_connection_reset_client_keeps_every_keep_member()
         check( memcmp( client->packet_filter, filter, sizeof( filter ) ) == 0 );
         check( client->counters == &counters );
         check( client->state == terminal[round] );
+        check( client->low_bandwidth == round );
+        check( client->ack.sent_depth == (uint32_t) rn_sent_depth( round != 0 ) );
+        check( (void *) client->ack.sent == (void *) client->ack_storage );
 
         rocketnet_connection_keys_t zero_keys;
         memset( &zero_keys, 0, sizeof( zero_keys ) );

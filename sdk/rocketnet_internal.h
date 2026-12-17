@@ -744,12 +744,14 @@ ROCKETNET_STATIC_ASSERT( ROCKETNET_MESSAGE_SINGLE_BYTES >= 1400, "a 1400-byte ga
     INT_FIELD( reliable_message_timeout_ms,         0,      0, 600000,                 0 )                                         \
     INT_FIELD( client_send_kbps,         ROCKETNET_DEFAULT_CLIENT_TO_SERVER_KBPS, INT32_MIN, ROCKETNET_SEND_BUDGET_MAX_KBPS, 0 ) \
     INT_FIELD( server_send_kbps,         ROCKETNET_DEFAULT_SERVER_TO_CLIENT_KBPS, INT32_MIN, ROCKETNET_SEND_BUDGET_MAX_KBPS, 0 ) \
-    INT_FIELD( low_bandwidth, 0, 0, 1, 0 )
+    INT_FIELD( low_bandwidth, 0, 0, ROCKETNET_LOW_BANDWIDTH_COMPACT, 0 ) \
+    INT_FIELD( low_bandwidth_outstanding_events, ROCKETNET_LOW_BANDWIDTH_DEFAULT_OUTSTANDING, 1, ROCKETNET_LOW_BANDWIDTH_EVENTS, 0 )
 
 #define ROCKETNET_MESSAGE_CONFIG_BYTES_1 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_message_config_t, reliable_message_timeout_ms ) + sizeof( int ), sizeof( int ) )
 #define ROCKETNET_MESSAGE_CONFIG_BYTES_2 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_message_config_t, server_send_kbps ) + sizeof( int ), sizeof( int ) )
 #define ROCKETNET_MESSAGE_CONFIG_BYTES_3 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_message_config_t, low_bandwidth ) + sizeof( int ), sizeof( int ) )
-#define ROCKETNET_MESSAGE_CONFIG_KNOWN_BYTES ROCKETNET_MESSAGE_CONFIG_BYTES_1, ROCKETNET_MESSAGE_CONFIG_BYTES_2, ROCKETNET_MESSAGE_CONFIG_BYTES_3
+#define ROCKETNET_MESSAGE_CONFIG_BYTES_4 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_message_config_t, low_bandwidth_outstanding_events ) + sizeof( int ), sizeof( int ) )
+#define ROCKETNET_MESSAGE_CONFIG_KNOWN_BYTES ROCKETNET_MESSAGE_CONFIG_BYTES_1, ROCKETNET_MESSAGE_CONFIG_BYTES_2, ROCKETNET_MESSAGE_CONFIG_BYTES_3, ROCKETNET_MESSAGE_CONFIG_BYTES_4
 
 // the platform's network lookups, for unit tests only.
 // rocketnet_platform_client_ipv6_available opens and closes an AF_INET6 socket.
@@ -824,7 +826,7 @@ void rocketnet_sleep_set_platform_dispatch_for_test( void ( *dispatch )( rocketn
 // one socket may carry any number of them. xdp opens no UDP socket and returns
 // 0, as does a name that is not a built-in transport.
 int rocketnet_server_receive_buffer_bytes( int max_clients, int receive_kbps_per_client, int update_hz );
-// Low bandwidth budgets one full datagram per peer with the same margin.
+// Low bandwidth budgets one full datagram per client with the same margin.
 // Send bursts use at most 256 KiB in this mode.
 int rocketnet_server_receive_buffer_request( int max_clients, bool low_bandwidth = false );
 int rocketnet_server_send_buffer_request( int max_clients, bool low_bandwidth );

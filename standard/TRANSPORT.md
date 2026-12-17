@@ -247,7 +247,7 @@ field's default.
 |---|---|---|---|---|
 | server protocol_id | `0` | u64 | `ROCKETNET_SERVER_PROTOCOL_ID` | nonzero; equal to the connect token's protocol id |
 | server max_clients | `1000` | integer | `ROCKETNET_SERVER_MAX_CLIENTS` | 1 to the server max_clients limit |
-| server max_clients limit | `1000` | integer | none: fixed when the implementation is built | at most 32768; the Value is the limit of a default build |
+| server max_clients limit | `1000` | integer | none: fixed when the implementation is built | at most 262144 in low bandwidth mode and 32768 otherwise; the Value is the limit of a default build |
 | server packet_filter | `none` | bytes[4] | `ROCKETNET_SERVER_PACKET_FILTER` | 4 bytes; unset, the embedded test title's unkeyed filter value of [t5 Prefilter header](#t5), which a build without the development flag refuses at create |
 | server server_key | `none` | bytes[32] | `ROCKETNET_SERVER_SERVER_KEY` | the server key of [t6.6 Server keys](#t6.6); not all zero; secret, redacted in every log (rule 4) |
 | server transport | `"auto"` | string | `ROCKETNET_SERVER_TRANSPORT` | [t2.4 Transport selection](#t2.4) |
@@ -260,10 +260,11 @@ field's default.
 | client link_mtus | `1500` | integer list | `ROCKETNET_CLIENT_LINK_MTUS` | 1 to 8 entries, largest first, each below the one before it, from 546 to 1500 |
 
 The server max_clients limit is not a protocol value. An implementation fixes
-it when it is built, at most 32768, and refuses at create a max_clients above
+it when it is built, at most 262144, and refuses at create a max_clients above
 it (rule 5). The server max_clients default is `1000`, or the limit when the
 limit is smaller. The reference implementation's default build fixes `1000`,
-and it accepts a built limit from 512 to 32768.
+and it accepts a built limit from 512 to 262144. Above 32768 slots the server
+and client MUST enable low bandwidth. Loopback and IOCP remain limited to 32768.
 
 Create checks every field against its range but two. A server checks that it
 holds a server key that is not all zero and that its protocol_id is nonzero
@@ -441,7 +442,7 @@ Registry rules:
 | client redundant disconnect packets | `10` | packets | protocol value | [t13 Session: keep-alive, timeout, disconnect, slot reset](#t13) |
 | ack debt threshold | `1` | packet | protocol value | [t15 Acknowledgement](#t15) |
 | used-token history per slot | `8` | entries | protocol value | [t12 Handshake: server](#t12) |
-| slot count maximum | `32768` | slots | protocol value | [t10 Receive processing](#t10) |
+| slot count maximum | `32768` normally, `262144` in low bandwidth mode | slots | protocol value | [t10 Receive processing](#t10) |
 
 The token identifier of a connect token is the BLAKE2b hash, of token
 identifier size and with no key, of the token's connect data. For the
@@ -3197,7 +3198,28 @@ claim about any sequence below its last range.
 <a id="t15.1"></a>
 ### t15.1. Acknowledgement block
 
-The block is encoded in the fields below. Range entry index i starts at zero.
+When both endpoints explicitly select compact low-bandwidth mode, use
+the following alternate block in every session packet. Endpoints MUST
+agree before connecting. There is no in-band negotiation.
+
+The first seven bytes are the low 32 bits of largest received, a one-byte
+tag, and a zero u16, in the usual packet byte order. A receiver MUST reject
+a truncated block, an unknown tag or a nonzero u16. Tag 1 is empty and
+requires a zero largest field. For all other tags reconstruct largest as
+in the standard block and require a sequence from 1 through highest sent.
+
+- Tags 2 through 65 report a contiguous run ending at largest. Its length
+  is the tag minus one and MUST NOT exceed largest.
+- Tag 66 adds a u64 bitmap, making 15 bytes in total. Bit i reports
+  sequence largest minus i. Bit zero MUST be set. No set bit may refer
+  to a sequence below 1.
+
+When there is a gap and 15 bytes fit, send the bitmap. Otherwise send
+only the contiguous run, up to 64 packets. Omitted sequences are unknown.
+This block never confirms a complete earlier history. The standard block
+and compact block reject one another's encodings.
+
+The standard block is encoded in the fields below. Range entry index i starts at zero.
 
 ```
       0                   1                   2                   3

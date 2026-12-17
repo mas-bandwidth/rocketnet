@@ -263,7 +263,7 @@ static struct rocketnet_message_client_t * rn_message_client_create( void * cont
         {
             rocketnet_client_transport_default_config_current( &local_transport );
         }
-        local_transport.low_bandwidth = 1;
+        local_transport.low_bandwidth = message_config->low_bandwidth;
         transport_config = &local_transport;
     }
 

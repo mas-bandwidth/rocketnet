@@ -157,12 +157,12 @@ endif()
 # 1000 is the supported default; -DROCKETNET_MAX_CLIENTS=10000 builds a larger
 # server, and every limit that serves all clients derives from it (docs/BUILDING.md,
 # "Maximum clients").
-set(ROCKETNET_MAX_CLIENTS 1000 CACHE STRING "Maximum clients per server (512..32768)")
+set(ROCKETNET_MAX_CLIENTS 1000 CACHE STRING "Maximum clients per server (512..262144, low bandwidth required above 32768)")
 if(NOT ROCKETNET_MAX_CLIENTS MATCHES "^[0-9]+$")
     message(FATAL_ERROR "ROCKETNET_MAX_CLIENTS must be an integer")
 endif()
-if(ROCKETNET_MAX_CLIENTS LESS 512 OR ROCKETNET_MAX_CLIENTS GREATER 32768)
-    message(FATAL_ERROR "ROCKETNET_MAX_CLIENTS must be 512..32768")
+if(ROCKETNET_MAX_CLIENTS LESS 512 OR ROCKETNET_MAX_CLIENTS GREATER 262144)
+    message(FATAL_ERROR "ROCKETNET_MAX_CLIENTS must be 512..262144")
 endif()
 
 set(ROCKETNET_XDP_MEMORY_MIB 8192 CACHE STRING "Maximum XDP queues plus UMEM allocation in MiB")

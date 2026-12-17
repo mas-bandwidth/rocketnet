@@ -3097,8 +3097,11 @@ below 1000, or below `min_resend_attempts` times
 
 **Optional low bandwidth mode.** The following exception to the single-record
 delay and probe rules applies only to a sender configured for low bandwidth.
-There is no negotiation or change to the receiver. The sender admits up to
-four outstanding reliable ordered events on channel zero, each at most 64
+Mode 1 preserves the standard wire format. Mode 2 requires the compact
+acknowledgement block in TRANSPORT t15.1 at both ends, one channel, a
+64-record ordered window, and a 4096-byte receive buffer. In either mode
+the local outstanding limit is configurable from 1 to 64 and defaults to
+32. Send reliable ordered events on channel zero, each at most 64
 bytes. The initial CONFIG can occupy one slot. When a new event can be
 numbered, a first send is pending or a retry is due, the sender includes the
 other outstanding events in the same flush, subject to the normal send

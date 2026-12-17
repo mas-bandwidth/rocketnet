@@ -41,7 +41,9 @@ extern "C"
 #define ROCKETNET_SERVER_CONFIG_BYTES_7 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_config_t, num_msgx_transmit_workers ) + sizeof( int ), sizeof( void * ) )
 #define ROCKETNET_SERVER_CONFIG_BYTES_8 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_config_t, portable_reserve_cpu_0 ) + sizeof( int ), sizeof( void * ) )
 #define ROCKETNET_CLIENT_CONFIG_BYTES_5 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_client_config_t, num_link_mtus ) + sizeof( int ), sizeof( void * ) )
+#define ROCKETNET_CLIENT_CONFIG_BYTES_7 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_client_config_t, low_bandwidth_outstanding_events ) + sizeof( int ), sizeof( uint64_t ) )
 #define ROCKETNET_CLIENT_CONFIG_BYTES_6 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_client_config_t, low_bandwidth ) + sizeof( int ), sizeof( uint64_t ) )
+#define ROCKETNET_SERVER_CONFIG_BYTES_12 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_config_t, low_bandwidth_outstanding_events ) + sizeof( int ), sizeof( uint64_t ) )
 #define ROCKETNET_SERVER_CONFIG_BYTES_11 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_config_t, low_bandwidth ) + sizeof( int ), sizeof( uint64_t ) )
 #define ROCKETNET_SERVER_CONFIG_BYTES_9 ROCKETNET_CONFIG_REVISION_BYTES( offsetof( struct rocketnet_server_config_t, num_link_mtus ) + sizeof( int ), sizeof( void * ) )
 #if ROCKETNET_FIXED_POINT
@@ -1758,8 +1760,10 @@ struct rocketnet_message_config_t
     int client_send_kbps;                // client default budget; 0 or lower uncapped; <= ROCKETNET_SEND_BUDGET_MAX_KBPS
     /** @brief Default per-client server send budget in kilobits per second; zero or less is uncapped, positive values may not exceed ROCKETNET_SEND_BUDGET_MAX_KBPS. */
     int server_send_kbps;                // server per-client default budget; 0 or lower uncapped; <= ROCKETNET_SEND_BUDGET_MAX_KBPS
-    /** @brief Sparse ordered events on channel zero, 0 (default) or 1. */
+    /** @brief Normal (0), ordered events with legacy ACKs (1), or compact ACKs (2). */
     int low_bandwidth;
+    /** @brief Local outstanding events per connection, 1 through 64. Default 32. */
+    int low_bandwidth_outstanding_events;
 };
 
 // a NULL config is a counted no-op

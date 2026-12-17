@@ -29,12 +29,12 @@
 
 static rocketnet_ack_endpoint_t * risk_ack_endpoint()
 {
-    auto * endpoint = (rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( rocketnet_ack_endpoint_t ) );
+    auto * endpoint = (rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     check( endpoint );
-    memset( (void *) endpoint, 0, sizeof( rocketnet_ack_endpoint_t ) );
-    rocketnet_ack_endpoint_reset( endpoint );
-    memset( endpoint->sent_written, 0xFF, sizeof( endpoint->sent_written ) );
-    memset( endpoint->received_written, 0xFF, sizeof( endpoint->received_written ) );
+    memset( (void *) endpoint, 0, sizeof( rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
+    memset( endpoint->sent_written, 0xFF, sizeof( rn_full_history_t::written ) );
+    memset( endpoint->received_written, 0xFF, sizeof( rn_full_history_t::received_written ) );
     return endpoint;
 }
 

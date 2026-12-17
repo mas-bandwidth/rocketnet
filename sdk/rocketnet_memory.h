@@ -285,7 +285,7 @@ extern "C" uint64_t rocketnet_direct_allocation_bytes( void );
 uint64_t rocketnet_client_slots_allocation_bytes( int clients );
 uint64_t rocketnet_encryption_map_allocation_bytes( int capacity );
 uint64_t rocketnet_token_table_allocation_bytes( int capacity );
-uint64_t rocketnet_server_acks_allocation_bytes( int clients );
+uint64_t rocketnet_server_acks_allocation_bytes( int clients, bool sparse = false );
 uint64_t rocketnet_platform_socket_allocation_bytes();
 uint64_t rocketnet_platform_thread_allocation_bytes();
 uint64_t rocketnet_server_gso_allocation_bytes( int queues, int max_clients );

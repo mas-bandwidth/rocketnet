@@ -642,7 +642,7 @@ REGISTER_UNIT_TEST( test_api_polish_negative_first_update_time_is_misuse );
 // --- a connected client in a server slot at or past this build's cap ------------
 
 // The client has no opinion on the server's slot count up to the slot count
-// maximum (standard/TRANSPORT.md t10 step 17, ROCKETNET_KEEP_ALIVE_MAX_SLOT_COUNT):
+// maximum (standard/TRANSPORT.md t10 step 17, ROCKETNET_REGULAR_MAX_CLIENTS):
 // a server with more slots than this build's ROCKETNET_MAX_CLIENTS assigns a
 // slot at or past that cap, and reading the index back must return it
 // without trapping. The server here is a protocol object with
@@ -657,7 +657,7 @@ static double api_polish_big_index_clock( void * ) { return g_polish_big_index_n
 
 static int api_polish_big_index_server_slots()
 {
-    return ROCKETNET_MAX_CLIENTS + 1000 <= ROCKETNET_KEEP_ALIVE_MAX_SLOT_COUNT ? ROCKETNET_MAX_CLIENTS + 1000 : ROCKETNET_KEEP_ALIVE_MAX_SLOT_COUNT;
+    return ROCKETNET_MAX_CLIENTS + 1000 <= ROCKETNET_REGULAR_MAX_CLIENTS ? ROCKETNET_MAX_CLIENTS + 1000 : ROCKETNET_REGULAR_MAX_CLIENTS;
 }
 
 static void test_api_polish_client_index_at_build_max_clients()

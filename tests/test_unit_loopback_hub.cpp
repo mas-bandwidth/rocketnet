@@ -12,6 +12,7 @@
 
 #include "rocketnet.h"
 #include "rocketnet_internal.h"
+#include "rocketnet_constants.h"
 #include "rocketnet_driver.h"
 #include "rocketnet_address.h"
 #include "rocketnet_config.h"
@@ -92,7 +93,7 @@ static void test_loopback_hub_create_and_destroy()
     memset( &loopback_hub_allocator, 0, sizeof( loopback_hub_allocator ) );
     check( rocketnet_init( &loopback_hub_allocator, loopback_hub_malloc, loopback_hub_free ) == ROCKETNET_STATUS_OK );
 
-    const int sizes[] = { 1, 3, 8, ROCKETNET_MAX_CLIENTS };
+    const int sizes[] = { 1, 3, 8, ROCKETNET_REGULAR_BUILD_MAX_CLIENTS };
     for ( int i = 0; i < (int) ( sizeof( sizes ) / sizeof( sizes[0] ) ); i++ )
     {
         const int allocations = loopback_hub_allocator.allocations;
@@ -108,11 +109,11 @@ static void test_loopback_hub_create_and_destroy()
         loopback_hub_check_live( hub, 0 );
 
         // a NULL status is allowed. Below the largest size the two hubs are
-        // live together and distinct; at ROCKETNET_MAX_CLIENTS the first goes
+        // live together and distinct; at ROCKETNET_REGULAR_BUILD_MAX_CLIENTS the first goes
         // before the second is made, so the case holds one large hub at a
         // time (two at once passed 10 GB of RSS under MemorySanitizer)
 
-        if ( sizes[i] == ROCKETNET_MAX_CLIENTS )
+        if ( sizes[i] == ROCKETNET_REGULAR_BUILD_MAX_CLIENTS )
         {
             check( rocketnet_loopback_hub_destroy( hub ) == ROCKETNET_STATUS_OK );
             hub = NULL;
@@ -178,14 +179,14 @@ static void test_loopback_hub_refused_block()
     check( rocketnet_init( NULL, NULL, NULL ) == ROCKETNET_STATUS_OK );
 }
 
-// N is 1 .. ROCKETNET_MAX_CLIENTS; anything else is refused with
+// N is 1 .. ROCKETNET_REGULAR_BUILD_MAX_CLIENTS; anything else is refused with
 // INVALID_ARGUMENT and allocates nothing, and a hub before init is refused
 
 static void test_loopback_hub_refuses_out_of_range()
 {
     rocketnet_quiet( 1 );
 
-    const int refused[] = { 0, -1, ROCKETNET_MAX_CLIENTS + 1, 1 << 30 };
+    const int refused[] = { 0, -1, ROCKETNET_REGULAR_BUILD_MAX_CLIENTS + 1, 1 << 30 };
     for ( int i = 0; i < (int) ( sizeof( refused ) / sizeof( refused[0] ) ); i++ )
     {
         enum rocketnet_status_t status = ROCKETNET_STATUS_OK;
@@ -195,7 +196,7 @@ static void test_loopback_hub_refuses_out_of_range()
     }
 
     check( rocketnet_loopback_hub_bytes( 1 ) > 0 );
-    check( rocketnet_loopback_hub_bytes( ROCKETNET_MAX_CLIENTS ) > rocketnet_loopback_hub_bytes( 1 ) );
+    check( rocketnet_loopback_hub_bytes( ROCKETNET_REGULAR_BUILD_MAX_CLIENTS ) > rocketnet_loopback_hub_bytes( 1 ) );
 
     check( rocketnet_term() == ROCKETNET_STATUS_OK );
     enum rocketnet_status_t status = ROCKETNET_STATUS_OK;

@@ -9,7 +9,7 @@
 // max_clients, so these cases hold each sizing to the configured count in
 // every build, pin the sizes at 1000 clients to the values they had when the
 // build ceiling was a fixed 1000, show a server's plan follows its config and
-// not the ceiling, and create a server of ROCKETNET_MAX_CLIENTS slots through
+// not the ceiling, and create a server at the regular limit through
 // the public API. They run in every build; the 10000 build runs them at 10000.
 
 #include "unit_shutdown.h"
@@ -72,11 +72,9 @@ static void test_max_clients_derived_limits()
     check( config.max_clients == ( clients < 1000 ? clients : 1000 ) );
     check( ROCKETNET_DEFAULT_MAX_CLIENTS == config.max_clients );
 
-    // the build-wide tables hold every client the build allows: the loopback
-    // hub's records, the embedded XDP program's replay map and the packet
-    // lease table
-
-    check( rocketnet_loopback_hub_bytes( clients ) > 0 && rocketnet_loopback_hub_bytes( clients + 1 ) == 0 );
+    // Local port numbers limit a loopback hub even in a large network build.
+    check( rocketnet_loopback_hub_bytes( ROCKETNET_REGULAR_BUILD_MAX_CLIENTS ) > 0 );
+    check( rocketnet_loopback_hub_bytes( ROCKETNET_REGULAR_BUILD_MAX_CLIENTS + 1 ) == 0 );
     check( ROCKETNET_XDP_REPLAY_MAX_ENTRIES >= clients );
     check( rocketnet_xdp_replay_entries( clients ) <= ROCKETNET_XDP_REPLAY_MAX_ENTRIES );
     check( rocketnet_xdp_replay_entries( clients + 1 ) == 0 );
@@ -114,21 +112,24 @@ static void test_max_clients_derived_limits()
         // clients), and every lane's operations within the packet handle's
         // sixteen index bits, which is the other limit on the total
 
-        const int lanes = rocketnet_server_iocp_send_lanes( n );
-        const int lane_packets = rocketnet_server_iocp_send_queue_size( n );
-        const int floor_packets = (int) rocketnet_power_of_two_at_least( sized + ROCKETNET_IOCP_LANE_HEADROOM );
-        const int lane_bound = floor_packets > ROCKETNET_IOCP_LANE_PACKETS ? floor_packets : ROCKETNET_IOCP_LANE_PACKETS;
-        const int wanted = ROCKETNET_IOCP_SEND_PACKETS_PER_CLIENT * sized;
-        check( lanes >= 1 && lanes <= ROCKETNET_IOCP_MAX_LANES );
-        check( lane_packets <= lane_bound && lane_packets >= floor_packets && ( lane_packets & ( lane_packets - 1 ) ) == 0 );
-        check( lanes * lane_packets >= ( wanted < ROCKETNET_IOCP_MAX_OPERATIONS ? wanted : ROCKETNET_IOCP_MAX_OPERATIONS ) );
-        check( lanes * lane_packets <= UINT16_MAX + 1 );
-        check( rocketnet_server_iocp_receive_queue_size( n, 1 ) == rocketnet_server_receive_packets_per_update( n ) );
-        // a worker's bank is its share of the budget, never fewer than the
-        // receives it posts
-        const int share = rocketnet_server_receive_packets_per_update( n ) / ROCKETNET_IOCP_MAX_WORKERS;
-        check( rocketnet_server_iocp_receive_queue_size( n, ROCKETNET_IOCP_MAX_WORKERS ) ==
-               ( share > ROCKETNET_IOCP_RECEIVES_PER_WORKER ? share : ROCKETNET_IOCP_RECEIVES_PER_WORKER ) );
+        if ( n <= ROCKETNET_REGULAR_MAX_CLIENTS )
+        {
+            const int lanes = rocketnet_server_iocp_send_lanes( n );
+            const int lane_packets = rocketnet_server_iocp_send_queue_size( n );
+            const int floor_packets = (int) rocketnet_power_of_two_at_least( sized + ROCKETNET_IOCP_LANE_HEADROOM );
+            const int lane_bound = floor_packets > ROCKETNET_IOCP_LANE_PACKETS ? floor_packets : ROCKETNET_IOCP_LANE_PACKETS;
+            const int wanted = ROCKETNET_IOCP_SEND_PACKETS_PER_CLIENT * sized;
+            check( lanes >= 1 && lanes <= ROCKETNET_IOCP_MAX_LANES );
+            check( lane_packets <= lane_bound && lane_packets >= floor_packets && ( lane_packets & ( lane_packets - 1 ) ) == 0 );
+            check( lanes * lane_packets >= ( wanted < ROCKETNET_IOCP_MAX_OPERATIONS ? wanted : ROCKETNET_IOCP_MAX_OPERATIONS ) );
+            check( lanes * lane_packets <= UINT16_MAX + 1 );
+            check( rocketnet_server_iocp_receive_queue_size( n, 1 ) == rocketnet_server_receive_packets_per_update( n ) );
+            // a worker's bank is its share of the budget, never fewer than the
+            // receives it posts
+            const int share = rocketnet_server_receive_packets_per_update( n ) / ROCKETNET_IOCP_MAX_WORKERS;
+            check( rocketnet_server_iocp_receive_queue_size( n, ROCKETNET_IOCP_MAX_WORKERS ) ==
+                   ( share > ROCKETNET_IOCP_RECEIVES_PER_WORKER ? share : ROCKETNET_IOCP_RECEIVES_PER_WORKER ) );
+        }
         // each RIO lane's phase is the staging with a floor of 16384
         check( rocketnet_server_rio_send_queue_size( n ) == ( staging > ROCKETNET_RIO_MIN_SEND_QUEUE_SIZE ? staging : ROCKETNET_RIO_MIN_SEND_QUEUE_SIZE ) );
         // its posted receives twice the staging, never fewer than the
@@ -262,7 +263,30 @@ static void test_max_clients_small_reply_mac_tables_bind()
 
 REGISTER_UNIT_TEST( test_max_clients_small_reply_mac_tables_bind );
 
-// A light per-client config, so a server of ROCKETNET_MAX_CLIENTS slots stays
+// Check both policy boundaries without allocating a full-size server.
+static void test_max_clients_low_bandwidth_limits()
+{
+    rocketnet_server_transport_config_t config;
+    rocketnet_server_transport_default_config( &config );
+    check( config.low_bandwidth == 0 );
+    config.max_clients = ROCKETNET_REGULAR_BUILD_MAX_CLIENTS;
+    check( rocketnet_server_transport_required_memory( &config, "portable" ) > 0 );
+    ++config.max_clients;
+    check( rocketnet_server_transport_required_memory( &config, "portable" ) == 0 );
+
+    config.low_bandwidth = 1;
+#if ROCKETNET_MAX_CLIENTS > ROCKETNET_REGULAR_MAX_CLIENTS
+    check( rocketnet_server_transport_required_memory( &config, "portable" ) > 0 );
+#endif
+    config.max_clients = ROCKETNET_MAX_CLIENTS;
+    check( rocketnet_server_transport_required_memory( &config, "portable" ) > 0 );
+    ++config.max_clients;
+    check( rocketnet_server_transport_required_memory( &config, "portable" ) == 0 );
+}
+
+REGISTER_UNIT_TEST( test_max_clients_low_bandwidth_limits );
+
+// A light per-client config, so a server of ROCKETNET_REGULAR_BUILD_MAX_CLIENTS slots stays
 // small enough for the unit suite. The slot count is what the case is about,
 // not the per-client depth.
 
@@ -272,7 +296,7 @@ static void max_clients_server_config( rocketnet_server_config_t * config )
     config->protocol_id = ROCKETNET_DEV_PROTOCOL_ID;
     memcpy( config->server_key, rocketnet_dev_server_key, 32 );
     config->transport = "loopback";
-    config->max_clients = ROCKETNET_MAX_CLIENTS;
+    config->max_clients = ROCKETNET_REGULAR_BUILD_MAX_CLIENTS;
     config->per_client_send_kbps = 256;
     config->num_channels = 1;
     config->reliable_messages_in_flight = 64;
@@ -291,7 +315,7 @@ static void max_clients_server_config( rocketnet_server_config_t * config )
 // max_clients, not the build's ROCKETNET_MAX_CLIENTS. The portable plan at
 // the light config is nearly all buffers that scale with clients (it has no
 // fixed transport memory such as XDP's UMEM), so a 1000-client server plans
-// close to 1000 / ROCKETNET_MAX_CLIENTS of a full one (1.02 GB against
+// close to 1000 / ROCKETNET_REGULAR_BUILD_MAX_CLIENTS of a full one (1.02 GB against
 // 10.07 GB in a 10000 build, the same 1.02 GB as in the default build), and
 // the check allows a quarter more. Sizing even the receive and send buffers
 // alone from the build ceiling plans 1.69 GB, two thirds more than its share.
@@ -309,7 +333,7 @@ static void test_server_plan_follows_configured_max_clients()
     config.transport = "portable";
 
     const uint64_t at_max = (uint64_t) rocketnet_server_required_memory( &config );
-    config.max_clients = ROCKETNET_MAX_CLIENTS / 2;
+    config.max_clients = ROCKETNET_REGULAR_BUILD_MAX_CLIENTS / 2;
     const uint64_t at_half = (uint64_t) rocketnet_server_required_memory( &config );
 
     check( at_max > 0 && at_half > 0 );
@@ -324,7 +348,7 @@ static void test_server_plan_follows_configured_max_clients()
 
         check( at_1000 > 0 && at_999 > 0 );
         check( at_999 <= at_1000 && at_1000 <= at_max );
-        check( 4 * at_1000 * (uint64_t) ROCKETNET_MAX_CLIENTS <= 5 * 1000 * at_max );
+        check( 4 * at_1000 * (uint64_t) ROCKETNET_REGULAR_BUILD_MAX_CLIENTS <= 5 * 1000 * at_max );
     }
 #endif // #if ROCKETNET_MAX_CLIENTS >= 1000
 }
@@ -383,8 +407,10 @@ static void test_server_plan_grows_with_max_clients_on_every_transport()
             }
             if ( n == 512 )
             {
-                // the 8 MiB packet lease table is the one fixed part (sdk/rocketnet_constants.h)
-                check( 3 * transport_at_8 < plan.transport_bytes );
+                // Compare the variable parts. The lease table grows with the build ceiling.
+                const uint64_t leases = 64ull * ROCKETNET_SERVER_PACKET_LEASES;
+                check( transport_at_8 >= leases );
+                check( 3 * ( transport_at_8 - leases ) < plan.transport_bytes - leases );
             }
         }
     }
@@ -410,8 +436,8 @@ static long max_clients_server_rss_bound_mb()
 
 SUITE_CASE_RSS_BOUND( test_server_create_at_max_clients, max_clients_server_rss_bound_mb );
 
-// The public API creates a server of every slot the build holds: create
-// plans and allocates the one block for ROCKETNET_MAX_CLIENTS clients and
+// The loopback test uses the full regular capacity. The public API
+// plans and allocates one block for ROCKETNET_REGULAR_BUILD_MAX_CLIENTS clients and
 // opens no socket (start binds). One more client is refused.
 
 static void test_server_create_at_max_clients()
@@ -425,7 +451,7 @@ static void test_server_create_at_max_clients()
     rocketnet_server_t * server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &config, &status );
     check( server != NULL );
     check( status == ROCKETNET_STATUS_OK );
-    check( rocketnet_server_max_clients( server ) == ROCKETNET_MAX_CLIENTS );
+    check( rocketnet_server_max_clients( server ) == ROCKETNET_REGULAR_BUILD_MAX_CLIENTS );
     check( rocketnet_server_running( server ) == 0 );
     rn_test_server_stop_and_destroy( server );
 

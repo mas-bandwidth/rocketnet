@@ -128,7 +128,8 @@ struct lifecycle_world_t
     double time;
 };
 
-static void lifecycle_world_create( lifecycle_world_t * world, int max_clients, int num_clients, bool client_low = false, bool server_low = false )
+static void lifecycle_world_create( lifecycle_world_t * world, int max_clients, int num_clients, int client_low = 0, int server_low = 0,
+                                    int client_events = ROCKETNET_LOW_BANDWIDTH_DEFAULT_OUTSTANDING, int server_events = ROCKETNET_LOW_BANDWIDTH_DEFAULT_OUTSTANDING )
 {
     memset( world, 0, sizeof( *world ) );
     rocketnet_quiet( 1 );
@@ -140,6 +141,7 @@ static void lifecycle_world_create( lifecycle_world_t * world, int max_clients, 
     lifecycle_server_config( &server_config, &world->identity, max_clients );
     check( server_config.low_bandwidth == 0 );
     server_config.low_bandwidth = server_low;
+    server_config.low_bandwidth_outstanding_events = server_events;
     world->server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &server_config, NULL );
     check( world->server != NULL );
     check( rocketnet_server_running( world->server ) == 0 );
@@ -153,6 +155,7 @@ static void lifecycle_world_create( lifecycle_world_t * world, int max_clients, 
         lifecycle_client_config( &client_config );
         check( client_config.low_bandwidth == 0 );
         client_config.low_bandwidth = client_low;
+        client_config.low_bandwidth_outstanding_events = client_events;
         world->clients[i] = rocketnet_client_create( NULL, &client_config, NULL );
         check( world->clients[i] != NULL );
         check( rocketnet_client_state( world->clients[i] ) == ROCKETNET_CLIENT_STATE_DISCONNECTED );
@@ -421,13 +424,6 @@ static void lifecycle_exchange( lifecycle_world_t * world, int client, uint8_t t
         lifecycle_server_send( world->server, (uint64_t) index, tag, (uint8_t) i );
     }
 
-    if ( drop_first && want == ROCKETNET_LOW_BANDWIDTH_EVENTS )
-    {
-        // Both queues contain four outstanding events. A fifth must wait.
-        check( !rocketnet_client_start_message( c, 0, ROCKETNET_RELIABILITY_RELIABLE_ORDERED, 1 ) );
-        check( !rocketnet_server_start_message( world->server, (uint64_t) index, 0, ROCKETNET_RELIABILITY_RELIABLE_ORDERED, 1 ) );
-    }
-
     if ( drop_first )
     {
         rocketnet_client_network_simulator( c, 0, 0, 100, 0 );
@@ -492,10 +488,10 @@ static void lifecycle_disconnect( lifecycle_world_t * world, int client )
 
 static void test_low_bandwidth_config()
 {
-    for ( int mode = 0; mode <= 1; ++mode )
+    for ( int mode = 0; mode <= ROCKETNET_LOW_BANDWIDTH_COMPACT; ++mode )
     {
         lifecycle_world_t world;
-        lifecycle_world_create( &world, 2, 2, mode != 0, mode != 0 );
+        lifecycle_world_create( &world, 2, 2, mode, mode );
         for ( int i = 0; i < 2; ++i )
         {
             lifecycle_connect( &world, i, (uint64_t) ( 41 + i ) );
@@ -573,6 +569,77 @@ static void test_low_bandwidth_config()
     }
 }
 REGISTER_UNIT_TEST( test_low_bandwidth_config );
+
+// Event limits are local. Fill both directions before sending a packet, then
+// repeat after acknowledgments so a slot leak fails on the second batch.
+static void test_low_bandwidth_outstanding_events()
+{
+    const int limits[] = { 1, 4, 32, 64 };
+    const rocketnet_reliability_t reliable = ROCKETNET_RELIABILITY_RELIABLE_ORDERED;
+    for ( int mode = 1; mode <= ROCKETNET_LOW_BANDWIDTH_COMPACT; ++mode )
+    {
+        for ( int n = 0; n < 4; ++n )
+        {
+            const int from_client = limits[n], from_server = limits[3 - n];
+            lifecycle_world_t world;
+            lifecycle_world_create( &world, 1, 1, mode, mode, from_client, from_server );
+            lifecycle_connect( &world, 0, 71 );
+            rocketnet_client_t * client = world.clients[0];
+            rocketnet_server_t * server = world.server;
+            for ( int round = 0; round < 2; ++round )
+            {
+                // Allow the initial CONFIG or the previous batch to be acknowledged.
+                for ( int step = 0; step < 40; ++step )
+                    lifecycle_pump( &world );
+                for ( int i = 0; i < from_client; ++i )
+                {
+                    check( rocketnet_client_can_send_message( client, 0, reliable, 64 ) );
+                    uint8_t * data = rocketnet_client_start_message( client, 0, reliable, 64 );
+                    check( data );
+                    memset( data, round * 64 + i, 64 );
+                    check( rocketnet_client_finish_message( client, 64 ) != 0 );
+                }
+                check( !rocketnet_client_can_send_message( client, 0, reliable, 1 ) );
+                check( !rocketnet_client_start_message( client, 0, reliable, 1 ) );
+                for ( int i = 0; i < from_server; ++i )
+                {
+                    check( rocketnet_server_can_send_message( server, 0, 0, reliable, 64 ) );
+                    uint8_t * data = rocketnet_server_start_message( server, 0, 0, reliable, 64 );
+                    check( data );
+                    memset( data, round * 64 + i, 64 );
+                    check( rocketnet_server_finish_message( server, 64 ) != 0 );
+                }
+                check( !rocketnet_server_can_send_message( server, 0, 0, reliable, 1 ) );
+                check( !rocketnet_server_start_message( server, 0, 0, reliable, 1 ) );
+                int at_server = 0, at_client = 0;
+                for ( int step = 0; step < 200 && ( at_server < from_client || at_client < from_server ); ++step )
+                {
+                    lifecycle_pump( &world );
+                    const rocketnet_message_batch_t * batch;
+                    while ( ( batch = rocketnet_server_receive_messages( server ) ) != NULL )
+                    {
+                        for ( int i = 0; i < batch->num_messages; ++i )
+                        {
+                            check( batch->bytes[i] == 64 && batch->data[i][63] == round * 64 + at_server );
+                            ++at_server;
+                        }
+                    }
+                    while ( ( batch = rocketnet_client_receive_messages( client ) ) != NULL )
+                    {
+                        for ( int i = 0; i < batch->num_messages; ++i )
+                        {
+                            check( batch->bytes[i] == 64 && batch->data[i][63] == round * 64 + at_client );
+                            ++at_client;
+                        }
+                    }
+                }
+                check( at_server == from_client && at_client == from_server );
+            }
+            lifecycle_world_destroy( &world );
+        }
+    }
+}
+REGISTER_UNIT_TEST( test_low_bandwidth_outstanding_events );
 
 // There is no negotiation. Each endpoint's local policy survives reconnect.
 static void test_low_bandwidth_one_sided_reconnect()

@@ -42,7 +42,7 @@ struct rn_message_object_t;
     X( RESET, integrity_failures ) X( RESET, attempt_start_time ) X( RESET, last_send_time ) X( RESET, handshake_early_send ) \
     X( RESET, last_receive_time ) X( RESET, total_deadline_seconds ) X( RESET, timeout_seconds ) \
     X( RESET, state_first_send_time ) X( RESET, rtt_estimate ) X( RESET, rtt_session_sampled ) \
-    X( RESET, received_session_sequence ) X( RESET, ack ) X( RESET, num_acked ) \
+    X( RESET, received_session_sequence ) X( RESET, ack ) X( RESET, ack_storage ) X( RESET, num_acked ) \
     X( RESET, acked_packet_ids ) \
     X( KEEP, publish_keys ) X( KEEP, retire_keys ) X( KEEP, keys_context ) \
     X( RESET, record_verdict ) X( RESET, record_sequence ) \
@@ -107,7 +107,7 @@ struct rn_message_object_t;
 
 #define ROCKETNET_MESSAGE_CONNECTION_HOT_FIELDS( X ) \
     X( RESET, connection_id ) X( KEEP, views ) X( RESET, receive_cursor ) \
-    X( RESET, held ) X( RESET, state )
+    X( RESET, held ) X( RESET, state ) X( RESET, delivered ) X( RESET, dormant )
 
 #endif // #if ROCKETNET_DEV
 

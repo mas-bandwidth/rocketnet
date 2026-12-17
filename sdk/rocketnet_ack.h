@@ -53,6 +53,8 @@ int rocketnet_ack_block_write( uint8_t * output, const struct rocketnet_ack_bloc
 
 int rocketnet_ack_block_build( uint8_t * output, int capacity, const struct rocketnet_replay_protection_t * replay,
                                uint64_t confirmed = 0, uint64_t * complete_through = nullptr );
+int rn_sparse_ack_build( uint8_t * output, int capacity, const rocketnet_replay_protection_t * accepted );
+int rn_sparse_ack_read( rocketnet_ack_block_t * block, const uint8_t * data, int bytes, uint64_t highest_sent );
 
 // Reconstruction of the block's largest received, per _Acks_: the wire
 // sequence's rule exactly, with expected = the sender's own highest sent
@@ -268,6 +270,27 @@ struct rocketnet_ack_stats_validity_t
 
 #endif // #if ROCKETNET_DEV
 
+#if ROCKETNET_FIXED_POINT
+using rn_rtt_sample_t = rocketnet_time_t;
+#else // #if ROCKETNET_FIXED_POINT
+using rn_rtt_sample_t = float;
+#endif // #if ROCKETNET_FIXED_POINT
+
+// Each sparse ring covers one word. Sequence tags still disambiguate slot reuse.
+// Storage is caller-owned and stays at a stable address until the next reset.
+static constexpr int RN_SPARSE_HISTORY = 64;
+static constexpr int RN_SPARSE_ACK_MAX_BYTES = 15;
+static inline int rn_sent_depth( bool sparse ) { return sparse ? RN_SPARSE_HISTORY : ROCKETNET_SENT_PACKET_BUFFER_SIZE; }
+template<size_t S, size_t R, size_t T> struct rn_ack_storage_t
+{
+    rocketnet_sent_packet_record_t sent[S];
+    rocketnet_received_packet_record_t received[R];
+    rn_rtt_sample_t rtt[T], tree[T];
+    uint64_t written[S/64], held[S/64], unacked[S/64], received_written[R/64];
+};
+using rn_full_history_t = rn_ack_storage_t<ROCKETNET_SENT_PACKET_BUFFER_SIZE, ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE, ROCKETNET_RTT_HISTORY_SIZE>;
+using rn_sparse_history_t = rn_ack_storage_t<64, 64, 64>;
+
 struct rocketnet_ack_endpoint_t
 {
     uint64_t sent_lock;                         // guards sent-record reservation and publication
@@ -390,30 +413,14 @@ struct rocketnet_ack_endpoint_t
     // history): a record is read only when its written bit is set, and an
     // unwritten one reads as the empty record (sequence 0, id 0), so the reset
     // clears only these bits
-    uint64_t sent_written[ROCKETNET_SENT_BITMAP_WORDS];
-    uint64_t received_written[ROCKETNET_RECEIVED_WRITTEN_WORDS];
-
-    uint64_t sent_held[ROCKETNET_SENT_BITMAP_WORDS];     // bit (slot) set: the record at slot was written; fill under sent_lock
-    uint64_t sent_unacked[ROCKETNET_SENT_BITMAP_WORDS];  // bit (slot) set: written and not yet acknowledged
     uint64_t sent_bits_checked;                          // update thread only: highest sequence whose slot's bits were reconciled
 
-    struct rocketnet_sent_packet_record_t sent[ROCKETNET_SENT_PACKET_BUFFER_SIZE];
-    struct rocketnet_received_packet_record_t received[ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE];
-#if ROCKETNET_FIXED_POINT
-    rocketnet_time_t rtt_history[ROCKETNET_RTT_HISTORY_SIZE];    // rocketnet_time_t; negative = empty
-#else // #if ROCKETNET_FIXED_POINT
-    float rtt_history[ROCKETNET_RTT_HISTORY_SIZE];      // milliseconds; negative = empty
-#endif // #if ROCKETNET_FIXED_POINT
-
-    // the minimum positive rtt sample: a min tree over rtt_history, node k
-    // the minimum of nodes 2k and 2k+1, a node at or past the history size
-    // the history entry it names (an empty or non-positive entry reads as
-    // ROCKETNET_ACK_RTT_NONE); node 1 is the minimum. A sample is O(log n).
-#if ROCKETNET_FIXED_POINT
-    rocketnet_time_t stats_rtt_min_tree[ROCKETNET_RTT_HISTORY_SIZE];
-#else // #if ROCKETNET_FIXED_POINT
-    float stats_rtt_min_tree[ROCKETNET_RTT_HISTORY_SIZE];
-#endif // #if ROCKETNET_FIXED_POINT
+    rocketnet_sent_packet_record_t * sent;
+    uint64_t * sent_written, * sent_held, * sent_unacked, * received_written;
+    rocketnet_received_packet_record_t * received;
+    rn_rtt_sample_t * rtt_history;
+    rn_rtt_sample_t * stats_rtt_min_tree;
+    uint32_t sent_depth, received_depth, rtt_depth;
 
     // update thread only: the last block process_block applied in full, when
     // that apply deferred nothing (batch full) and nothing has been sent
@@ -427,7 +434,7 @@ struct rocketnet_ack_endpoint_t
 };
 
 #if ROCKETNET_HISTORY_PACKETS == 4096
-static_assert( sizeof( ( (struct rocketnet_ack_endpoint_t *) 0 )->sent ) + sizeof( ( (struct rocketnet_ack_endpoint_t *) 0 )->received ) ==
+static_assert( sizeof( ( (rn_full_history_t *) 0 )->sent ) + sizeof( ( (rn_full_history_t *) 0 )->received ) ==
                    (size_t) 176 * 1024,
                "the two record rings are 176 KiB at the default history" );
 #endif // #if ROCKETNET_HISTORY_PACKETS == 4096
@@ -437,7 +444,7 @@ static_assert( ( ROCKETNET_RTT_HISTORY_SIZE & ( ROCKETNET_RTT_HISTORY_SIZE - 1 )
 static_assert( ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE % 32 == 0 && ( ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE / 2 ) % 32 == 0,
                "the received generations need 32-slot blocks" );
 
-void rocketnet_ack_endpoint_reset( struct rocketnet_ack_endpoint_t * endpoint );
+void rocketnet_ack_endpoint_reset( rocketnet_ack_endpoint_t * endpoint, void * storage, bool sparse = false );
 
 // true when two endpoints hold the same state: every field before the record
 // rings, the rtt history, and each ring's records where both wrote them (an
@@ -655,6 +662,8 @@ struct rocketnet_server_acks_t
     int * acked_client_index;
     uint64_t * acked_packet_ids;
     struct rocketnet_ack_endpoint_t * endpoints;
+    rocketnet_time_t * maintenance_after; // sparse only, cleared when work may arrive early
+    int depth;
 
     // the deferred apply, NULL and 0 while the apply is inline
     int deferred;
@@ -670,7 +679,7 @@ struct rocketnet_server_acks_t
     uint64_t * segments;                        // max_clients x ROCKETNET_SENT_PACKET_BUFFER_SIZE ids
 };
 
-struct rocketnet_server_acks_t * rocketnet_server_acks_create( void * context, int max_clients );
+struct rocketnet_server_acks_t * rocketnet_server_acks_create( void * context, int max_clients, bool sparse = false );
 
 void rocketnet_server_acks_destroy( struct rocketnet_server_acks_t * acks );
 
@@ -681,7 +690,7 @@ void rocketnet_server_acks_reset_slot( struct rocketnet_server_acks_t * acks, in
 // the deferred apply's storage, beside rocketnet_server_acks_allocation_bytes;
 // 0 for a count out of range
 
-uint64_t rocketnet_server_acks_defer_allocation_bytes( int clients );
+uint64_t rocketnet_server_acks_defer_allocation_bytes( int clients, bool sparse = false );
 
 // turns the deferred apply on, allocating its storage; false (nothing
 // allocated, the apply stays inline) when an allocation fails

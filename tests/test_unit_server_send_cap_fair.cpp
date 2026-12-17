@@ -18,6 +18,7 @@
 #include "../sdk/rocketnet_base64.h"
 #include "../sdk/rocketnet.h"
 #include "rocketnet_internal.h"
+#include "rocketnet_constants.h"
 #include "../sdk/rocketnet_counters.h"
 #include "../sdk/rocketnet_memory.h"
 #include "../sdk/rocketnet_driver_loopback.h"
@@ -1749,13 +1750,13 @@ UNIT_TEST_SKIPPED_UNLESS( test_server_send_cap_one_three_clients, ROCKETNET_MAX_
 #endif // #if ROCKETNET_DEV
 
 // The configuration test_server_send_capacity_default_covers_clients creates: the
-// default, at ROCKETNET_MAX_CLIENTS clients, on the loopback transport. The case
+// default, at ROCKETNET_REGULAR_BUILD_MAX_CLIENTS clients, on the loopback transport. The case
 // and its bound read it, so they cannot drift apart.
 static void send_capacity_default_config( rocketnet_server_transport_config_t * config )
 {
     rocketnet_server_transport_default_config_current( config );
     config->protocol_id = FAIR_PROTOCOL;
-    config->max_clients = ROCKETNET_MAX_CLIENTS;
+    config->max_clients = ROCKETNET_REGULAR_BUILD_MAX_CLIENTS;
 }
 
 // test_server_send_capacity_default_covers_clients's peak resident bound. The case

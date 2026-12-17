@@ -1715,7 +1715,8 @@ REGISTER_UNIT_TEST( test_witness_userspace_retains_all_lower_layer_checks );
 static void test_witness_ack_block_truthfulness_preserves_keep_alive_latch()
 {
     struct rocketnet_ack_endpoint_t server_endpoint;
-    rocketnet_ack_endpoint_reset( &server_endpoint );
+    rn_full_history_t server_history;
+    rocketnet_ack_endpoint_reset( &server_endpoint, &server_history );
 
     // Server sends keep-alive at sequence 1 (which is lost) and payload at sequence 2 (which arrives).
     rocketnet_ack_endpoint_record_sent( &server_endpoint, 1, ROCKETNET_CONNECTION_KEEP_ALIVE_MIN_WIRE_BYTES, 0, 0, 100.0 );

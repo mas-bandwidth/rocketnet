@@ -72,9 +72,9 @@ static void test_ack_block_walk_visits_only_unacknowledged()
 {
     const uint64_t N = ROCKETNET_SENT_PACKET_BUFFER_SIZE;
     struct rocketnet_ack_endpoint_t * ep = (struct rocketnet_ack_endpoint_t *)
-        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) );
+        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     rocketnet_unit_check( ep );
-    rocketnet_ack_endpoint_reset( ep );
+    rocketnet_ack_endpoint_reset( ep, ep + 1 );
 
     uint64_t * acked = (uint64_t *) rocketnet_malloc( NULL, N * sizeof( uint64_t ) );
     rocketnet_unit_check( acked );
@@ -132,9 +132,9 @@ static void test_ack_block_walk_lost_packet_does_not_stall()
 {
     const uint64_t N = ROCKETNET_SENT_PACKET_BUFFER_SIZE;
     struct rocketnet_ack_endpoint_t * ep = (struct rocketnet_ack_endpoint_t *)
-        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) );
+        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     rocketnet_unit_check( ep );
-    rocketnet_ack_endpoint_reset( ep );
+    rocketnet_ack_endpoint_reset( ep, ep + 1 );
 
     uint64_t * acked = (uint64_t *) rocketnet_malloc( NULL, N * sizeof( uint64_t ) );
     rocketnet_unit_check( acked );
@@ -222,9 +222,9 @@ static void test_ack_block_walk_lost_packet_does_not_stall()
 
     // a deferral: batch capacity 2, three new unacknowledged records
 
-    ep = (struct rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) );
+    ep = (struct rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     rocketnet_unit_check( ep );
-    rocketnet_ack_endpoint_reset( ep );
+    rocketnet_ack_endpoint_reset( ep, ep + 1 );
 
     rec_sent( ep, 1 );
     rec_sent( ep, 2 );
@@ -269,9 +269,9 @@ static void test_ack_block_walk_bits_match_ring()
 {
     const uint64_t N = ROCKETNET_SENT_PACKET_BUFFER_SIZE;
     struct rocketnet_ack_endpoint_t * ep = (struct rocketnet_ack_endpoint_t *)
-        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) );
+        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     rocketnet_unit_check( ep );
-    rocketnet_ack_endpoint_reset( ep );
+    rocketnet_ack_endpoint_reset( ep, ep + 1 );
 
     uint64_t * acked = (uint64_t *) rocketnet_malloc( NULL, N * sizeof( uint64_t ) );
     rocketnet_unit_check( acked );
@@ -345,9 +345,9 @@ static void test_ack_block_walk_bits_match_ring()
     // a deferral on a fresh endpoint: capacity 2 over three new unacknowledged
     // records (SessionAcks RecvAck's batch deferral)
 
-    ep = (struct rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) );
+    ep = (struct rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     rocketnet_unit_check( ep );
-    rocketnet_ack_endpoint_reset( ep );
+    rocketnet_ack_endpoint_reset( ep, ep + 1 );
 
     acked = (uint64_t *) rocketnet_malloc( NULL, N * sizeof( uint64_t ) );
     rocketnet_unit_check( acked );
@@ -393,9 +393,9 @@ REGISTER_UNIT_TEST( test_ack_block_walk_bits_match_ring );
 static void test_ack_block_walk_reports_only_message_packets()
 {
     struct rocketnet_ack_endpoint_t * ep = (struct rocketnet_ack_endpoint_t *)
-        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) );
+        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     rocketnet_unit_check( ep );
-    rocketnet_ack_endpoint_reset( ep );
+    rocketnet_ack_endpoint_reset( ep, ep + 1 );
 
     rocketnet_unit_check( rocketnet_ack_endpoint_record_sent_classified( ep, 1, 100, 7001, 1, 1000.0 ) != ROCKETNET_ACK_SENT_REFUSED_STALE );
     rocketnet_unit_check( rocketnet_ack_endpoint_record_sent_classified( ep, 2, 40, 0, 0, 1000.1 ) != ROCKETNET_ACK_SENT_REFUSED_STALE );
@@ -547,11 +547,11 @@ static bool memo_one_off( uint64_t * rng, struct rocketnet_ack_block_t * block )
 
 static void memo_differential( uint64_t seed, int steps )
 {
-    struct rocketnet_ack_endpoint_t * a = (struct rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) );
-    struct rocketnet_ack_endpoint_t * b = (struct rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) );
+    struct rocketnet_ack_endpoint_t * a = (struct rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
+    struct rocketnet_ack_endpoint_t * b = (struct rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     rocketnet_unit_check( a && b );
-    rocketnet_ack_endpoint_reset( a );
-    rocketnet_ack_endpoint_reset( b );
+    rocketnet_ack_endpoint_reset( a, a + 1 );
+    rocketnet_ack_endpoint_reset( b, b + 1 );
 
     uint64_t rng = seed;
     uint64_t next_sequence = 1;
@@ -710,9 +710,9 @@ REGISTER_UNIT_TEST( test_ack_block_memo_matches_the_full_apply );
 static void test_ack_block_memo_cleared_by_send_and_by_deferral()
 {
     struct rocketnet_ack_endpoint_t * ep = (struct rocketnet_ack_endpoint_t *)
-        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) );
+        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     rocketnet_unit_check( ep );
-    rocketnet_ack_endpoint_reset( ep );
+    rocketnet_ack_endpoint_reset( ep, ep + 1 );
     rocketnet_unit_check( !ep->block_memo.valid );
 
     for ( uint64_t s = 1; s <= 4; s++ )
@@ -755,7 +755,7 @@ static void test_ack_block_memo_cleared_by_send_and_by_deferral()
     rocketnet_unit_check( rocketnet_ack_endpoint_process_block( ep, &block, 3004.0, acked, 1, &acked_count, &unknown, &batch_full ) == 1 );
     rocketnet_unit_check( batch_full == 1 && acked_count == 1 && ep->block_memo.valid );
 
-    rocketnet_ack_endpoint_reset( ep );
+    rocketnet_ack_endpoint_reset( ep, ep + 1 );
     rocketnet_unit_check( !ep->block_memo.valid );
 
     rocketnet_free( NULL, ep );
@@ -769,11 +769,11 @@ REGISTER_UNIT_TEST( test_ack_block_memo_cleared_by_send_and_by_deferral );
 
 static void test_ack_state_equal_over_received_records()
 {
-    struct rocketnet_ack_endpoint_t * a = (struct rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) );
-    struct rocketnet_ack_endpoint_t * b = (struct rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) );
+    struct rocketnet_ack_endpoint_t * a = (struct rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
+    struct rocketnet_ack_endpoint_t * b = (struct rocketnet_ack_endpoint_t *) rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     rocketnet_unit_check( a && b );
-    rocketnet_ack_endpoint_reset( a );
-    rocketnet_ack_endpoint_reset( b );
+    rocketnet_ack_endpoint_reset( a, a + 1 );
+    rocketnet_ack_endpoint_reset( b, b + 1 );
     rocketnet_unit_check( rocketnet_ack_endpoint_state_equal( a, b ) );
 
     for ( uint64_t sequence = 1; sequence <= 5; sequence++ )
@@ -792,3 +792,41 @@ static void test_ack_state_equal_over_received_records()
     rocketnet_free( NULL, b );
 }
 REGISTER_UNIT_TEST( test_ack_state_equal_over_received_records );
+
+// A low-bandwidth connection can still receive ordinary ACK blocks. An old
+// run must not reach newer records through the same 64 modulo slots.
+static void test_ack_full_block_short_history()
+{
+    rocketnet_ack_endpoint_t endpoint;
+    rn_sparse_history_t history;
+    rocketnet_ack_endpoint_reset( &endpoint, &history, true );
+    const int depth = RN_SPARSE_HISTORY;
+    for ( uint64_t sequence = 1; sequence <= 2 * depth; sequence++ )
+        rec_sent( &endpoint, sequence );
+
+    uint64_t ids[depth], unknown = 0, batch_full = 0;
+    int count = 0;
+    for ( int pass = 0; pass < 3; pass++ )
+    {
+        rocketnet_ack_block_t sent = {}, block = {};
+        sent.largest = pass == 0 ? depth : 2 * depth;
+        sent.first_range_length = (uint32_t) sent.largest;
+        uint8_t data[ROCKETNET_ACK_BLOCK_MIN_BYTES];
+        const int bytes = rocketnet_ack_block_write( data, &sent );
+        rocketnet_unit_check( bytes == ROCKETNET_ACK_BLOCK_MIN_BYTES );
+        rocketnet_unit_check( rocketnet_ack_block_read( &block, data, bytes, 2 * depth ) == bytes );
+        count = 0;
+        rocketnet_ack_endpoint_process_block( &endpoint, &block, 1001.0, ids, depth, &count, &unknown, &batch_full );
+        rocketnet_unit_check( count == ( pass == 1 ? depth : 0 ) );
+        rocketnet_unit_check( !unknown && !batch_full );
+        bool seen[depth] = {};
+        for ( int i = 0; i < count; i++ )
+        {
+            rocketnet_unit_check( ids[i] > 1000000 + depth && ids[i] <= 1000000 + 2 * depth );
+            const uint64_t slot = ids[i] % depth;
+            rocketnet_unit_check( !seen[slot] );
+            seen[slot] = true;
+        }
+    }
+}
+REGISTER_UNIT_TEST( test_ack_full_block_short_history );

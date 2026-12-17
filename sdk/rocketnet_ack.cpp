@@ -254,6 +254,71 @@ uint64_t rocketnet_reconstruct_ack_largest( uint32_t wire_value, uint64_t highes
     return rocketnet_reconstruct_near( wire_value, highest_sent );
 }
 
+// Sparse ACK: u32 largest, u8 tag, u16 zero. The zero run with nonzero
+// tag is invalid in the standard codec. Tags 1..65 encode a contiguous
+// prefix of 0..64 packets. Tag 66 carries a u64 bitmap, bit i = largest-i.
+// A full MTU always fits the prefix. Omitted older bits mean unknown.
+int rn_sparse_ack_build( uint8_t * output, int capacity, const rocketnet_replay_protection_t * accepted )
+{
+    if ( capacity < 7 ) return 0;
+    const uint64_t largest = accepted->highest_opened;
+    uint64_t mask = 0;
+    for ( unsigned i = 0; i < 64 && i < largest; ++i )
+    {
+        const uint64_t slot = ( largest - i ) % ROCKETNET_REPLAY_WINDOW_BITS;
+        mask |= ( ( accepted->window[slot / 64] >> ( slot % 64 ) ) & 1ULL ) << i;
+    }
+    const bool bitmap = capacity >= RN_SPARSE_ACK_MAX_BYTES && ( mask & ( mask + 1 ) ) != 0;
+    unsigned run = 0;
+    while ( run < 64 && ( ( mask >> run ) & 1 ) ) ++run;
+    uint8_t * p = output;
+    rocketnet_write_uint32( &p, (uint32_t) largest );
+    rocketnet_write_uint8( &p, (uint8_t) ( bitmap ? 66 : run + 1 ) );
+    rocketnet_write_uint16( &p, 0 );
+    if ( bitmap ) rocketnet_write_uint64( &p, mask );
+    return bitmap ? RN_SPARSE_ACK_MAX_BYTES : 7;
+}
+
+int rn_sparse_ack_read( rocketnet_ack_block_t * block, const uint8_t * data, int bytes, uint64_t highest_sent )
+{
+    if ( bytes < 7 ) return 0;
+    const uint8_t * p = data;
+    const uint32_t wire = rocketnet_read_uint32( &p );
+    const int tag = rocketnet_read_uint8( &p );
+    if ( !tag || tag > 66 || rocketnet_read_uint16( &p ) != 0 ) return 0;
+    block->num_ranges = 0;
+    if ( tag == 1 )
+    {
+        block->largest = 0;
+        block->first_range_length = 0;
+        return wire == 0 ? 7 : 0;
+    }
+    const uint64_t largest = rocketnet_reconstruct_ack_largest( wire, highest_sent );
+    if ( !largest || largest > highest_sent ) return 0;
+    block->largest = largest;
+    if ( tag <= 65 )
+    {
+        block->first_range_length = (uint32_t) tag - 1;
+        return block->first_range_length <= largest ? 7 : 0;
+    }
+    if ( bytes < RN_SPARSE_ACK_MAX_BYTES ) return 0;
+    uint64_t mask = rocketnet_read_uint64( &p );
+    if ( !( mask & 1 ) || ( largest < 64 && ( mask >> largest ) ) ) return 0;
+    static_assert( ROCKETNET_ACK_BLOCK_MAX_RANGES >= 31, "alternating sparse ACK bits" );
+    block->first_range_length = 0;
+    while ( mask & 1 ) { ++block->first_range_length; mask >>= 1; }
+    while ( mask )
+    {
+        const int r = block->num_ranges++;
+        uint16_t gap = 0, length = 0;
+        while ( !( mask & 1 ) ) { ++gap; mask >>= 1; }
+        while ( mask & 1 ) { ++length; mask >>= 1; }
+        block->range_gap[r] = gap;
+        block->range_length[r] = length;
+    }
+    return RN_SPARSE_ACK_MAX_BYTES;
+}
+
 int rocketnet_ack_block_read( struct rocketnet_ack_block_t * block, const uint8_t * data, int data_bytes, uint64_t highest_sent )
 {
     rocketnet_assert( block );
@@ -384,16 +449,20 @@ bool rocketnet_ack_endpoint_state_equal( const struct rocketnet_ack_endpoint_t *
 {
     rocketnet_assert( a && b );
 
-    if ( memcmp( a, b, offsetof( rocketnet_ack_endpoint_t, sent ) ) != 0 )
+    if ( a->sent_depth != b->sent_depth || memcmp( a, b, offsetof( rocketnet_ack_endpoint_t, sent ) ) != 0 )
     {
         return false;
     }
-    if ( memcmp( a->rtt_history, b->rtt_history, sizeof( a->rtt_history ) ) != 0 )
+    if ( memcmp( a->sent_written, b->sent_written, a->sent_depth / 8 ) ||
+         memcmp( a->sent_held, b->sent_held, a->sent_depth / 8 ) ||
+         memcmp( a->sent_unacked, b->sent_unacked, a->sent_depth / 8 ) ||
+         memcmp( a->received_written, b->received_written, a->received_depth / 8 ) ) return false;
+    if ( memcmp( a->rtt_history, b->rtt_history, sizeof( rn_rtt_sample_t ) * a->rtt_depth ) != 0 )
     {
         return false;
     }
 
-    for ( uint64_t i = 0; i < ROCKETNET_SENT_PACKET_BUFFER_SIZE; i++ )
+    for ( uint64_t i = 0; i < (uint64_t) a->sent_depth; i++ )
     {
         if ( rocketnet_ack_bit( a->sent_written, i ) && !rocketnet_sent_record_state_equal( &a->sent[i], &b->sent[i] ) )
         {
@@ -401,7 +470,7 @@ bool rocketnet_ack_endpoint_state_equal( const struct rocketnet_ack_endpoint_t *
         }
     }
 
-    for ( uint64_t i = 0; i < ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE; i++ )
+    for ( uint64_t i = 0; i < (uint64_t) a->received_depth; i++ )
     {
         if ( rocketnet_ack_bit( a->received_written, i ) && !rocketnet_received_record_state_equal( &a->received[i], &b->received[i] ) )
         {
@@ -443,17 +512,36 @@ static_assert( ROCKETNET_ACK_RECEIVED_STATS_STORAGE_WORDS <= ROCKETNET_RECEIVED_
 // other cached pieces it loads; zeroing them as well means it never loads a
 // word no write has set (proofs/tla/RNReceivedBlocksLayout.tla Init).
 
-void rocketnet_ack_endpoint_reset( struct rocketnet_ack_endpoint_t * endpoint )
+template<size_t S, size_t R, size_t T>
+static void rn_bind_history( rocketnet_ack_endpoint_t * e, rn_ack_storage_t<S,R,T> * h )
 {
-    rocketnet_assert( endpoint );
-    static_assert( offsetof( rocketnet_ack_endpoint_t, received ) > offsetof( rocketnet_ack_endpoint_t, sent ) &&
-                       offsetof( rocketnet_ack_endpoint_t, rtt_history ) > offsetof( rocketnet_ack_endpoint_t, received ),
-                   "the record rings are one span, before the rtt history" );
+    e->sent = h->sent;
+    e->sent_written = h->written;
+    e->sent_held = h->held;
+    e->sent_unacked = h->unacked;
+    e->received_written = h->received_written;
+    memset( h->written, 0, sizeof( h->written ) );
+    memset( h->held, 0, sizeof( h->held ) );
+    memset( h->unacked, 0, sizeof( h->unacked ) );
+    memset( h->received_written, 0, sizeof( h->received_written ) );
+    e->received = h->received;
+    e->rtt_history = h->rtt;
+    e->stats_rtt_min_tree = h->tree;
+    e->sent_depth = S;
+    e->received_depth = R;
+    e->rtt_depth = T;
+}
 
+void rocketnet_ack_endpoint_reset( rocketnet_ack_endpoint_t * endpoint, void * storage, bool sparse )
+{
+    if ( sparse )
+        rn_bind_history( endpoint, new ( storage ) rn_sparse_history_t );
+    else
+        rn_bind_history( endpoint, new ( storage ) rn_full_history_t );
     memset( (void *) endpoint, 0, offsetof( rocketnet_ack_endpoint_t, sent ) );
     memset( (void *) &endpoint->block_memo, 0, sizeof( endpoint->block_memo ) );     // whole, so two endpoints with one history compare equal byte for byte
 
-    for ( int i = 0; i < ROCKETNET_RTT_HISTORY_SIZE; i++ )
+    for ( uint32_t i = 0; i < endpoint->rtt_depth; i++ )
     {
 #if ROCKETNET_FIXED_POINT
         endpoint->rtt_history[i] = -ROCKETNET_TIME_ONE;              // empty
@@ -461,7 +549,7 @@ void rocketnet_ack_endpoint_reset( struct rocketnet_ack_endpoint_t * endpoint )
         endpoint->rtt_history[i] = -1.0f;
 #endif // #if ROCKETNET_FIXED_POINT
     }
-    for ( int i = 0; i < ROCKETNET_RTT_HISTORY_SIZE; i++ )
+    for ( uint32_t i = 0; i < endpoint->rtt_depth; i++ )
     {
 #if ROCKETNET_FIXED_POINT
         endpoint->stats_rtt_min_tree[i] = ROCKETNET_TIME_SECONDS( 1000000 );    // ROCKETNET_ACK_RTT_NONE: no positive sample
@@ -469,6 +557,7 @@ void rocketnet_ack_endpoint_reset( struct rocketnet_ack_endpoint_t * endpoint )
         endpoint->stats_rtt_min_tree[i] = 1e9f;                 // ROCKETNET_ACK_RTT_NONE: no positive sample
 #endif // #if ROCKETNET_FIXED_POINT
     }
+    if ( sparse ) return; // short histories use the direct statistics scan
     for ( int block = 0; block < ROCKETNET_ACK_RECEIVED_STATS_BLOCKS; ++block )
     {
         const int word = block * ROCKETNET_ACK_RECEIVED_STATS_WORDS_PER_BLOCK + ROCKETNET_ACK_RECEIVED_STATS_TAG_WORD;
@@ -508,7 +597,7 @@ void rocketnet_ack_endpoint_reset( struct rocketnet_ack_endpoint_t * endpoint )
 // the pieces is under 130) and cannot grow into the old quadratic insertion
 // walk.
 
-#define ROCKETNET_ACK_STATS_SENT_HALF ( (uint64_t) ROCKETNET_SENT_PACKET_BUFFER_SIZE / 2 )
+
 #if ROCKETNET_FIXED_POINT
 #define ROCKETNET_ACK_RTT_NONE ROCKETNET_TIME_SECONDS( 1000000 )         // 10^9 ms, as the float history had it
 #else // #if ROCKETNET_FIXED_POINT
@@ -529,14 +618,14 @@ static inline uint64_t rocketnet_ack_stats_window_top( uint64_t highest, uint64_
 // the loss-eligible part of the sent window ends here: the newest half of
 // the ring is still in flight (0 = nothing eligible)
 
-static inline uint64_t rocketnet_ack_stats_eligible_top( uint64_t highest )
+static inline uint64_t rocketnet_ack_stats_eligible_top( const rocketnet_ack_endpoint_t * endpoint, uint64_t highest )
 {
-    return highest > ROCKETNET_ACK_STATS_SENT_HALF ? highest - ROCKETNET_ACK_STATS_SENT_HALF : 0;
+    return highest > (uint64_t) endpoint->sent_depth / 2 ? highest - (uint64_t) endpoint->sent_depth / 2 : 0;
 }
 
 static inline bool rocketnet_ack_stats_sent_present( const struct rocketnet_ack_endpoint_t * endpoint, uint64_t sequence )
 {
-    const uint64_t slot = sequence % ROCKETNET_SENT_PACKET_BUFFER_SIZE;
+    const uint64_t slot = sequence % endpoint->sent_depth;
     return rocketnet_ack_bit( endpoint->sent_written, slot ) && endpoint->sent[slot].sequence == sequence;
 }
 
@@ -578,7 +667,7 @@ static uint64_t rocketnet_ack_stats_lowest_acked( const struct rocketnet_ack_end
     uint64_t sequence = from;
     while ( sequence <= to )
     {
-        const uint64_t slot = sequence % ROCKETNET_SENT_PACKET_BUFFER_SIZE;
+        const uint64_t slot = sequence % endpoint->sent_depth;
         const uint64_t word = ( endpoint->sent_held[slot >> 6] & ~endpoint->sent_unacked[slot >> 6] ) >> ( slot & 63 );
         if ( !word )
         {
@@ -591,7 +680,7 @@ static uint64_t rocketnet_ack_stats_lowest_acked( const struct rocketnet_ack_end
         {
             break;
         }
-        if ( rocketnet_ack_stats_sent_present( endpoint, sequence ) && endpoint->sent[sequence % ROCKETNET_SENT_PACKET_BUFFER_SIZE].acked )
+        if ( rocketnet_ack_stats_sent_present( endpoint, sequence ) && endpoint->sent[sequence % endpoint->sent_depth].acked )
         {
             return sequence;
         }
@@ -625,7 +714,7 @@ static void rocketnet_ack_stats_sent_add_acked( struct rocketnet_ack_endpoint_t 
 
 static void rocketnet_ack_stats_sent_add( struct rocketnet_ack_endpoint_t * endpoint, uint64_t sequence, bool eligible )
 {
-    const struct rocketnet_sent_packet_record_t * record = &endpoint->sent[sequence % ROCKETNET_SENT_PACKET_BUFFER_SIZE];
+    const struct rocketnet_sent_packet_record_t * record = &endpoint->sent[sequence % endpoint->sent_depth];
 
     endpoint->stats_sent_count++;
     endpoint->stats_sent_bytes += record->wire_bytes;
@@ -688,7 +777,7 @@ static void rocketnet_ack_stats_sent_clear( struct rocketnet_ack_endpoint_t * en
 
 static void rocketnet_ack_stats_sent_advance( struct rocketnet_ack_endpoint_t * endpoint, uint64_t highest )
 {
-    const uint64_t ring = ROCKETNET_SENT_PACKET_BUFFER_SIZE;
+    const uint64_t ring = endpoint->sent_depth;
     const uint64_t old_highest = endpoint->highest_sequence;
     if ( highest <= old_highest )
     {
@@ -697,10 +786,10 @@ static void rocketnet_ack_stats_sent_advance( struct rocketnet_ack_endpoint_t * 
 
     const uint64_t old_base = rocketnet_ack_stats_window_base( old_highest, ring );
     const uint64_t old_top = rocketnet_ack_stats_window_top( old_highest, ring );
-    const uint64_t old_eligible = rocketnet_ack_stats_eligible_top( old_highest );
+    const uint64_t old_eligible = rocketnet_ack_stats_eligible_top( endpoint, old_highest );
     const uint64_t base = rocketnet_ack_stats_window_base( highest, ring );
     const uint64_t top = rocketnet_ack_stats_window_top( highest, ring );
-    const uint64_t eligible = rocketnet_ack_stats_eligible_top( highest );
+    const uint64_t eligible = rocketnet_ack_stats_eligible_top( endpoint, highest );
 
     // leaving: the counted records below the new base
 
@@ -1297,16 +1386,16 @@ static inline rocketnet_time_t rocketnet_ack_stats_rtt_node( const struct rocket
 static inline float rocketnet_ack_stats_rtt_node( const struct rocketnet_ack_endpoint_t * endpoint, int node )
 #endif // #if ROCKETNET_FIXED_POINT
 {
-    if ( node < ROCKETNET_RTT_HISTORY_SIZE )
+    if ( node < (int) endpoint->rtt_depth )
     {
         return endpoint->stats_rtt_min_tree[node];
     }
 
 #if ROCKETNET_FIXED_POINT
-    const rocketnet_time_t sample = endpoint->rtt_history[node - ROCKETNET_RTT_HISTORY_SIZE];
+    const rocketnet_time_t sample = endpoint->rtt_history[node - (int) endpoint->rtt_depth];
     return sample > 0 && sample < ROCKETNET_ACK_RTT_NONE ? sample : ROCKETNET_ACK_RTT_NONE;
 #else // #if ROCKETNET_FIXED_POINT
-    const float sample = endpoint->rtt_history[node - ROCKETNET_RTT_HISTORY_SIZE];
+    const float sample = endpoint->rtt_history[node - (int) endpoint->rtt_depth];
     return sample > 0.0f && sample < ROCKETNET_ACK_RTT_NONE ? sample : ROCKETNET_ACK_RTT_NONE;
 #endif // #if ROCKETNET_FIXED_POINT
 }
@@ -1315,12 +1404,6 @@ static inline float rocketnet_ack_stats_rtt_node( const struct rocketnet_ack_end
 // min tree with it
 
 // proofs/tla/RNRttTreeLayout.tla Write: the leaf, then the walk from (index + size) >> 1 to the root, stopping where the minimum is unchanged
-#if ROCKETNET_FIXED_POINT
-using rn_rtt_sample_t = rocketnet_time_t;
-#else // #if ROCKETNET_FIXED_POINT
-using rn_rtt_sample_t = float;
-#endif // #if ROCKETNET_FIXED_POINT
-
 static void rocketnet_ack_stats_rtt_write( struct rocketnet_ack_endpoint_t * endpoint, int index, rn_rtt_sample_t sample )
 {
     // In fixed mode at most 2048 samples below 2^52 raw sum to less than 2^63.
@@ -1349,7 +1432,7 @@ static void rocketnet_ack_stats_rtt_write( struct rocketnet_ack_endpoint_t * end
 
     // a node whose minimum does not change leaves every ancestor unchanged
 
-    for ( int node = ( index + ROCKETNET_RTT_HISTORY_SIZE ) >> 1; node >= 1; node >>= 1 )
+    for ( int node = ( index + (int) endpoint->rtt_depth ) >> 1; node >= 1; node >>= 1 )
     {
 #if ROCKETNET_FIXED_POINT
         const rocketnet_time_t left = rocketnet_ack_stats_rtt_node( endpoint, 2 * node );
@@ -1468,7 +1551,7 @@ enum rocketnet_ack_sent_result_t rocketnet_ack_endpoint_record_sent_classified( 
 
     rocketnet_platform_spin_lock_u64( &endpoint->sent_lock );
 
-    struct rocketnet_sent_packet_record_t * record = &endpoint->sent[sequence % ROCKETNET_SENT_PACKET_BUFFER_SIZE];
+    struct rocketnet_sent_packet_record_t * record = &endpoint->sent[sequence % endpoint->sent_depth];
 
     // Count each sealed session packet, even if its history slot is stale.
     endpoint->ack_block_bytes_sent += (uint64_t) block_bytes;
@@ -1476,10 +1559,10 @@ enum rocketnet_ack_sent_result_t rocketnet_ack_endpoint_record_sent_classified( 
 
     // an unwritten slot is the empty record: sequence 0, nothing to evict
 
-    const bool written = rocketnet_ack_bit( endpoint->sent_written, sequence % ROCKETNET_SENT_PACKET_BUFFER_SIZE );
+    const bool written = rocketnet_ack_bit( endpoint->sent_written, sequence % endpoint->sent_depth );
     if ( ( written && record->sequence >= sequence ) ||
-         ( endpoint->highest_sequence >= ROCKETNET_SENT_PACKET_BUFFER_SIZE &&
-           sequence <= endpoint->highest_sequence - ROCKETNET_SENT_PACKET_BUFFER_SIZE ) )
+         ( endpoint->highest_sequence >= endpoint->sent_depth &&
+           sequence <= endpoint->highest_sequence - endpoint->sent_depth ) )
     {
         rocketnet_platform_spin_unlock_u64( &endpoint->sent_lock );
         return ROCKETNET_ACK_SENT_REFUSED_STALE;
@@ -1528,7 +1611,7 @@ enum rocketnet_ack_sent_result_t rocketnet_ack_endpoint_record_sent_classified( 
     // else. The write is under sent_lock with the record, so the update
     // thread's reconcile and walk never see a half-published slot.
 
-    uint32_t slot = sequence % ROCKETNET_SENT_PACKET_BUFFER_SIZE;
+    uint32_t slot = (uint32_t) ( sequence % endpoint->sent_depth );
     rocketnet_ack_set_bit( endpoint->sent_written, slot );
 
     endpoint->sent_held[slot >> 6] |= 1ull << ( slot & 63 );
@@ -1544,10 +1627,10 @@ enum rocketnet_ack_sent_result_t rocketnet_ack_endpoint_record_sent_classified( 
 
     rocketnet_platform_atomic_max_u64( &endpoint->highest_sequence, sequence );
 
-    if ( sequence >= rocketnet_ack_stats_window_base( endpoint->highest_sequence, ROCKETNET_SENT_PACKET_BUFFER_SIZE ) &&
-         sequence <= rocketnet_ack_stats_window_top( endpoint->highest_sequence, ROCKETNET_SENT_PACKET_BUFFER_SIZE ) )
+    if ( sequence >= rocketnet_ack_stats_window_base( endpoint->highest_sequence, endpoint->sent_depth ) &&
+         sequence <= rocketnet_ack_stats_window_top( endpoint->highest_sequence, endpoint->sent_depth ) )
     {
-        rocketnet_ack_stats_sent_add( endpoint, sequence, sequence <= rocketnet_ack_stats_eligible_top( endpoint->highest_sequence ) );
+        rocketnet_ack_stats_sent_add( endpoint, sequence, sequence <= rocketnet_ack_stats_eligible_top( endpoint, endpoint->highest_sequence ) );
     }
 
     rocketnet_ack_stats_publish_sent( endpoint );
@@ -1598,8 +1681,8 @@ void rocketnet_ack_endpoint_mark_keep_alive( struct rocketnet_ack_endpoint_t * e
 
     rocketnet_platform_spin_lock_u64( &endpoint->sent_lock );
 
-    auto * record = &endpoint->sent[sequence % ROCKETNET_SENT_PACKET_BUFFER_SIZE];
-    if ( rocketnet_ack_bit( endpoint->sent_written, sequence % ROCKETNET_SENT_PACKET_BUFFER_SIZE ) && record->sequence == sequence )
+    auto * record = &endpoint->sent[sequence % endpoint->sent_depth];
+    if ( rocketnet_ack_bit( endpoint->sent_written, sequence % endpoint->sent_depth ) && record->sequence == sequence )
     {
         record->was_keep_alive = 1;
     }
@@ -1628,13 +1711,13 @@ void rocketnet_ack_endpoint_record_received( struct rocketnet_ack_endpoint_t * e
     // highest] that the write would erase (proofs/tla/RNServerStats.tla Write,
     // invariant RetainedIsNewest)
 
-    if ( endpoint->highest_received_sequence >= ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE &&
-         sequence <= endpoint->highest_received_sequence - ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE )
+    if ( endpoint->highest_received_sequence >= endpoint->received_depth &&
+         sequence <= endpoint->highest_received_sequence - endpoint->received_depth )
     {
         return;
     }
 
-    const uint64_t slot = sequence % ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE;
+    const uint64_t slot = sequence % endpoint->received_depth;
     struct rocketnet_received_packet_record_t * record = &endpoint->received[slot];
     const bool duplicate = rocketnet_ack_bit( endpoint->received_written, slot ) && record->sequence == sequence;
 
@@ -1647,6 +1730,31 @@ void rocketnet_ack_endpoint_record_received( struct rocketnet_ack_endpoint_t * e
     if ( sequence > endpoint->highest_received_sequence )
     {
         endpoint->highest_received_sequence = sequence;
+    }
+
+    if ( endpoint->received_depth == RN_SPARSE_HISTORY )
+    {
+        // The general running summaries occupy more words than the entire
+        // sparse ring. Scan only the older half, at most 32 samples.
+        const uint64_t first = rocketnet_ack_stats_window_base( endpoint->highest_received_sequence, RN_SPARSE_HISTORY );
+        const uint64_t last = rocketnet_ack_stats_window_top( endpoint->highest_received_sequence, RN_SPARSE_HISTORY );
+        endpoint->stats_received_bytes = 0;
+        endpoint->stats_received_count = 0;
+        endpoint->stats_received_low_time = endpoint->stats_received_high_time = 0;
+        for ( uint64_t seq = first; seq <= last; ++seq )
+        {
+            const unsigned index = seq % RN_SPARSE_HISTORY;
+            const auto & sample = endpoint->received[index];
+            if ( !rocketnet_ack_bit( endpoint->received_written, index ) || sample.sequence != seq ) continue;
+            if ( !endpoint->stats_received_count || sample.receive_time < endpoint->stats_received_low_time )
+                endpoint->stats_received_low_time = sample.receive_time;
+            if ( !endpoint->stats_received_count || sample.receive_time > endpoint->stats_received_high_time )
+                endpoint->stats_received_high_time = sample.receive_time;
+            endpoint->stats_received_bytes += sample.wire_bytes;
+            ++endpoint->stats_received_count;
+        }
+        rocketnet_ack_stats_publish_received( endpoint );
+        return;
     }
 
     rocketnet_ack_stats_received_summarize( endpoint, sequence, duplicate );
@@ -1817,8 +1925,8 @@ static inline void rn_ack_prefetch_unacked( const struct rocketnet_ack_endpoint_
             lines++;
         }
 
-        rocketnet_ack_stats_prefetch( &endpoint->rtt_history[first % ROCKETNET_RTT_HISTORY_SIZE] );
-        rocketnet_ack_stats_prefetch( &endpoint->rtt_history[last % ROCKETNET_RTT_HISTORY_SIZE] );
+        rocketnet_ack_stats_prefetch( &endpoint->rtt_history[first % endpoint->rtt_depth] );
+        rocketnet_ack_stats_prefetch( &endpoint->rtt_history[last % endpoint->rtt_depth] );
     }
 }
 
@@ -1856,9 +1964,9 @@ static int rocketnet_ack_apply_run( struct rocketnet_ack_endpoint_t * endpoint,
 
     uint64_t window_low = 1;
 
-    if ( endpoint->highest_sequence >= ROCKETNET_SENT_PACKET_BUFFER_SIZE )
+    if ( endpoint->highest_sequence >= endpoint->sent_depth )
     {
-        window_low = endpoint->highest_sequence - ROCKETNET_SENT_PACKET_BUFFER_SIZE + 1;
+        window_low = endpoint->highest_sequence - endpoint->sent_depth + 1;
     }
 
     if ( high < window_low )
@@ -1880,8 +1988,8 @@ static int rocketnet_ack_apply_run( struct rocketnet_ack_endpoint_t * endpoint,
     // the unacknowledged slots are visited.
 
     uint64_t window_len = high - low + 1;
-    uint32_t slot_low = (uint32_t) ( low % ROCKETNET_SENT_PACKET_BUFFER_SIZE );
-    uint32_t slot_high = (uint32_t) ( high % ROCKETNET_SENT_PACKET_BUFFER_SIZE );
+    uint32_t slot_low = (uint32_t) ( low % endpoint->sent_depth );
+    uint32_t slot_high = (uint32_t) ( high % endpoint->sent_depth );
 
     int held;
 
@@ -1891,7 +1999,7 @@ static int rocketnet_ack_apply_run( struct rocketnet_ack_endpoint_t * endpoint,
     }
     else
     {
-        held = rn_bitmap_range_popcount( endpoint->sent_held, slot_low, ROCKETNET_SENT_PACKET_BUFFER_SIZE - 1 ) + rn_bitmap_range_popcount( endpoint->sent_held, 0, slot_high );
+        held = rn_bitmap_range_popcount( endpoint->sent_held, slot_low, endpoint->sent_depth - 1 ) + rn_bitmap_range_popcount( endpoint->sent_held, 0, slot_high );
     }
 
     *unknown_sequence_counter += window_len - (uint64_t) held;
@@ -1899,16 +2007,16 @@ static int rocketnet_ack_apply_run( struct rocketnet_ack_endpoint_t * endpoint,
     // the stats window and its loss-eligible top, read once: the walk never
     // moves highest_sequence (only a recorded send does)
 
-    const uint64_t stats_base = rocketnet_ack_stats_window_base( endpoint->highest_sequence, ROCKETNET_SENT_PACKET_BUFFER_SIZE );
-    const uint64_t stats_top = rocketnet_ack_stats_window_top( endpoint->highest_sequence, ROCKETNET_SENT_PACKET_BUFFER_SIZE );
-    const uint64_t eligible_top = rocketnet_ack_stats_eligible_top( endpoint->highest_sequence );
+    const uint64_t stats_base = rocketnet_ack_stats_window_base( endpoint->highest_sequence, endpoint->sent_depth );
+    const uint64_t stats_top = rocketnet_ack_stats_window_top( endpoint->highest_sequence, endpoint->sent_depth );
+    const uint64_t eligible_top = rocketnet_ack_stats_eligible_top( endpoint, endpoint->highest_sequence );
 
     auto visit = [&]( uint64_t sequence )
     {
 #if ROCKETNET_DEV
         g_ack_visit_count++;
 #endif // #if ROCKETNET_DEV
-        struct rocketnet_sent_packet_record_t * record = &endpoint->sent[sequence % ROCKETNET_SENT_PACKET_BUFFER_SIZE];
+        struct rocketnet_sent_packet_record_t * record = &endpoint->sent[sequence % endpoint->sent_depth];
 
         // a set bit names a held, unacknowledged record; a mismatch is a
         // reconcile failure, asserted in debug builds and never counted here
@@ -1946,7 +2054,7 @@ static int rocketnet_ack_apply_run( struct rocketnet_ack_endpoint_t * endpoint,
             }
             newly_acked++;
 
-            uint32_t s = sequence % ROCKETNET_SENT_PACKET_BUFFER_SIZE;
+            uint32_t s = (uint32_t) ( sequence % endpoint->sent_depth );
             endpoint->sent_unacked[s >> 6] &= ~( 1ull << ( s & 63 ) );
 
             // the loss rule's evidence: the highest sequence the receiver has
@@ -1977,7 +2085,7 @@ static int rocketnet_ack_apply_run( struct rocketnet_ack_endpoint_t * endpoint,
             const rocketnet_time_t sample = time - record->send_time;
             if ( sample >= 0 && sample < ROCKETNET_ACK_RTT_NONE )
             {
-                rocketnet_ack_stats_rtt_write( endpoint, (int) ( sequence % ROCKETNET_RTT_HISTORY_SIZE ), sample );
+                rocketnet_ack_stats_rtt_write( endpoint, (int) ( sequence % endpoint->rtt_depth ), sample );
                 endpoint->has_rtt_sample = 1;
             }
 #else // #if ROCKETNET_FIXED_POINT
@@ -1988,7 +2096,7 @@ static int rocketnet_ack_apply_run( struct rocketnet_ack_endpoint_t * endpoint,
             const double sample_ms = ( time - record->send_time ) * 1000.0;
             if ( sample_ms >= 0.0 && sample_ms < (double) ROCKETNET_ACK_RTT_NONE )
             {
-                rocketnet_ack_stats_rtt_write( endpoint, (int) ( sequence % ROCKETNET_RTT_HISTORY_SIZE ), (float) sample_ms );
+                rocketnet_ack_stats_rtt_write( endpoint, (int) ( sequence % endpoint->rtt_depth ), (float) sample_ms );
                 endpoint->has_rtt_sample = 1;
             }
 #endif // #if ROCKETNET_FIXED_POINT
@@ -2010,7 +2118,7 @@ static int rocketnet_ack_apply_run( struct rocketnet_ack_endpoint_t * endpoint,
     }
     else
     {
-        rn_ack_prefetch_unacked( endpoint, slot_low, ROCKETNET_SENT_PACKET_BUFFER_SIZE - 1 );
+        rn_ack_prefetch_unacked( endpoint, slot_low, endpoint->sent_depth - 1 );
         rn_ack_prefetch_unacked( endpoint, 0, slot_high );
     }
 
@@ -2023,7 +2131,7 @@ static int rocketnet_ack_apply_run( struct rocketnet_ack_endpoint_t * endpoint,
     else
     {
         rn_bitmap_walk_bits_desc( endpoint->sent_unacked, 0, slot_high, high - slot_high, visit );
-        rn_bitmap_walk_bits_desc( endpoint->sent_unacked, slot_low, ROCKETNET_SENT_PACKET_BUFFER_SIZE - 1, low, visit );
+        rn_bitmap_walk_bits_desc( endpoint->sent_unacked, slot_low, endpoint->sent_depth - 1, low, visit );
     }
 
     return newly_acked;
@@ -2041,9 +2149,9 @@ static void rn_ack_reconcile( struct rocketnet_ack_endpoint_t * endpoint )
     {
         uint64_t reconcile_low = 1;
 
-        if ( endpoint->highest_sequence >= ROCKETNET_SENT_PACKET_BUFFER_SIZE )
+        if ( endpoint->highest_sequence >= endpoint->sent_depth )
         {
-            reconcile_low = endpoint->highest_sequence - ROCKETNET_SENT_PACKET_BUFFER_SIZE + 1;
+            reconcile_low = endpoint->highest_sequence - endpoint->sent_depth + 1;
         }
 
         uint64_t x = endpoint->sent_bits_checked + 1;
@@ -2054,10 +2162,10 @@ static void rn_ack_reconcile( struct rocketnet_ack_endpoint_t * endpoint )
 
         for ( ; x <= endpoint->highest_sequence; x++ )
         {
-            struct rocketnet_sent_packet_record_t * record = &endpoint->sent[x % ROCKETNET_SENT_PACKET_BUFFER_SIZE];
-            if ( !rocketnet_ack_bit( endpoint->sent_written, x % ROCKETNET_SENT_PACKET_BUFFER_SIZE ) || record->sequence != x )
+            struct rocketnet_sent_packet_record_t * record = &endpoint->sent[x % endpoint->sent_depth];
+            if ( !rocketnet_ack_bit( endpoint->sent_written, x % endpoint->sent_depth ) || record->sequence != x )
             {
-                uint32_t slot = x % ROCKETNET_SENT_PACKET_BUFFER_SIZE;
+                uint32_t slot = (uint32_t) ( x % endpoint->sent_depth );
                 endpoint->sent_held[slot >> 6] &= ~( 1ull << ( slot & 63 ) );
                 endpoint->sent_unacked[slot >> 6] &= ~( 1ull << ( slot & 63 ) );
             }
@@ -2223,7 +2331,7 @@ int rocketnet_ack_endpoint_process_block( struct rocketnet_ack_endpoint_t * endp
 // unwritten record is empty without reading its cold bytes. A fully initialized
 // standalone history may omit the masks.
 template <typename SentRecord, typename ReceivedRecord>
-static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest_received,
+static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest_received, uint32_t sent_depth, uint32_t received_depth, uint32_t rtt_depth,
 #if ROCKETNET_FIXED_POINT
                                          const rocketnet_time_t * rtt_history, const SentRecord * sent,
 #else // #if ROCKETNET_FIXED_POINT
@@ -2257,10 +2365,10 @@ static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest
         float best = 1e9f;
 #endif // #if ROCKETNET_FIXED_POINT
 
-        for ( int i = 0; i < ROCKETNET_RTT_HISTORY_SIZE; i++ )
+        for ( uint32_t i = 0; i < rtt_depth; i++ )
         {
 #if ROCKETNET_DEV
-            if ( validity && !validity->rtt.test( i ) )
+            if ( validity && !validity->rtt.test( (int) i ) )
             {
                 continue;
             }
@@ -2301,10 +2409,10 @@ static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest
         int count = 0;
 #endif // #if ROCKETNET_FIXED_POINT
 
-        for ( int i = 0; i < ROCKETNET_RTT_HISTORY_SIZE; i++ )
+        for ( uint32_t i = 0; i < rtt_depth; i++ )
         {
 #if ROCKETNET_DEV
-            if ( validity && !validity->rtt.test( i ) )
+            if ( validity && !validity->rtt.test( (int) i ) )
             {
                 continue;
             }
@@ -2340,9 +2448,9 @@ static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest
     {
         uint64_t base = 1;
 
-        if ( highest_sent >= ROCKETNET_SENT_PACKET_BUFFER_SIZE )
+        if ( highest_sent >= sent_depth )
         {
-            base = highest_sent - ROCKETNET_SENT_PACKET_BUFFER_SIZE + 1;
+            base = highest_sent - sent_depth + 1;
         }
 
         int num_sent = 0;
@@ -2358,7 +2466,7 @@ static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest
 #endif // #if ROCKETNET_FIXED_POINT
         int have_sent_time = 0, have_acked_time = 0;
 
-        for ( int i = 0; i < ROCKETNET_SENT_PACKET_BUFFER_SIZE / 2; i++ )
+        for ( uint32_t i = 0; i < sent_depth / 2; i++ )
         {
             uint64_t sequence = base + (uint64_t) i;
             if ( sequence > highest_sent )
@@ -2366,14 +2474,14 @@ static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest
                 break;
             }
 
-            const SentRecord * record = &sent[sequence % ROCKETNET_SENT_PACKET_BUFFER_SIZE];
+            const SentRecord * record = &sent[sequence % sent_depth];
 #if ROCKETNET_DEV
-            if ( validity && !validity->sent.test( (int) ( sequence % ROCKETNET_SENT_PACKET_BUFFER_SIZE ) ) )
+            if ( validity && !validity->sent.test( (int) ( sequence % sent_depth ) ) )
             {
                 continue;
             }
 #endif // #if ROCKETNET_DEV
-            if ( sent_written && !rocketnet_ack_bit( sent_written, sequence % ROCKETNET_SENT_PACKET_BUFFER_SIZE ) )
+            if ( sent_written && !rocketnet_ack_bit( sent_written, sequence % sent_depth ) )
             {
                 continue;
             }
@@ -2385,8 +2493,8 @@ static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest
             // A partial ring must exclude the newest half-window too.
             // Sequence holes are not sends; only held records enter loss.
 
-            const bool loss_eligible = highest_sent > ROCKETNET_SENT_PACKET_BUFFER_SIZE / 2 &&
-                                       sequence <= highest_sent - ROCKETNET_SENT_PACKET_BUFFER_SIZE / 2;
+            const bool loss_eligible = highest_sent > sent_depth / 2 &&
+                                       sequence <= highest_sent - sent_depth / 2;
             if ( loss_eligible )
             {
                 num_sent++;
@@ -2463,9 +2571,9 @@ static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest
     {
         uint64_t base = 1;
 
-        if ( highest_received >= ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE )
+        if ( highest_received >= received_depth )
         {
-            base = highest_received - ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE + 1;
+            base = highest_received - received_depth + 1;
         }
 
         uint64_t bytes_received = 0;
@@ -2476,7 +2584,7 @@ static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest
 #endif // #if ROCKETNET_FIXED_POINT
         int have_time = 0;
 
-        for ( int i = 0; i < ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE / 2; i++ )
+        for ( uint32_t i = 0; i < received_depth / 2; i++ )
         {
             uint64_t sequence = base + (uint64_t) i;
             if ( sequence > highest_received )
@@ -2484,14 +2592,14 @@ static void rocketnet_ack_compute_stats( uint64_t highest_sent, uint64_t highest
                 break;
             }
 
-            const ReceivedRecord * record = &received[sequence % ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE];
+            const ReceivedRecord * record = &received[sequence % received_depth];
 #if ROCKETNET_DEV
-            if ( validity && !validity->received.test( (int) ( sequence % ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE ) ) )
+            if ( validity && !validity->received.test( (int) ( sequence % received_depth ) ) )
             {
                 continue;
             }
 #endif // #if ROCKETNET_DEV
-            if ( received_written && !rocketnet_ack_bit( received_written, sequence % ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE ) )
+            if ( received_written && !rocketnet_ack_bit( received_written, sequence % received_depth ) )
             {
                 continue;
             }
@@ -2537,7 +2645,7 @@ void rocketnet_ack_stats_history_compute( const rocketnet_ack_stats_history_t * 
                                           const rocketnet_ack_stats_validity_t * validity )
 {
     rocketnet_assert( history && result );
-    rocketnet_ack_compute_stats( history->highest_sent, history->highest_received,
+    rocketnet_ack_compute_stats( history->highest_sent, history->highest_received, ROCKETNET_SENT_PACKET_BUFFER_SIZE, ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE, ROCKETNET_RTT_HISTORY_SIZE,
                                  history->rtt_history, history->sent, history->received, sent_written, received_written,
 #if ROCKETNET_FIXED_POINT
                                  &result->rtt, &result->jitter, &result->packet_loss_q16,
@@ -2553,7 +2661,7 @@ void rocketnet_ack_stats_history_compute( const rocketnet_ack_stats_history_t * 
 void rocketnet_ack_endpoint_update_stats( struct rocketnet_ack_endpoint_t * endpoint )
 {
     rocketnet_assert( endpoint );
-    rocketnet_ack_compute_stats( endpoint->highest_sequence, endpoint->highest_received_sequence,
+    rocketnet_ack_compute_stats( endpoint->highest_sequence, endpoint->highest_received_sequence, endpoint->sent_depth, endpoint->received_depth, endpoint->rtt_depth,
                                  endpoint->rtt_history, endpoint->sent, endpoint->received,
                                  endpoint->sent_written, endpoint->received_written,
 #if ROCKETNET_FIXED_POINT
@@ -2569,24 +2677,37 @@ void rocketnet_ack_endpoint_update_stats( struct rocketnet_ack_endpoint_t * endp
 //                    the server's acks
 // -----------------------------------------
 
-uint64_t rocketnet_server_acks_allocation_bytes( int clients )
+static size_t rn_history_bytes( bool sparse )
 {
-    if ( clients < 1 || clients > INT_MAX / ROCKETNET_SENT_PACKET_BUFFER_SIZE )
+    return sparse ? sizeof( rn_sparse_history_t ) : sizeof( rn_full_history_t );
+}
+
+static void rn_reset_server_ack( rocketnet_server_acks_t * acks, int index )
+{
+    const bool sparse = acks->depth == RN_SPARSE_HISTORY;
+    auto * storage = reinterpret_cast<uint8_t *>( acks->endpoints + acks->max_clients );
+    if ( acks->maintenance_after ) acks->maintenance_after[index] = 0;
+    rocketnet_ack_endpoint_reset( &acks->endpoints[index], storage + (size_t) index * rn_history_bytes( sparse ), sparse );
+}
+
+uint64_t rocketnet_server_acks_allocation_bytes( int clients, bool sparse )
+{
+    if ( clients < 1 || clients > INT_MAX / rn_sent_depth( sparse ) )
     {
         return 0;
     }
 
     const uint64_t n = (uint64_t) clients;
     return rocketnet_memory_allocations( { sizeof( rocketnet_server_acks_t ),
-                                           n * ROCKETNET_SENT_PACKET_BUFFER_SIZE * sizeof( int ), n * ROCKETNET_SENT_PACKET_BUFFER_SIZE * sizeof( uint64_t ),
-                                           n * sizeof( rocketnet_ack_endpoint_t ) } );
+                                           n * (uint64_t) rn_sent_depth( sparse ) * sizeof( int ), n * (uint64_t) rn_sent_depth( sparse ) * sizeof( uint64_t ),
+                                           n * ( sizeof( rocketnet_ack_endpoint_t ) + rn_history_bytes( sparse ) + ( sparse ? sizeof( rocketnet_time_t ) : 0 ) ) } );
 }
 
-struct rocketnet_server_acks_t * rocketnet_server_acks_create( void * context, int max_clients )
+struct rocketnet_server_acks_t * rocketnet_server_acks_create( void * context, int max_clients, bool sparse )
 {
     rocketnet_assert( max_clients > 0 );
 
-    if ( max_clients < 1 || max_clients > INT_MAX / ROCKETNET_SENT_PACKET_BUFFER_SIZE )
+    if ( max_clients < 1 || max_clients > INT_MAX / rn_sent_depth( sparse ) )
     {
         return NULL;
     }
@@ -2608,11 +2729,12 @@ struct rocketnet_server_acks_t * rocketnet_server_acks_create( void * context, i
 
     // one delayed ACK may acknowledge every retained record. Capacity follows retained state, not an assumed number of sends per update.
 
-    acks->acked_capacity = ROCKETNET_SENT_PACKET_BUFFER_SIZE * max_clients;
+    acks->depth = rn_sent_depth( sparse );
+    acks->acked_capacity = acks->depth * max_clients;
 
     acks->acked_client_index = (int *) rocketnet_malloc( context, (size_t) acks->acked_capacity * sizeof( int ) );
     acks->acked_packet_ids = (uint64_t *) rocketnet_malloc( context, (size_t) acks->acked_capacity * sizeof( uint64_t ) );
-    acks->endpoints = (struct rocketnet_ack_endpoint_t *) rocketnet_malloc( context, (size_t) max_clients * sizeof( struct rocketnet_ack_endpoint_t ) );
+    acks->endpoints = (struct rocketnet_ack_endpoint_t *) rocketnet_malloc( context, (size_t) max_clients * ( sizeof( rocketnet_ack_endpoint_t ) + rn_history_bytes( sparse ) + ( sparse ? sizeof( rocketnet_time_t ) : 0 ) ) );
 
     if ( !acks->acked_client_index || !acks->acked_packet_ids || !acks->endpoints )
     {
@@ -2620,9 +2742,15 @@ struct rocketnet_server_acks_t * rocketnet_server_acks_create( void * context, i
         return NULL;
     }
 
+    if ( sparse )
+    {
+        static_assert( sizeof( rn_sparse_history_t ) % alignof( rocketnet_time_t ) == 0 );
+        auto * histories = reinterpret_cast<uint8_t *>( acks->endpoints + max_clients );
+        acks->maintenance_after = reinterpret_cast<rocketnet_time_t *>( histories + size_t( max_clients ) * rn_history_bytes( true ) );
+    }
     for ( int i = 0; i < max_clients; i++ )
     {
-        rocketnet_ack_endpoint_reset( &acks->endpoints[i] );
+        rn_reset_server_ack( acks, i );
     }
 
     return acks;
@@ -2650,24 +2778,25 @@ static_assert( sizeof( rocketnet_server_ack_client_t ) == 64, "one client's part
 // before the queue applies and gathers early (exact either way)
 #define ROCKETNET_SERVER_ACK_PENDING_RANGES_PER_BLOCK 8
 
-static int rocketnet_server_acks_pending_capacity( int clients )
+static int rocketnet_server_acks_pending_capacity( int clients, bool sparse )
 {
+    if ( sparse ) return 2 * rocketnet_server_send_batch_packets( clients > 4096 ? 4096 : clients );
     return rocketnet_server_receive_packets_per_update( clients );
 }
 
-uint64_t rocketnet_server_acks_defer_allocation_bytes( int clients )
+uint64_t rocketnet_server_acks_defer_allocation_bytes( int clients, bool sparse )
 {
-    if ( clients < 1 || clients > INT_MAX / ROCKETNET_SENT_PACKET_BUFFER_SIZE )
+    if ( clients < 1 || clients > INT_MAX / rn_sent_depth( sparse ) )
     {
         return 0;
     }
 
     const uint64_t n = (uint64_t) clients;
-    const uint64_t pending = (uint64_t) rocketnet_server_acks_pending_capacity( clients );
+    const uint64_t pending = (uint64_t) rocketnet_server_acks_pending_capacity( clients, sparse );
     return rocketnet_memory_allocations( { pending * sizeof( rocketnet_server_ack_pending_t ),
                                            pending * ROCKETNET_SERVER_ACK_PENDING_RANGES_PER_BLOCK * 2 * sizeof( uint16_t ),
                                            n * sizeof( rocketnet_server_ack_client_t ),
-                                           n * ROCKETNET_SENT_PACKET_BUFFER_SIZE * sizeof( uint64_t ) } );
+                                           n * (uint64_t) rn_sent_depth( sparse ) * sizeof( uint64_t ) } );
 }
 
 static void rocketnet_server_acks_free_deferral( struct rocketnet_server_acks_t * acks )
@@ -2705,14 +2834,14 @@ bool rocketnet_server_acks_defer( struct rocketnet_server_acks_t * acks )
     rocketnet_assert( !acks->deferred );
     rocketnet_assert( acks->phase == ROCKETNET_SERVER_ACKS_CLOSED );
 
-    const int pending = rocketnet_server_acks_pending_capacity( acks->max_clients );
+    const int pending = rocketnet_server_acks_pending_capacity( acks->max_clients, acks->depth == RN_SPARSE_HISTORY );
     acks->pending_capacity = pending;
     acks->ranges_capacity = pending * ROCKETNET_SERVER_ACK_PENDING_RANGES_PER_BLOCK;
     rocketnet_assert( acks->ranges_capacity >= ROCKETNET_ACK_BLOCK_MAX_RANGES );   // one block's ranges always fit an empty store (RNAckApplyPhase MaxRanges <= RangesCap)
     acks->pending = (struct rocketnet_server_ack_pending_t *) rocketnet_malloc( acks->context, (size_t) pending * sizeof( struct rocketnet_server_ack_pending_t ) );
     acks->ranges = (uint16_t *) rocketnet_malloc( acks->context, (size_t) acks->ranges_capacity * 2 * sizeof( uint16_t ) );
     void * clients = rocketnet_malloc( acks->context, (size_t) acks->max_clients * sizeof( struct rocketnet_server_ack_client_t ) );
-    acks->segments = (uint64_t *) rocketnet_malloc( acks->context, (size_t) acks->max_clients * ROCKETNET_SENT_PACKET_BUFFER_SIZE * sizeof( uint64_t ) );
+    acks->segments = (uint64_t *) rocketnet_malloc( acks->context, (size_t) acks->max_clients * (size_t) acks->depth * sizeof( uint64_t ) );
 
     if ( clients )
     {
@@ -2776,7 +2905,7 @@ static int rocketnet_server_acks_apply_queued( struct rocketnet_server_acks_t * 
 {
     struct rocketnet_server_ack_client_t * client = &acks->clients[client_index];
     struct rocketnet_ack_endpoint_t * endpoint = &acks->endpoints[client_index];
-    uint64_t * segment = acks->segments + (size_t) client_index * ROCKETNET_SENT_PACKET_BUFFER_SIZE;
+    uint64_t * segment = acks->segments + (size_t) client_index * (size_t) acks->depth;
 
     int applied = 0;
     struct rocketnet_ack_block_t block = {};            // whole once: the ranges past an entry's count are never garbage
@@ -2797,7 +2926,7 @@ static int rocketnet_server_acks_apply_queued( struct rocketnet_server_acks_t * 
 
         const int before = client->ids;
         rocketnet_ack_endpoint_process_block( endpoint, &block, acks->pending_time,
-                                              segment, ROCKETNET_SENT_PACKET_BUFFER_SIZE, &client->ids,
+                                              segment, acks->depth, &client->ids,
                                               &client->unknown_sequence, &client->batch_full );
         entry->ids_offset = before;
         entry->ids_count = client->ids - before;
@@ -2852,7 +2981,7 @@ static void rocketnet_server_acks_gather( struct rocketnet_server_acks_t * acks,
             count = acks->acked_capacity - acks->num_acked;
         }
 
-        const uint64_t * ids = acks->segments + (size_t) c * ROCKETNET_SENT_PACKET_BUFFER_SIZE + entry->ids_offset;
+        const uint64_t * ids = acks->segments + (size_t) c * (size_t) acks->depth + (size_t) entry->ids_offset;
         for ( int i = 0; i < count; i++ )
         {
             const int k = acks->num_acked + i;
@@ -3115,5 +3244,5 @@ void rocketnet_server_acks_reset_slot( struct rocketnet_server_acks_t * acks, in
     rocketnet_assert( client_index >= 0 && client_index < acks->max_clients );
     // a slot's queued blocks are settled before it resets (rocketnet_server_connection_reset)
     rocketnet_assert( !acks->deferred || acks->clients[client_index].head < 0 );
-    rocketnet_ack_endpoint_reset( &acks->endpoints[client_index] );
+    rn_reset_server_ack( acks, client_index );
 }

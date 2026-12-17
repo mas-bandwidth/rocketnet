@@ -139,9 +139,9 @@ static void ack_thread( rocketnet_platform_thread_t *, void * data )
 
 static void check_ack_retention( allocator_state & state )
 {
-    auto * endpoint = (rocketnet_ack_endpoint_t *) rocketnet_malloc( &state, sizeof( rocketnet_ack_endpoint_t ) );
+    auto * endpoint = (rocketnet_ack_endpoint_t *) rocketnet_malloc( &state, sizeof( rocketnet_ack_endpoint_t ) + sizeof( rn_full_history_t ) );
     check( endpoint );
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
 
     const uint64_t depth = ROCKETNET_SENT_PACKET_BUFFER_SIZE;
     uint64_t * ids = (uint64_t *) rocketnet_malloc( &state, depth * sizeof( uint64_t ) );
@@ -152,7 +152,7 @@ static void check_ack_retention( allocator_state & state )
 
     for ( int cadence = 0; cadence < 4; ++cadence )
     {
-        rocketnet_ack_endpoint_reset( endpoint );
+        rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
 
         rocketnet_replay_protection_t replay{};
         double last_time = 0.0;
@@ -187,7 +187,7 @@ static void check_ack_retention( allocator_state & state )
 
     rocketnet_free( &state, ids );
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
     for ( uint64_t sequence = 1; sequence <= depth; ++sequence )
     {
         check( rocketnet_ack_endpoint_record_sent( endpoint, sequence, 100, sequence, 1, 10.0 ) );
@@ -203,7 +203,7 @@ static void check_ack_retention( allocator_state & state )
     check( !rocketnet_ack_endpoint_record_sent( endpoint, 1, 100, 1, 1, 12.0 ) );
     check( endpoint->sent[1].sequence == next );
 
-    rocketnet_ack_endpoint_reset( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1 );
 
     std::atomic<bool> go{ false };
     ack_writer writers[2] = { { endpoint, &go, 1, false }, { endpoint, &go, next, false } };
@@ -1375,7 +1375,7 @@ int main( int argc, char ** argv )
     check( rocketnet_server_transport_required_memory( &memory_config, NULL ) == 0 );
     memory_config.max_clients = ROCKETNET_MAX_CLIENTS + 1;
     check( rocketnet_server_transport_required_memory( &memory_config, "portable" ) == 0 );
-    memory_config.max_clients = ROCKETNET_MAX_CLIENTS;
+    memory_config.max_clients = ROCKETNET_REGULAR_BUILD_MAX_CLIENTS;
 
     // the whole-host estimate is a plan too: it allocates nothing before init
 

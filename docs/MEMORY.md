@@ -230,7 +230,7 @@ any number of the clients. Four queues at 1000 clients ask for
 4 x 25,000,000 bytes. The request is an upper
 bound: the kernel charges only for what it holds.
 
-With `low_bandwidth = 1`, each shared UDP socket instead budgets one
+With either low-bandwidth mode, each shared UDP socket instead budgets one
 simultaneous maximum-size packet per configured client, with a factor of
 two for accounting. The receive request is `max_clients × 1500 × 2` bytes
 clamped to [65,536, INT_MAX]. The send request uses the same calculation

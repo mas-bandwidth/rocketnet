@@ -3280,7 +3280,7 @@ bool rocketnet_builtin_server_memory_plan( const rocketnet_server_transport_conf
 
         // the shared socket asks for the shared send buffer and the receive
         // request at the client count; each client's connected socket asks for
-        // the per-peer request each way (rocketnet_server_msgx_create
+        // the per-client request each way (rocketnet_server_msgx_create
         // and its table's open). What Darwin grants the shared socket may be
         // less (its halving walk): the estimate is what is asked
         plan.socket_buffers_planned = true;
