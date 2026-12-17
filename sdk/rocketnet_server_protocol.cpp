@@ -1837,7 +1837,10 @@ static int rocketnet_server_process_sealed_packet( struct rocketnet_server_proto
     // packet, and the type data behind it is never examined
 
     struct rocketnet_ack_block_t block;
-    int block_bytes = ( server->low_bandwidth == ROCKETNET_LOW_BANDWIDTH_COMPACT ? rn_sparse_ack_read : rocketnet_ack_block_read )( &block, opened, opened_bytes, rocketnet_server_protocol_highest_sent_session( server, client_index, mapping ) );
+    const uint64_t highest_sent = rocketnet_server_protocol_highest_sent_session( server, client_index, mapping );
+    const int block_bytes = server->low_bandwidth == ROCKETNET_LOW_BANDWIDTH_COMPACT
+                                ? rn_sparse_ack_read( &block, opened, opened_bytes, highest_sent )
+                                : rocketnet_ack_block_read( &block, opened, opened_bytes, highest_sent );
     if ( block_bytes == 0 )
     {
         rocketnet_spam( "server ignored sealed packet. bad ack block" );
@@ -1902,7 +1905,10 @@ static int rocketnet_server_process_sealed_packet( struct rocketnet_server_proto
         if ( rocketnet_session_elicits_ack( packet_type ) )
         {
             endpoint->ack_debt++;
-            if ( server->acks->maintenance_after ) server->acks->maintenance_after[client_index] = 0;
+            if ( server->acks->maintenance_after )
+            {
+                server->acks->maintenance_after[client_index] = 0;
+            }
         }
     }
 
@@ -2373,7 +2379,10 @@ static int rocketnet_server_write_session_packet( struct rocketnet_server_protoc
                                          &server->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_LOST],
                                          &server->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_OVERFLOW] );
         endpoint->ack_debt = 0;
-        if ( server->acks->maintenance_after ) server->acks->maintenance_after[client_index] = 0;
+        if ( server->acks->maintenance_after )
+        {
+            server->acks->maintenance_after[client_index] = 0;
+        }
     }
 
     mapping->last_send_time = current_time;
@@ -2547,13 +2556,17 @@ int rocketnet_server_protocol_maintenance_due( const struct rocketnet_server_pro
     const struct rocketnet_encryption_mapping_t * mapping = rocketnet_encryption_map_entry( server->encryption_map, mapping_index );
     if ( rocketnet_server_keep_alive_due( server, mapping, client_index, current_time ) ||
          ( server->acks && server->acks->endpoints[client_index].ack_debt != 0 ) )
+    {
         return 1;
+    }
 
     // Cache only the established sparse clock. Handshakes, short
     // timeouts and normal traffic continue to use the full preflight.
     if ( next_check && server->low_bandwidth && server->acks &&
          server->acks->endpoints[client_index].keep_alive_acked && mapping->control->timeout_seconds >= 5 )
+    {
         *next_check = mapping->last_send_time + ( ROCKETNET_TIME_ONE - ROCKETNET_SEND_INTERVAL_TOLERANCE_SECONDS );
+    }
     return 0;
 }
 
@@ -2736,7 +2749,10 @@ int rocketnet_server_protocol_write_payload( struct rocketnet_server_protocol_t 
                                          &server->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_LOST],
                                          &server->counters->values[ROCKETNET_COUNTER_SEND_HISTORY_OVERFLOW] );
         endpoint->ack_debt = 0;
-        if ( server->acks->maintenance_after ) server->acks->maintenance_after[client_index] = 0;
+        if ( server->acks->maintenance_after )
+        {
+            server->acks->maintenance_after[client_index] = 0;
+        }
     }
 
     rocketnet_spam( "server sent payload to client %d (%d bytes)", client_index, payload_bytes );
@@ -2859,6 +2875,9 @@ void rocketnet_server_protocol_accept_payload( struct rocketnet_server_protocol_
     if ( server->acks )
     {
         server->acks->endpoints[client_index].ack_debt++;
-        if ( server->acks->maintenance_after ) server->acks->maintenance_after[client_index] = 0;
+        if ( server->acks->maintenance_after )
+        {
+            server->acks->maintenance_after[client_index] = 0;
+        }
     }
 }

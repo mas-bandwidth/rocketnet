@@ -521,7 +521,10 @@ int rocketnet_session_ack_block_build( uint8_t * output, int packet_bytes, int o
     {
         // A compact block only reports its 64-packet window. It cannot
         // confirm the entire preceding range for ACK-of-ACK pruning.
-        if ( complete_through ) *complete_through = 0;
+        if ( complete_through )
+        {
+            *complete_through = 0;
+        }
         return rn_sparse_ack_build( output, capacity, accepted );
     }
     return rocketnet_ack_block_build( output, capacity, accepted, confirmed, complete_through );

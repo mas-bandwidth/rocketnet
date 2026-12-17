@@ -590,7 +590,9 @@ static void test_low_bandwidth_outstanding_events()
             {
                 // Allow the initial CONFIG or the previous batch to be acknowledged.
                 for ( int step = 0; step < 40; ++step )
+                {
                     lifecycle_pump( &world );
+                }
                 for ( int i = 0; i < from_client; ++i )
                 {
                     check( rocketnet_client_can_send_message( client, 0, reliable, 64 ) );

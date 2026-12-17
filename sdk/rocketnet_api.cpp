@@ -421,7 +421,10 @@ static bool rn_client_split( const struct rocketnet_client_config_t * config, bo
 
     if ( message->low_bandwidth < 0 || message->low_bandwidth > ROCKETNET_LOW_BANDWIDTH_COMPACT )
     {
-        if ( failure ) *failure = ROCKETNET_STATUS_CONFIG_OUT_OF_RANGE;
+        if ( failure )
+        {
+            *failure = ROCKETNET_STATUS_CONFIG_OUT_OF_RANGE;
+        }
         return false;
     }
     transport->low_bandwidth = message->low_bandwidth;
@@ -582,7 +585,10 @@ static bool rn_server_split( const struct rocketnet_server_config_t * config, bo
 
     if ( message->low_bandwidth < 0 || message->low_bandwidth > ROCKETNET_LOW_BANDWIDTH_COMPACT )
     {
-        if ( failure ) *failure = ROCKETNET_STATUS_CONFIG_OUT_OF_RANGE;
+        if ( failure )
+        {
+            *failure = ROCKETNET_STATUS_CONFIG_OUT_OF_RANGE;
+        }
         return false;
     }
     transport->low_bandwidth = message->low_bandwidth;

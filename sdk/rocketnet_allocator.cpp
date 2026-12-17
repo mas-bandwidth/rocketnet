@@ -149,7 +149,10 @@ bool rn_region_reserve_sizes( const rocketnet_message_config_t * config, rn_regi
         // already bounds all outstanding sends, including retransmissions.
         *sizes = {};
         const uint32_t events = (uint32_t) config->low_bandwidth_outstanding_events;
-        if ( !events || events > ROCKETNET_LOW_BANDWIDTH_EVENTS ) return false;
+        if ( !events || events > ROCKETNET_LOW_BANDWIDTH_EVENTS )
+        {
+            return false;
+        }
         sizes->Q = events;
         sizes->chunks[RN_STORE_SMALL] = events;
         sizes->S = rn_store_class_bytes( events, ROCKETNET_LOW_BANDWIDTH_EVENT_BYTES );

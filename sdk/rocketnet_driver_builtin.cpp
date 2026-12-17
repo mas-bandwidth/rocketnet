@@ -1015,8 +1015,10 @@ static void * portable_create( void * context, const rocketnet_server_transport_
     // the kernel holds whatever arrives until the next update
 
     const int max_clients = config->transport && config->transport->max_clients > 0 ? config->transport->max_clients : ROCKETNET_DEFAULT_MAX_CLIENTS;
-    const int receive_buffer_bytes = rocketnet_server_transport_receive_buffer_request( "portable", max_clients, config->transport->low_bandwidth != 0 );
-    server->socket = (rocketnet_platform_socket_t *) portable_socket_create( context, config->name, bind, rocketnet_server_send_buffer_request( max_clients, config->transport->low_bandwidth != 0 ), receive_buffer_bytes, config->status );
+    const bool low_bandwidth = config->transport && config->transport->low_bandwidth != 0;
+    const int receive_buffer_bytes = rocketnet_server_transport_receive_buffer_request( "portable", max_clients, low_bandwidth );
+    const int send_buffer_bytes = rocketnet_server_send_buffer_request( max_clients, low_bandwidth );
+    server->socket = (rocketnet_platform_socket_t *) portable_socket_create( context, config->name, bind, send_buffer_bytes, receive_buffer_bytes, config->status );
     if ( !server->socket )
     {
         portable_server_cleanup( server );

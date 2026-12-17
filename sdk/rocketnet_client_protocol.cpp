@@ -1724,7 +1724,10 @@ static int rocketnet_client_open_session( struct rocketnet_client_protocol_t * c
     // malformed block refuses the whole packet
 
     struct rocketnet_ack_block_t block;
-    const int block_bytes = ( client->low_bandwidth == ROCKETNET_LOW_BANDWIDTH_COMPACT ? rn_sparse_ack_read : rocketnet_ack_block_read )( &block, opened, opened_bytes, rocketnet_client_protocol_highest_sent_session( client ) );
+    const uint64_t highest_sent = rocketnet_client_protocol_highest_sent_session( client );
+    const int block_bytes = client->low_bandwidth == ROCKETNET_LOW_BANDWIDTH_COMPACT
+                                ? rn_sparse_ack_read( &block, opened, opened_bytes, highest_sent )
+                                : rocketnet_ack_block_read( &block, opened, opened_bytes, highest_sent );
     if ( block_bytes == 0 )
     {
         rocketnet_spam( "client ignored session packet. bad ack block" );

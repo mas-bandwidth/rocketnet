@@ -442,7 +442,10 @@ Registry rules:
 | client redundant disconnect packets | `10` | packets | protocol value | [t13 Session: keep-alive, timeout, disconnect, slot reset](#t13) |
 | ack debt threshold | `1` | packet | protocol value | [t15 Acknowledgement](#t15) |
 | used-token history per slot | `8` | entries | protocol value | [t12 Handshake: server](#t12) |
-| slot count maximum | `32768` normally, `262144` in low bandwidth mode | slots | protocol value | [t10 Receive processing](#t10) |
+| slot count maximum | `262144` | slots | protocol value | [t10 Receive processing](#t10) |
+
+The maximum applies when both endpoints enable low bandwidth. Otherwise
+the slot count MUST NOT exceed 32768.
 
 The token identifier of a connect token is the BLAKE2b hash, of token
 identifier size and with no key, of the token's connect data. For the

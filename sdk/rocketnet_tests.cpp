@@ -14053,7 +14053,7 @@ static void rocketnet_test_compact_acks()
     uint8_t bytes[ROCKETNET_ACK_BLOCK_MAX_BYTES] = {};
     rocketnet_check( rn_sparse_ack_build( bytes, 6, &replay ) == 0 );
     rocketnet_check( rn_sparse_ack_build( bytes, 7, &replay ) == 7 );
-    rocketnet_check( rn_sparse_ack_read( &block, bytes, 7, UINT64_C(1) << 32 ) == 7 && block.largest == 0 );
+    rocketnet_check( rn_sparse_ack_read( &block, bytes, 7, UINT64_C( 1 ) << 32 ) == 7 && block.largest == 0 );
     rocketnet_check( !rocketnet_ack_block_read( &block, bytes, sizeof( bytes ), 0 ) );
     rocketnet_check( rocketnet_ack_block_build( bytes, sizeof( bytes ), &replay ) == 7 );
     rocketnet_check( !rn_sparse_ack_read( &block, bytes, 7, 0 ) );
@@ -14067,7 +14067,7 @@ static void rocketnet_test_compact_acks()
             replay = {};
             for ( unsigned i = 64; i > 0; --i )
             {
-                if ( mask & ( UINT64_C(1) << ( i - 1 ) ) )
+                if ( mask & ( UINT64_C( 1 ) << ( i - 1 ) ) )
                 {
                     rocketnet_replay_advance( &replay, largest - ( i - 1 ) );
                 }
@@ -14087,10 +14087,16 @@ static void rocketnet_test_compact_acks()
                 unsigned offset = 0;
                 for ( int i = -1; i < block.num_ranges; ++i )
                 {
-                    if ( i >= 0 ) offset += block.range_gap[i];
+                    if ( i >= 0 )
+                    {
+                        offset += block.range_gap[i];
+                    }
                     const unsigned length = i < 0 ? block.first_range_length : block.range_length[i];
                     rocketnet_check( offset + length <= 64 );
-                    for ( unsigned j = 0; j < length; ++j ) received |= UINT64_C(1) << offset++;
+                    for ( unsigned j = 0; j < length; ++j )
+                    {
+                        received |= UINT64_C( 1 ) << offset++;
+                    }
                 }
                 rocketnet_check( received == ( capacity == 7 ? mask & ~( mask + 1 ) : mask ) );
             }

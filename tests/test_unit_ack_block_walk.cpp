@@ -802,7 +802,9 @@ static void test_ack_full_block_short_history()
     rocketnet_ack_endpoint_reset( &endpoint, &history, true );
     const int depth = RN_SPARSE_HISTORY;
     for ( uint64_t sequence = 1; sequence <= 2 * depth; sequence++ )
+    {
         rec_sent( &endpoint, sequence );
+    }
 
     uint64_t ids[depth], unknown = 0, batch_full = 0;
     int count = 0;

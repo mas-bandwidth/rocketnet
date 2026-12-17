@@ -108,7 +108,10 @@ static inline int rocketnet_server_uring_send_slots( int max_clients, int num_qu
     }
     // Sparse writes can retry on the next update. Bound outstanding
     // work per worker instead of reserving a burst for every idle client.
-    if ( sparse ) return ROCKETNET_URING_SEND_QUEUE_SIZE;
+    if ( sparse )
+    {
+        return ROCKETNET_URING_SEND_QUEUE_SIZE;
+    }
     const int64_t frame = (int64_t) ROCKETNET_URING_SEND_PACKETS_PER_CLIENT_FRAME * max_clients;
     const int64_t slots = ( 2 * frame + num_queues - 1 ) / num_queues;
     if ( slots < ROCKETNET_URING_SEND_QUEUE_SIZE )

@@ -281,12 +281,12 @@ using rn_rtt_sample_t = float;
 static constexpr int RN_SPARSE_HISTORY = 64;
 static constexpr int RN_SPARSE_ACK_MAX_BYTES = 15;
 static inline int rn_sent_depth( bool sparse ) { return sparse ? RN_SPARSE_HISTORY : ROCKETNET_SENT_PACKET_BUFFER_SIZE; }
-template<size_t S, size_t R, size_t T> struct rn_ack_storage_t
+template <size_t S, size_t R, size_t T> struct rn_ack_storage_t
 {
     rocketnet_sent_packet_record_t sent[S];
     rocketnet_received_packet_record_t received[R];
     rn_rtt_sample_t rtt[T], tree[T];
-    uint64_t written[S/64], held[S/64], unacked[S/64], received_written[R/64];
+    uint64_t written[S / 64], held[S / 64], unacked[S / 64], received_written[R / 64];
 };
 using rn_full_history_t = rn_ack_storage_t<ROCKETNET_SENT_PACKET_BUFFER_SIZE, ROCKETNET_RECEIVED_PACKET_BUFFER_SIZE, ROCKETNET_RTT_HISTORY_SIZE>;
 using rn_sparse_history_t = rn_ack_storage_t<64, 64, 64>;
@@ -416,7 +416,7 @@ struct rocketnet_ack_endpoint_t
     uint64_t sent_bits_checked;                          // update thread only: highest sequence whose slot's bits were reconciled
 
     rocketnet_sent_packet_record_t * sent;
-    uint64_t * sent_written, * sent_held, * sent_unacked, * received_written;
+    uint64_t *sent_written, *sent_held, *sent_unacked, *received_written;
     rocketnet_received_packet_record_t * received;
     rn_rtt_sample_t * rtt_history;
     rn_rtt_sample_t * stats_rtt_min_tree;

@@ -509,7 +509,10 @@ static bool rocketnet_server_transport_layout( int max_clients, int payload_ring
     // Bound both copies by the same drain limit. Excess stays in the I/O queue.
     if ( mode )
     {
-        if ( layout->send_packets > 4096 ) layout->send_packets = 4096;
+        if ( layout->send_packets > 4096 )
+        {
+            layout->send_packets = 4096;
+        }
         layout->receive_packets = 2 * layout->send_packets;
     }
     layout->ring_slots = payload_ring_packets > layout->send_packets ? payload_ring_packets : layout->send_packets;
@@ -631,7 +634,9 @@ static rocketnet_server_transport_t * rocketnet_server_transport_allocate( void 
     server_transport->disconnect_burst_capacity = layout.disconnect_bursts;
     const size_t stride = mode == ROCKETNET_LOW_BANDWIDTH_COMPACT ? RN_SPARSE_ACK_MAX_BYTES : ROCKETNET_ACK_BLOCK_MAX_BYTES;
     for ( int i = 0; i < layout.disconnect_bursts; ++i )
+    {
         server_transport->disconnect_bursts[i].plaintext = base + layout.disconnect_plaintext + (size_t) i * stride;
+    }
     server_transport->disconnect_burst_steady_cap = max_clients;
     memset( server_transport->disconnect_burst_keys, 0, (size_t) layout.disconnect_bursts * ROCKETNET_KEY_BYTES );
 
@@ -1944,7 +1949,10 @@ void rocketnet_server_transport_set_keep_alive_acked_for_test( struct rocketnet_
     rocketnet_assert( server_transport && server_transport->protocol.acks );
     rocketnet_assert( client_index >= 0 && client_index < rocketnet_client_slots_max_clients( server_transport->protocol.client_slots ) );
     server_transport->protocol.acks->endpoints[client_index].keep_alive_acked = (uint8_t) ( acked ? 1 : 0 );
-    if ( server_transport->protocol.acks->maintenance_after ) server_transport->protocol.acks->maintenance_after[client_index] = 0;
+    if ( server_transport->protocol.acks->maintenance_after )
+    {
+        server_transport->protocol.acks->maintenance_after[client_index] = 0;
+    }
 }
 
 uint64_t rocketnet_server_transport_fill_own_frames_for_test( const struct rocketnet_server_transport_t * server_transport )

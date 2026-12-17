@@ -417,9 +417,13 @@ static void test_server_stats_current_short_history()
         rocketnet_ack_endpoint_record_sent( &endpoint, sequence, 120, sequence, 1, time );
         rocketnet_ack_endpoint_record_received( &endpoint, sequence, 105, time );
         if ( sequence > RN_SPARSE_HISTORY )
+        {
             rocketnet_ack_endpoint_record_received( &endpoint, sequence - RN_SPARSE_HISTORY, 200, time );
+        }
         if ( sequence > 36 && sequence % 5 != 0 )
+        {
             stats_ack_run( &endpoint, sequence - 36, sequence - 36, time );
+        }
         stats_check_reference( &endpoint );
     }
     check( endpoint.stats_received_count == RN_SPARSE_HISTORY / 2 );

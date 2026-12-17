@@ -136,7 +136,7 @@ static constexpr rocketnet_xdp_geometry_t rocketnet_xdp_geometry( bool low_bandw
 }
 
 static_assert( rocketnet_xdp_geometry( true ).tx == 4096 && rocketnet_xdp_geometry( true ).rx == 8192 &&
-               rocketnet_xdp_geometry( true ).fill_frames == 8192 && rocketnet_xdp_geometry( true ).send_frames == 16384,
+                   rocketnet_xdp_geometry( true ).fill_frames == 8192 && rocketnet_xdp_geometry( true ).send_frames == 16384,
                "low bandwidth keeps power-of-two rings and two receives per transmit" );
 
 uint64_t rocketnet_xdp_ring_bytes( bool low_bandwidth )
@@ -415,7 +415,7 @@ static rocketnet_server_xdp_socket_t * rocketnet_xdp_allocate_queues( void * con
         return NULL;
     }
     const auto geometry = rocketnet_xdp_geometry( low_bandwidth );
-    auto * packets = (rocketnet_xdp_packet_t *) ( sockets + queues );
+    auto * packets = reinterpret_cast<rocketnet_xdp_packet_t *>( sockets + queues );
     for ( int q = 0; q < queues; ++q )
     {
         auto * socket = new ( &sockets[q] ) rocketnet_server_xdp_socket_t();
@@ -3100,7 +3100,7 @@ rocketnet_server_socket_t * rocketnet_server_socket_create( void * context, cons
             struct xsk_umem_config umem_config;
             rocketnet_xdp_umem_config( &umem_config, (uint32_t) geometry.fill_ring() );
 
-            result = xsk_umem__create( &socket->umem, socket->buffer, (uint64_t) buffer_size, &socket->fill_queue, &socket->complete_queue, &umem_config );
+            result = xsk_umem__create( &socket->umem, socket->buffer, (__u64) buffer_size, &socket->fill_queue, &socket->complete_queue, &umem_config );
             if ( result )
             {
                 rocketnet_error( "server could not create umem: %s", rocketnet_platform_socket_error_text( -result ).text );
@@ -3541,7 +3541,7 @@ uint8_t * rocketnet_server_socket_start_packet_internal( struct rocketnet_server
     const uintptr_t learned_end = (uintptr_t) &server_socket->reply_macs.entries[(size_t) server_socket->reply_macs.mask + 1];
     send_buffer->packet_info[packet_index].mac_learned = (uintptr_t) destination_mac >= learned_begin && (uintptr_t) destination_mac < learned_end;
 
-    return send_buffer->packet_data[packet_index];
+    return &send_buffer->packet_data[packet_index][0];
 }
 
 // proofs/tla/ServerStopSpread.tla Room: the fewest free slots of any queue
@@ -4163,7 +4163,7 @@ static bool rocketnet_server_socket_test_profile( bool low_bandwidth )
     xsk_umem_config config;
     rocketnet_xdp_umem_config( &config, (uint32_t) geometry.fill_ring() );
     valid &= config.frame_size == 4096 && config.fill_size == (uint32_t) ( 2 * rx );
-    auto * end = (uint8_t *) socket + rocketnet_xdp_queue_bytes( low_bandwidth );
+    auto * end = reinterpret_cast<uint8_t *>( socket ) + rocketnet_xdp_queue_bytes( low_bandwidth );
     valid &= socket->receive_buffer[ROCKETNET_XDP_NUM_BUFFERS - 1].packet_data[rx - 1] + ROCKETNET_XDP_FRAME_SIZE == end;
 
     // Claim the last slot and check that the first excess claim is counted.
