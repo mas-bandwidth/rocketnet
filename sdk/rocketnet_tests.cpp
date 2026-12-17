@@ -14100,7 +14100,7 @@ static void rocketnet_test_compact_acks()
 
 static void rocketnet_test_low_bandwidth_buffers()
 {
-    rocketnet_check( rocketnet_server_receive_buffer_request( 20000 ) == 500000000 );
+    rocketnet_check( rocketnet_server_receive_buffer_request( 20000, false ) == 500000000 );
     rocketnet_check( rocketnet_server_receive_buffer_request( 20000, true ) == 60000000 );
     rocketnet_check( rocketnet_server_receive_buffer_request( INT_MAX, true ) == INT_MAX );
     rocketnet_check( rocketnet_server_receive_buffer_request( 1, true ) == 65536 );
@@ -16199,7 +16199,7 @@ void rocketnet_test_server_host_memory_estimate_bounds_the_plan()
             rocketnet_check( estimate.umem_bytes == 0 && estimate.xdp_ring_bytes == 0 );
             rocketnet_check( estimate.socket_send_buffer_bytes == (uint64_t) estimate.sockets * ROCKETNET_SOCKET_SEND_BUFFER_SIZE );
             rocketnet_check( estimate.socket_receive_buffer_bytes ==
-                             (uint64_t) estimate.sockets * (uint64_t) rocketnet_server_transport_receive_buffer_request( transport, ROCKETNET_DEFAULT_MAX_CLIENTS ) );
+                             (uint64_t) estimate.sockets * (uint64_t) rocketnet_server_transport_receive_buffer_request( transport, ROCKETNET_DEFAULT_MAX_CLIENTS, false ) );
         }
 
         // portable: its RX and TX workers
@@ -16298,7 +16298,7 @@ void rocketnet_test_server_host_memory_estimate_bounds_the_plan()
 
         rocketnet_check( estimate.sockets == 8 && estimate.worker_threads == 8 );
         rocketnet_check( estimate.socket_send_buffer_bytes == 8ull * ROCKETNET_SOCKET_SEND_BUFFER_SIZE );
-        rocketnet_check( estimate.socket_receive_buffer_bytes == (uint64_t) 8 * (uint64_t) rocketnet_server_receive_buffer_request( config.max_clients ) );
+        rocketnet_check( estimate.socket_receive_buffer_bytes == (uint64_t) 8 * (uint64_t) rocketnet_server_receive_buffer_request( config.max_clients, false ) );
         rocketnet_check( estimate.thread_stack_bytes == 8ull * estimate.thread_stack_bytes_per_thread );
         rocketnet_check( estimate.total_bytes == rocketnet_test_host_memory_sum( estimate ) );
     }

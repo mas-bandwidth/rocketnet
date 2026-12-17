@@ -55,9 +55,9 @@ static void test_server_receive_buffer_bytes_formula()
     // the request every server socket makes: max_clients at the default
     // client send budget and the slowest supported update rate
 
-    check( rocketnet_server_receive_buffer_request( 1000 ) == 25000000 );
-    check( rocketnet_server_receive_buffer_request( 1 ) == ROCKETNET_SOCKET_RECEIVE_BUFFER_SIZE );
-    check( rocketnet_server_receive_buffer_request( 64 ) == 1600000 );
+    check( rocketnet_server_receive_buffer_request( 1000, false ) == 25000000 );
+    check( rocketnet_server_receive_buffer_request( 1, false ) == ROCKETNET_SOCKET_RECEIVE_BUFFER_SIZE );
+    check( rocketnet_server_receive_buffer_request( 64, false ) == 1600000 );
 
     // capped at INT_MAX, without overflow at the largest arguments
 
@@ -88,22 +88,22 @@ static void test_server_transport_receive_buffer_request()
     {
         for ( const int max_clients : client_counts )
         {
-            check( rocketnet_server_transport_receive_buffer_request( transport, max_clients ) == rocketnet_server_receive_buffer_request( max_clients ) );
+            check( rocketnet_server_transport_receive_buffer_request( transport, max_clients, false ) == rocketnet_server_receive_buffer_request( max_clients, false ) );
         }
 
         // at 1000 clients: 25,000,000 bytes per socket, not the 1,000,000
         // floor (ROCKETNET_SOCKET_RECEIVE_BUFFER_SIZE), in every build
 
-        check( rocketnet_server_transport_receive_buffer_request( transport, 1000 ) == 25000000 );
-        check( rocketnet_server_transport_receive_buffer_request( transport, 64 ) < rocketnet_server_transport_receive_buffer_request( transport, 1000 ) );
+        check( rocketnet_server_transport_receive_buffer_request( transport, 1000, false ) == 25000000 );
+        check( rocketnet_server_transport_receive_buffer_request( transport, 64, false ) < rocketnet_server_transport_receive_buffer_request( transport, 1000, false ) );
     }
 
     // no UDP socket, no request
 
-    check( rocketnet_server_transport_receive_buffer_request( "xdp", 1000 ) == 0 );
-    check( rocketnet_server_transport_receive_buffer_request( "custom", 1000 ) == 0 );
-    check( rocketnet_server_transport_receive_buffer_request( "auto", 1000 ) == 0 );
-    check( rocketnet_server_transport_receive_buffer_request( NULL, 1000 ) == 0 );
+    check( rocketnet_server_transport_receive_buffer_request( "xdp", 1000, false ) == 0 );
+    check( rocketnet_server_transport_receive_buffer_request( "custom", 1000, false ) == 0 );
+    check( rocketnet_server_transport_receive_buffer_request( "auto", 1000, false ) == 0 );
+    check( rocketnet_server_transport_receive_buffer_request( NULL, 1000, false ) == 0 );
 }
 
 REGISTER_UNIT_TEST( test_server_transport_receive_buffer_request );
@@ -141,7 +141,7 @@ static void test_server_host_estimate_charges_the_receive_request()
 
                 estimated++;
 
-                const uint64_t request = (uint64_t) rocketnet_server_transport_receive_buffer_request( transport, max_clients );
+                const uint64_t request = (uint64_t) rocketnet_server_transport_receive_buffer_request( transport, max_clients, false );
                 check( request > 0 );
                 check( estimate.sockets >= 1 );
                 if ( strcmp( transport, "msgx" ) == 0 )

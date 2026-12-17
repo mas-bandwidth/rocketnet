@@ -828,9 +828,9 @@ void rocketnet_sleep_set_platform_dispatch_for_test( void ( *dispatch )( rocketn
 int rocketnet_server_receive_buffer_bytes( int max_clients, int receive_kbps_per_client, int update_hz );
 // Low bandwidth budgets one full datagram per client with the same margin.
 // Send bursts use at most 256 KiB in this mode.
-int rocketnet_server_receive_buffer_request( int max_clients, bool low_bandwidth = false );
+int rocketnet_server_receive_buffer_request( int max_clients, bool low_bandwidth );
 int rocketnet_server_send_buffer_request( int max_clients, bool low_bandwidth );
-int rocketnet_server_transport_receive_buffer_request( const char * transport, int max_clients, bool low_bandwidth = false );
+int rocketnet_server_transport_receive_buffer_request( const char * transport, int max_clients, bool low_bandwidth );
 
 // logs one line per server socket with what the kernel granted and what was
 // requested. A grant below the request is a warning naming the limit to

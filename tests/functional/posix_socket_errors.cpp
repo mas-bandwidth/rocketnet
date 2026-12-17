@@ -2731,7 +2731,7 @@ void rocketnet_test_posix_msgx_finish_refused_counted()
 void rocketnet_test_posix_msgx_shared_receive_buffer_granted()
 {
     const int max_clients = ROCKETNET_MAX_CLIENTS;
-    const int request = rocketnet_server_transport_receive_buffer_request( "msgx", max_clients );
+    const int request = rocketnet_server_transport_receive_buffer_request( "msgx", max_clients, false );
 
     // what one setsockopt of the request does on this host
     const int plain = socket( AF_INET, SOCK_DGRAM, IPPROTO_UDP );

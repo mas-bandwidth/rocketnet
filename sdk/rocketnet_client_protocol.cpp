@@ -1811,7 +1811,8 @@ static int rocketnet_client_validate_keep_alive( struct rocketnet_client_protoco
     const uint32_t client_index = rocketnet_read_uint32( &p );
     const uint32_t max_clients = rocketnet_read_uint32( &p );
 
-    if ( max_clients > ( client->low_bandwidth ? ROCKETNET_KEEP_ALIVE_MAX_SLOT_COUNT : ROCKETNET_REGULAR_MAX_CLIENTS ) || client_index >= max_clients )
+    const uint32_t slot_limit = client->low_bandwidth ? ROCKETNET_KEEP_ALIVE_MAX_SLOT_COUNT : ROCKETNET_REGULAR_MAX_CLIENTS;
+    if ( max_clients > slot_limit || client_index >= max_clients )
     {
         rocketnet_spam( "client rejected keep-alive. invalid index" );
 
