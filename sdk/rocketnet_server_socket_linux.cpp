@@ -118,6 +118,35 @@ struct alignas( 64 ) rocketnet_server_socket_send_packet_info_t
 // receive performance. Nothing goes wrong if you remove them -- it just gets slow.
 // Do not remove them.
 
+// Low bandwidth divides every queue depth by four. Keep the 4096-byte
+// frame, the full wire ceiling and the BPF program identical. The fill ring
+// still holds two complete RX batches, including the kernel's cached batch.
+struct rocketnet_xdp_geometry_t
+{
+    int tx, rx, send_frames, fill_frames;
+    constexpr int fill_ring() const { return 2 * fill_frames; }
+    constexpr int umem_bytes() const { return ( send_frames + fill_frames ) * ROCKETNET_XDP_FRAME_SIZE; }
+};
+
+static constexpr rocketnet_xdp_geometry_t rocketnet_xdp_geometry( bool low_bandwidth )
+{
+    const int divisor = low_bandwidth ? 4 : 1;
+    return { ROCKETNET_XDP_SEND_QUEUE_SIZE / divisor, ROCKETNET_XDP_RECV_QUEUE_SIZE / divisor,
+             ROCKETNET_XDP_NUM_FRAMES / 2 / divisor, ROCKETNET_XDP_FILL_FRAMES / divisor };
+}
+
+static_assert( rocketnet_xdp_geometry( true ).tx == 4096 && rocketnet_xdp_geometry( true ).rx == 8192 &&
+               rocketnet_xdp_geometry( true ).fill_frames == 8192 && rocketnet_xdp_geometry( true ).send_frames == 16384,
+               "low bandwidth keeps power-of-two rings and two receives per transmit" );
+
+uint64_t rocketnet_xdp_ring_bytes( bool low_bandwidth )
+{
+    const auto geometry = rocketnet_xdp_geometry( low_bandwidth );
+    return (uint64_t) ( geometry.rx + geometry.tx ) * sizeof( struct xdp_desc );
+}
+
+using rocketnet_xdp_packet_t = uint8_t[ROCKETNET_XDP_FRAME_SIZE];
+
 struct rocketnet_server_socket_send_buffer_t
 {
     uint8_t padding_0[4096];
@@ -134,9 +163,9 @@ struct rocketnet_server_socket_send_buffer_t
 
     uint8_t padding_3[4096];
 
-    alignas( 16 ) uint8_t packet_data[ROCKETNET_XDP_SEND_QUEUE_SIZE][ROCKETNET_XDP_FRAME_SIZE];
+    alignas( 16 ) rocketnet_xdp_packet_t * packet_data;
 
-    uint8_t padding_4[4096];
+    uint8_t padding_4[4096 - sizeof( rocketnet_xdp_packet_t * )];
 };
 
 struct rocketnet_server_socket_receive_buffer_t
@@ -149,9 +178,9 @@ struct rocketnet_server_socket_receive_buffer_t
     uint8_t eth[ROCKETNET_XDP_RECV_QUEUE_SIZE][ETH_ALEN];
     rocketnet_address_t from[ROCKETNET_XDP_RECV_QUEUE_SIZE];
     size_t packet_bytes[ROCKETNET_XDP_RECV_QUEUE_SIZE];
-    uint8_t packet_data[ROCKETNET_XDP_RECV_QUEUE_SIZE][ROCKETNET_XDP_FRAME_SIZE];
+    rocketnet_xdp_packet_t * packet_data;
 
-    uint8_t padding_2[4096];
+    uint8_t padding_2[4096 - sizeof( rocketnet_xdp_packet_t * )];
 };
 
 // Preallocated staging ownership. All methods are called with the matching
@@ -220,8 +249,9 @@ struct rocketnet_server_xdp_socket_t
 
     int queue;
     int num_os_cpus;
+    rocketnet_xdp_geometry_t geometry;
 
-    uint8_t padding_1[4096];
+    uint8_t padding_1[4096 - sizeof( rocketnet_xdp_geometry_t )];
 
     void * buffer;
     struct xsk_umem * umem;
@@ -335,7 +365,7 @@ struct rocketnet_server_xdp_socket_t
 
     // the producer buffers this queue has published: main adds one at each
     // publish, before it stores the new send_flow_index (release). A packet
-    // id is ( turn * ROCKETNET_XDP_SEND_QUEUE_SIZE + slot ) * queues + queue
+    // id is ( turn * geometry.tx + slot ) * queues + queue
     // (rocketnet_xdp_send_packet_id), so a fill shares no counter with the
     // fills of other queues. It starts at 1, so no started packet's id is 0,
     // the ack window's empty mark (rocketnet_window_ack.cpp)
@@ -362,6 +392,44 @@ struct rocketnet_server_xdp_socket_t
 
     uint8_t padding_7[4096];
 };
+
+// One allocation for the queue headers and their staging banks. Keep the
+// metadata at its maximum size and carve only the packet storage by depth.
+// The plan, preflight, live bind and offline fixtures use this same layout.
+static constexpr uint64_t rocketnet_xdp_queue_bytes( bool low_bandwidth )
+{
+    const auto geometry = rocketnet_xdp_geometry( low_bandwidth );
+    return sizeof( rocketnet_server_xdp_socket_t ) +
+           (uint64_t) ROCKETNET_XDP_NUM_BUFFERS * (uint64_t) ( geometry.tx + geometry.rx ) * sizeof( rocketnet_xdp_packet_t );
+}
+
+static rocketnet_server_xdp_socket_t * rocketnet_xdp_allocate_queues( void * context, int queues, bool low_bandwidth = false )
+{
+    if ( queues < 1 || queues > ROCKETNET_XDP_MAX_QUEUES || rocketnet_xdp_queue_bytes( low_bandwidth ) > SIZE_MAX / (size_t) queues )
+    {
+        return NULL;
+    }
+    auto * sockets = (rocketnet_server_xdp_socket_t *) rocketnet_malloc( context, (size_t) queues * (size_t) rocketnet_xdp_queue_bytes( low_bandwidth ) );
+    if ( !sockets )
+    {
+        return NULL;
+    }
+    const auto geometry = rocketnet_xdp_geometry( low_bandwidth );
+    auto * packets = (rocketnet_xdp_packet_t *) ( sockets + queues );
+    for ( int q = 0; q < queues; ++q )
+    {
+        auto * socket = new ( &sockets[q] ) rocketnet_server_xdp_socket_t();
+        socket->geometry = geometry;
+        for ( int i = 0; i < ROCKETNET_XDP_NUM_BUFFERS; ++i )
+        {
+            socket->send_buffer[i].packet_data = packets;
+            packets += geometry.tx;
+            socket->receive_buffer[i].packet_data = packets;
+            packets += geometry.rx;
+        }
+    }
+    return sockets;
+}
 
 struct rocketnet_server_socket_t
 {
@@ -745,8 +813,8 @@ static uint64_t alloc_send_frame( rocketnet_server_xdp_socket_t * socket )
 static void free_send_frame( rocketnet_server_xdp_socket_t * socket, uint64_t frame )
 {
     const uint64_t region_begin = 0;
-    const uint64_t region_end = (uint64_t) ROCKETNET_XDP_NUM_FRAMES / 2 * ROCKETNET_XDP_FRAME_SIZE;
-    if ( !rocketnet_xdp_free_list_push( socket->send_frames, &socket->num_free_send_frames, ROCKETNET_XDP_NUM_FRAMES / 2, frame, region_begin, region_end ) )
+    const uint64_t region_end = (uint64_t) socket->geometry.send_frames * ROCKETNET_XDP_FRAME_SIZE;
+    if ( !rocketnet_xdp_free_list_push( socket->send_frames, &socket->num_free_send_frames, socket->geometry.send_frames, frame, region_begin, region_end ) )
     {
         rocketnet_error( "xdp send frame dropped: %llu", (unsigned long long) frame );
     }
@@ -1729,7 +1797,7 @@ int rocketnet_server_socket_queue_irqs_off_worker( const char * root, const char
 // checked from here are checked, so one run names every errand at once
 // rather than one per attempt.
 
-uint64_t rocketnet_xdp_umem_bytes( int queues )
+uint64_t rocketnet_xdp_umem_bytes( int queues, bool low_bandwidth )
 {
     if ( queues < 1 || queues > ROCKETNET_XDP_MAX_QUEUES )
     {
@@ -1737,7 +1805,7 @@ uint64_t rocketnet_xdp_umem_bytes( int queues )
     }
     uint64_t bytes = 0;
     if ( !rocketnet_memory_add( bytes, (uint64_t) queues,
-                                (uint64_t) ROCKETNET_XDP_UMEM_FRAMES * ROCKETNET_XDP_FRAME_SIZE ) ||
+                                (uint64_t) rocketnet_xdp_geometry( low_bandwidth ).umem_bytes() ) ||
          bytes > SIZE_MAX )
     {
         return 0;
@@ -1850,7 +1918,7 @@ static uint64_t rocketnet_server_socket_sized_bytes( int max_clients )
     return rocketnet_server_socket_sized_layout( max_clients, &layout ) ? layout.bytes : 0;
 }
 
-uint64_t rocketnet_server_xdp_allocation_bytes( int queues, int max_clients )
+uint64_t rocketnet_server_xdp_allocation_bytes( int queues, int max_clients, bool low_bandwidth )
 {
     if ( queues < 1 || queues > ROCKETNET_XDP_MAX_QUEUES )
     {
@@ -1863,7 +1931,7 @@ uint64_t rocketnet_server_xdp_allocation_bytes( int queues, int max_clients )
     }
     uint64_t bytes = rocketnet_memory_allocations( { sizeof( rocketnet_server_socket_t ),
                                                      sized,
-                                                     (uint64_t) queues * sizeof( rocketnet_server_xdp_socket_t ) } );
+                                                     (uint64_t) queues * rocketnet_xdp_queue_bytes( low_bandwidth ) } );
     if ( !bytes || !rocketnet_memory_add( bytes, (uint64_t) queues, rocketnet_platform_thread_allocation_bytes() ) )
     {
         return 0;
@@ -1871,18 +1939,18 @@ uint64_t rocketnet_server_xdp_allocation_bytes( int queues, int max_clients )
     return bytes <= SIZE_MAX ? bytes : 0;
 }
 
-uint64_t rocketnet_server_socket_memory_required( int num_queues, int max_clients )
+uint64_t rocketnet_server_socket_memory_required( int num_queues, int max_clients, bool low_bandwidth )
 {
     if ( num_queues < 1 || num_queues > ROCKETNET_XDP_MAX_QUEUES )
     {
         return 0;
     }
-    const uint64_t umem = rocketnet_xdp_umem_bytes( num_queues );
+    const uint64_t umem = rocketnet_xdp_umem_bytes( num_queues, low_bandwidth );
     const uint64_t sized = rocketnet_server_socket_sized_bytes( max_clients );
     uint64_t bytes = sizeof( rocketnet_server_socket_t );
     if ( !umem || !sized ||
          !rocketnet_memory_add( bytes, 1, sized ) ||
-         !rocketnet_memory_add( bytes, (uint64_t) num_queues, sizeof( rocketnet_server_xdp_socket_t ) ) ||
+         !rocketnet_memory_add( bytes, (uint64_t) num_queues, rocketnet_xdp_queue_bytes( low_bandwidth ) ) ||
          !rocketnet_memory_add( bytes, 1, umem ) || bytes > SIZE_MAX )
     {
         return 0;
@@ -1983,7 +2051,7 @@ static bool rocketnet_server_socket_interface_is_veth( const char * interface_na
     return veth;
 }
 
-static bool rocketnet_server_socket_preflight_with_cpus( const char * public_address_string, int num_queues, int max_clients, int num_os_cpus )
+static bool rocketnet_server_socket_preflight_with_cpus( const char * public_address_string, int num_queues, int max_clients, int num_os_cpus, bool low_bandwidth )
 {
     rocketnet_assert( public_address_string );
     rocketnet_assert( num_queues >= 1 );
@@ -1997,7 +2065,7 @@ static bool rocketnet_server_socket_preflight_with_cpus( const char * public_add
     }
 #endif // #if defined( ROCKETNET_DEV ) && ROCKETNET_DEV
 
-    const uint64_t memory_bytes = rocketnet_server_socket_memory_required( num_queues, max_clients );
+    const uint64_t memory_bytes = rocketnet_server_socket_memory_required( num_queues, max_clients, low_bandwidth );
     const uint64_t memory_budget = (uint64_t) ROCKETNET_XDP_MEMORY_MIB * 1024 * 1024;
     if ( !memory_bytes || memory_bytes > memory_budget )
     {
@@ -2329,10 +2397,10 @@ static bool rocketnet_server_socket_preflight_with_cpus( const char * public_add
 bool rocketnet_server_socket_preflight( const char * public_address_string, int num_queues, int max_clients )
 {
     // the public pre-flight answers for the transport's default cpu count
-    return rocketnet_server_socket_preflight_with_cpus( public_address_string, num_queues, max_clients, 1 );
+    return rocketnet_server_socket_preflight_with_cpus( public_address_string, num_queues, max_clients, 1, false );
 }
 
-rocketnet_server_socket_t * rocketnet_server_socket_create( void * context, const char * public_address_string, const uint8_t * packet_filter, int max_clients, int num_queues, int num_os_cpus, const char * second_server_address, int * create_status )
+rocketnet_server_socket_t * rocketnet_server_socket_create( void * context, const char * public_address_string, const uint8_t * packet_filter, int max_clients, int num_queues, int num_os_cpus, const char * second_server_address, int * create_status, bool low_bandwidth )
 {
     rocketnet_assert( num_queues >= 1 );
     rocketnet_assert( public_address_string );
@@ -2434,7 +2502,7 @@ rocketnet_server_socket_t * rocketnet_server_socket_create( void * context, cons
     // is the library's own per-socket work: its BPF program built, loaded
     // and attached, AF_XDP binds, the memlock rlimit.
 
-    if ( !rocketnet_server_socket_preflight_with_cpus( public_address_string, num_queues, max_clients, num_os_cpus ) )
+    if ( !rocketnet_server_socket_preflight_with_cpus( public_address_string, num_queues, max_clients, num_os_cpus, low_bandwidth ) )
     {
         rocketnet_error( "xdp pre-flight failed: this machine is not provisioned for the XDP data plane (see scripts/rocketnet-provision)" );
         return NULL;
@@ -2970,7 +3038,7 @@ rocketnet_server_socket_t * rocketnet_server_socket_create( void * context, cons
 
     // initialize server xdp sockets (one socket per-NIC queue)
 
-    server_socket->socket = (rocketnet_server_xdp_socket_t *) rocketnet_malloc( server_socket->context, (size_t) num_queues * sizeof( rocketnet_server_xdp_socket_t ) );
+    server_socket->socket = rocketnet_xdp_allocate_queues( server_socket->context, num_queues, low_bandwidth );
     if ( server_socket->socket == NULL )
     {
         rocketnet_create_status( create_status, ROCKETNET_STATUS_OUT_OF_MEMORY );
@@ -2979,12 +3047,7 @@ rocketnet_server_socket_t * rocketnet_server_socket_create( void * context, cons
         return NULL;
     }
 
-    // Construct every queue before any resource acquisition can fail.
-
-    for ( int queue = 0; queue < num_queues; queue++ )
-    {
-        new ( &server_socket->socket[queue] ) rocketnet_server_xdp_socket_t();
-    }
+    const auto geometry = rocketnet_xdp_geometry( low_bandwidth );
 
     for ( int queue = 0; queue < num_queues; queue++ )
     {
@@ -3011,11 +3074,8 @@ rocketnet_server_socket_t * rocketnet_server_socket_create( void * context, cons
         }
 #endif // #if defined( ROCKETNET_DEV ) && ROCKETNET_DEV
 
-        // allocate umem
-
-        // send frames [0, NUM_FRAMES/2), then the fill frames up to ROCKETNET_XDP_UMEM_FRAMES
-
-        const int buffer_size = ROCKETNET_XDP_UMEM_FRAMES * ROCKETNET_XDP_FRAME_SIZE;
+        // Send frames first, then the receive frames supplied to the fill ring.
+        const int buffer_size = geometry.umem_bytes();
 
         if ( posix_memalign( &socket->buffer, (size_t) getpagesize(), (size_t) buffer_size ) )
         {
@@ -3038,9 +3098,9 @@ rocketnet_server_socket_t * rocketnet_server_socket_create( void * context, cons
             const bool zero_copy = attempt == 0;
 
             struct xsk_umem_config umem_config;
-            rocketnet_xdp_umem_config( &umem_config );
+            rocketnet_xdp_umem_config( &umem_config, (uint32_t) geometry.fill_ring() );
 
-            result = xsk_umem__create( &socket->umem, socket->buffer, buffer_size, &socket->fill_queue, &socket->complete_queue, &umem_config );
+            result = xsk_umem__create( &socket->umem, socket->buffer, (uint64_t) buffer_size, &socket->fill_queue, &socket->complete_queue, &umem_config );
             if ( result )
             {
                 rocketnet_error( "server could not create umem: %s", rocketnet_platform_socket_error_text( -result ).text );
@@ -3049,7 +3109,7 @@ rocketnet_server_socket_t * rocketnet_server_socket_create( void * context, cons
             }
 
             struct xsk_socket_config xsk_config;
-            rocketnet_xdp_socket_config( &xsk_config, ROCKETNET_XDP_RECV_QUEUE_SIZE, ROCKETNET_XDP_SEND_QUEUE_SIZE, zero_copy );
+            rocketnet_xdp_socket_config( &xsk_config, (uint32_t) geometry.rx, (uint32_t) geometry.tx, zero_copy );
 
             result = xsk_socket__create( &socket->xsk, xdp_interface_name, (__u32) queue, socket->umem, &socket->receive_queue, &socket->send_queue, &xsk_config );
             if ( result == 0 )
@@ -3076,8 +3136,8 @@ rocketnet_server_socket_t * rocketnet_server_socket_create( void * context, cons
         // libxdp at the umem and socket creates: their descriptor bytes join
         // the direct allocation count until destroy deletes them
 
-        socket->ring_bytes = (uint64_t) ( ROCKETNET_XDP_FILL_RING_SIZE + XSK_RING_CONS__DEFAULT_NUM_DESCS ) * sizeof( uint64_t ) +
-                             (uint64_t) ( ROCKETNET_XDP_RECV_QUEUE_SIZE + ROCKETNET_XDP_SEND_QUEUE_SIZE ) * sizeof( struct xdp_desc );
+        socket->ring_bytes = (uint64_t) ( geometry.fill_ring() + XSK_RING_CONS__DEFAULT_NUM_DESCS ) * sizeof( uint64_t ) +
+                             rocketnet_xdp_ring_bytes( low_bandwidth );
         rocketnet_direct_allocation_add( socket->ring_bytes );
 
         // record the mode the kernel bound
@@ -3122,15 +3182,15 @@ rocketnet_server_socket_t * rocketnet_server_socket_create( void * context, cons
 
         // initialize send frame allocator
 
-        rocketnet_assert( ROCKETNET_XDP_SEND_QUEUE_SIZE <= ROCKETNET_XDP_NUM_FRAMES / 4 );
-        rocketnet_assert( ROCKETNET_XDP_RECV_QUEUE_SIZE <= ROCKETNET_XDP_NUM_FRAMES / 4 );
+        rocketnet_assert( geometry.tx <= geometry.send_frames / 2 );
+        rocketnet_assert( geometry.rx <= geometry.send_frames / 2 );
 
-        for ( int j = 0; j < ROCKETNET_XDP_NUM_FRAMES / 2; j++ )
+        for ( int j = 0; j < geometry.send_frames; j++ )
         {
             socket->send_frames[j] = (uint64_t) ( j * ROCKETNET_XDP_FRAME_SIZE );
         }
 
-        socket->num_free_send_frames = ROCKETNET_XDP_NUM_FRAMES / 2;
+        socket->num_free_send_frames = geometry.send_frames;
 
         // make sure we start off with the correct send buffer index
 
@@ -3139,26 +3199,26 @@ rocketnet_server_socket_t * rocketnet_server_socket_create( void * context, cons
         // populate fill ring for packets to be received in, once: every frame
         // of the receive region goes on it, and a received frame goes back to
         // it, never to a free list. The ring has room for twice these frames
-        // (ROCKETNET_XDP_FILL_RING_SIZE), so the worker always has a slot to
+        // in both profiles, so the worker always has a slot to
         // hand a frame back in
 
         {
             uint32_t index;
-            result = (int) xsk_ring_prod__reserve( &socket->fill_queue, ROCKETNET_XDP_FILL_FRAMES, &index );
-            if ( result != ROCKETNET_XDP_FILL_FRAMES )
+            result = (int) xsk_ring_prod__reserve( &socket->fill_queue, (uint32_t) geometry.fill_frames, &index );
+            if ( result != geometry.fill_frames )
             {
                 rocketnet_error( "server failed to populate fill queue: %d", result );
                 rocketnet_server_socket_abort_create( server_socket );
                 return NULL;
             }
 
-            for ( int i = 0; i < ROCKETNET_XDP_FILL_FRAMES; i++ )
+            for ( int i = 0; i < geometry.fill_frames; i++ )
             {
                 *xsk_ring_prod__fill_addr( &socket->fill_queue, index + (uint32_t) i ) =
-                    (uint64_t) ( ROCKETNET_XDP_NUM_FRAMES / 2 + i ) * ROCKETNET_XDP_FRAME_SIZE;
+                    (uint64_t) ( geometry.send_frames + i ) * ROCKETNET_XDP_FRAME_SIZE;
             }
 
-            xsk_ring_prod__submit( &socket->fill_queue, ROCKETNET_XDP_FILL_FRAMES );
+            xsk_ring_prod__submit( &socket->fill_queue, (uint32_t) geometry.fill_frames );
         }
 
         // create send mutex
@@ -3366,7 +3426,7 @@ void rocketnet_server_socket_destroy( rocketnet_server_socket_t * server_socket 
         if ( socket->buffer )
         {
             free( socket->buffer );
-            rocketnet_direct_allocation_remove( (uint64_t) ROCKETNET_XDP_UMEM_FRAMES * ROCKETNET_XDP_FRAME_SIZE );
+            rocketnet_direct_allocation_remove( (uint64_t) socket->geometry.umem_bytes() );
         }
 
         socket->~rocketnet_server_xdp_socket_t();
@@ -3445,7 +3505,7 @@ uint8_t * rocketnet_server_socket_start_packet_internal( struct rocketnet_server
 
     if ( packet_id )
     {
-        *packet_id = rocketnet_xdp_send_packet_id( 0, 0, ROCKETNET_XDP_SEND_QUEUE_SIZE, server_socket->num_queues, queue );
+        *packet_id = rocketnet_xdp_send_packet_id( 0, 0, socket->geometry.tx, server_socket->num_queues, queue );
     }
 
     const int flow_index = socket->send_flow_index.load( std::memory_order_acquire );
@@ -3457,7 +3517,7 @@ uint8_t * rocketnet_server_socket_start_packet_internal( struct rocketnet_server
 
     // the claim counts a refusal instead of logging on this hot path
 
-    const int packet_index = rocketnet_xdp_send_claim( send_buffer->num_packets, ROCKETNET_XDP_SEND_QUEUE_SIZE, socket->send_refused_overflow );
+    const int packet_index = rocketnet_xdp_send_claim( send_buffer->num_packets, socket->geometry.tx, socket->send_refused_overflow );
     if ( packet_index < 0 )
     {
         return NULL;
@@ -3466,7 +3526,7 @@ uint8_t * rocketnet_server_socket_start_packet_internal( struct rocketnet_server
     if ( packet_id )
     {
         const uint64_t turn = socket->send_turn.load( std::memory_order_relaxed );
-        *packet_id = rocketnet_xdp_send_packet_id( turn, packet_index, ROCKETNET_XDP_SEND_QUEUE_SIZE, server_socket->num_queues, queue );
+        *packet_id = rocketnet_xdp_send_packet_id( turn, packet_index, socket->geometry.tx, server_socket->num_queues, queue );
     }
 
     // proofs/tla/RNXdpGatewayRefresh.tla ReadHigh and ReadLow: a fill copies
@@ -3490,7 +3550,7 @@ int rocketnet_server_socket_send_room( struct rocketnet_server_socket_t * server
 {
     rocketnet_assert( server_socket );
 
-    int room = ROCKETNET_XDP_SEND_QUEUE_SIZE;
+    int room = server_socket->socket[0].geometry.tx;
     for ( int queue = 0; queue < server_socket->num_queues; queue++ )
     {
         const int slots = rocketnet_server_socket_queue_room( &server_socket->socket[queue] );
@@ -3521,7 +3581,7 @@ static int rocketnet_server_socket_queue_room( rocketnet_server_xdp_socket_t * s
         return 0;
     }
     const uint64_t used = socket->send_buffer[flow_index].num_packets.load( std::memory_order_relaxed );
-    return used >= (uint64_t) ROCKETNET_XDP_SEND_QUEUE_SIZE ? 0 : (int) ( (uint64_t) ROCKETNET_XDP_SEND_QUEUE_SIZE - used );
+    return used >= (uint64_t) socket->geometry.tx ? 0 : (int) ( (uint64_t) socket->geometry.tx - used );
 }
 
 int rocketnet_server_socket_send_queues( struct rocketnet_server_socket_t * server_socket )
@@ -3679,7 +3739,7 @@ void rocketnet_server_socket_finish_packet( struct rocketnet_server_socket_t * s
     // failing closed turns a contract violation into a lost packet instead
     // of an out-of-bounds write
 
-    if ( packet_index < 0 || packet_index >= ROCKETNET_XDP_SEND_QUEUE_SIZE )
+    if ( packet_index < 0 || packet_index >= socket->geometry.tx )
     {
         return;
     }
@@ -3732,7 +3792,7 @@ void rocketnet_server_socket_abort_packet( struct rocketnet_server_socket_t * se
 
     const int packet_index = rocketnet_server_socket_send_slot( offset );
 
-    if ( packet_index < 0 || packet_index >= ROCKETNET_XDP_SEND_QUEUE_SIZE )
+    if ( packet_index < 0 || packet_index >= socket->geometry.tx )
     {
         return;
     }
@@ -3758,7 +3818,7 @@ static void rocketnet_server_socket_hold_greetings( struct rocketnet_server_sock
         return;
     }
     const uint64_t num_packets = send_buffer->num_packets.load( std::memory_order_relaxed );
-    for ( int i = 0; (uint64_t) i < num_packets && i < ROCKETNET_XDP_SEND_QUEUE_SIZE; i++ )
+    for ( int i = 0; (uint64_t) i < num_packets && i < server_socket->socket[0].geometry.tx; i++ )
     {
         rocketnet_server_socket_send_packet_info_t * info = &send_buffer->packet_info[i];
 
@@ -3966,7 +4026,7 @@ static bool rocketnet_server_socket_end_receive_pass( rocketnet_server_xdp_socke
 {
     struct rocketnet_receive_handoff_t * handoff = &socket->receive_handoff;
     const uint32_t count = socket->receive_buffer[handoff->worker].num_packets;
-    if ( count == 0 || ( count == handoff->committed[handoff->worker] && count < (uint32_t) ROCKETNET_XDP_RECV_QUEUE_SIZE ) )
+    if ( count == 0 || ( count == handoff->committed[handoff->worker] && count < (uint32_t) socket->geometry.rx ) )
     {
         return false;
     }
@@ -4009,12 +4069,19 @@ static void rocketnet_server_socket_test_count_assert( const char * condition, c
 #endif // #if ROCKETNET_ASSERTS
 
 // Exercise the native staging entry points without creating kernel resources.
-bool rocketnet_server_socket_test_buffer_exchange()
+static bool rocketnet_server_socket_test_profile( bool low_bandwidth )
 {
+    const int tx = low_bandwidth ? 4096 : ROCKETNET_XDP_SEND_QUEUE_SIZE;
+    const int rx = 2 * tx;
+    const uint64_t umem = (uint64_t) ( low_bandwidth ? 96 : 384 ) * 1024 * 1024;
     const uint64_t planned_bytes = sizeof( rocketnet_server_socket_t ) +
-                                   rocketnet_server_socket_sized_bytes( ROCKETNET_DEFAULT_MAX_CLIENTS ) + sizeof( rocketnet_server_xdp_socket_t ) +
-                                   (uint64_t) ROCKETNET_XDP_UMEM_FRAMES * ROCKETNET_XDP_FRAME_SIZE;
-    bool valid = rocketnet_server_socket_memory_required( 1, ROCKETNET_DEFAULT_MAX_CLIENTS ) == planned_bytes;
+                                   rocketnet_server_socket_sized_bytes( ROCKETNET_DEFAULT_MAX_CLIENTS ) +
+                                   sizeof( rocketnet_server_xdp_socket_t ) + (uint64_t) ( tx + rx ) * ROCKETNET_XDP_NUM_BUFFERS * ROCKETNET_XDP_FRAME_SIZE + umem;
+    bool valid = rocketnet_server_socket_memory_required( 1, ROCKETNET_DEFAULT_MAX_CLIENTS, low_bandwidth ) == planned_bytes;
+    valid &= rocketnet_xdp_umem_bytes( 2, low_bandwidth ) == 2 * umem;
+    valid &= rocketnet_xdp_ring_bytes( low_bandwidth ) == (uint64_t) ( tx + rx ) * sizeof( struct xdp_desc );
+    valid &= rocketnet_xdp_umem_bytes( 0, low_bandwidth ) == 0;
+    valid &= rocketnet_xdp_umem_bytes( ROCKETNET_XDP_MAX_QUEUES + 1, low_bandwidth ) == 0;
     rocketnet_xdp_buffer_exchange_t<3> exchange;
     valid &= exchange.producer == 0;
     valid &= exchange.publish() && exchange.producer == 1;
@@ -4040,7 +4107,7 @@ bool rocketnet_server_socket_test_buffer_exchange()
 #endif // #if ROCKETNET_ASSERTS
 
     void * server_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_socket_t ) );
-    void * socket_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_xdp_socket_t ) );
+    void * socket_storage = rocketnet_xdp_allocate_queues( NULL, 1, low_bandwidth );
     if ( !server_storage || !socket_storage )
     {
         rocketnet_free( NULL, socket_storage );
@@ -4049,7 +4116,7 @@ bool rocketnet_server_socket_test_buffer_exchange()
     }
 
     auto * server = rocketnet_server_socket_test_construct( server_storage );
-    auto * socket = new ( socket_storage ) rocketnet_server_xdp_socket_t();
+    auto * socket = (rocketnet_server_xdp_socket_t *) socket_storage;
     server->num_queues = 1;
     server->socket = socket;
 
@@ -4076,8 +4143,8 @@ bool rocketnet_server_socket_test_buffer_exchange()
 
     // Room stays zero when a refused claim count crosses the 32-bit boundary.
     // In particular 2^32 must not narrow to an apparently empty buffer.
-    const uint64_t claims[] = { 0, (uint64_t) ROCKETNET_XDP_SEND_QUEUE_SIZE - 1, (uint64_t) ROCKETNET_XDP_SEND_QUEUE_SIZE, 0xFFFFFFFFull, 0x100000000ull, UINT64_MAX };
-    const int rooms[] = { ROCKETNET_XDP_SEND_QUEUE_SIZE, 1, 0, 0, 0, 0 };
+    const uint64_t claims[] = { 0, (uint64_t) tx - 1, (uint64_t) tx, 0xFFFFFFFFull, 0x100000000ull, UINT64_MAX };
+    const int rooms[] = { tx, 1, 0, 0, 0, 0 };
     for ( int i = 0; i < 6; i++ )
     {
         socket->send_buffer[0].num_packets.store( claims[i], std::memory_order_relaxed );
@@ -4091,7 +4158,21 @@ bool rocketnet_server_socket_test_buffer_exchange()
     rocketnet_address_t to = {};
     to.type = ROCKETNET_ADDRESS_IPV4;
 
+    const auto geometry = socket->geometry;
+    valid &= geometry.tx == tx && geometry.rx == rx && geometry.fill_frames == rx;
+    xsk_umem_config config;
+    rocketnet_xdp_umem_config( &config, (uint32_t) geometry.fill_ring() );
+    valid &= config.frame_size == 4096 && config.fill_size == (uint32_t) ( 2 * rx );
+    auto * end = (uint8_t *) socket + rocketnet_xdp_queue_bytes( low_bandwidth );
+    valid &= socket->receive_buffer[ROCKETNET_XDP_NUM_BUFFERS - 1].packet_data[rx - 1] + ROCKETNET_XDP_FRAME_SIZE == end;
+
+    // Claim the last slot and check that the first excess claim is counted.
+    socket->send_buffer[0].num_packets.store( (uint64_t) tx - 1 );
     uint64_t packet_id = 0;
+    valid &= rocketnet_server_socket_start_packet( server, &to, &packet_id ) == socket->send_buffer[0].packet_data[tx - 1];
+    valid &= rocketnet_server_socket_start_packet( server, &to, &packet_id ) == NULL;
+    valid &= socket->send_refused_overflow.load() == 1 && rocketnet_server_socket_send_room( server ) == 0;
+    socket->send_buffer[0].num_packets.store( 0 );
     uint8_t * packet = rocketnet_server_socket_start_packet( server, &to, &packet_id );
     valid &= packet == socket->send_buffer[0].packet_data[0];
 
@@ -4152,6 +4233,11 @@ bool rocketnet_server_socket_test_buffer_exchange()
     return valid;
 }
 
+bool rocketnet_server_socket_test_buffer_exchange()
+{
+    return rocketnet_server_socket_test_profile( false ) && rocketnet_server_socket_test_profile( true );
+}
+
 // The receive handoff on a one-queue fixture with no kernel resources: the
 // receive delivery check (sdk/rocketnet_receive_delivery_check.h) and the
 // trace check's walk (tests/tla_trace_receive_handoff_xdp.cpp) step the
@@ -4173,7 +4259,7 @@ struct rocketnet_server_socket_test_receive_t * rocketnet_server_socket_test_rec
 {
     auto * fixture = (struct rocketnet_server_socket_test_receive_t *) rocketnet_malloc( NULL, sizeof( struct rocketnet_server_socket_test_receive_t ) );
     void * server_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_socket_t ) );
-    void * socket_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_xdp_socket_t ) );
+    void * socket_storage = rocketnet_xdp_allocate_queues( NULL, 1 );
     if ( !fixture || !server_storage || !socket_storage )
     {
         rocketnet_free( NULL, socket_storage );
@@ -4188,7 +4274,7 @@ struct rocketnet_server_socket_test_receive_t * rocketnet_server_socket_test_rec
     // default-initialized: the members with initializers are set, and the
     // staging arrays (hundreds of MB) are left untouched until a pass writes
     // a slot, so the fixture's resident cost is the slots it uses
-    fixture->socket = new ( socket_storage ) rocketnet_server_xdp_socket_t;
+    fixture->socket = (rocketnet_server_xdp_socket_t *) socket_storage;
     fixture->server->num_queues = 1;
     fixture->server->socket = fixture->socket;
 
@@ -4387,7 +4473,7 @@ bool rocketnet_server_socket_test_receive_delivery()
 bool rocketnet_server_socket_test_receive_budget_spent()
 {
     void * server_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_socket_t ) );
-    void * socket_storage = rocketnet_malloc( NULL, 2 * sizeof( rocketnet_server_xdp_socket_t ) );
+    void * socket_storage = rocketnet_xdp_allocate_queues( NULL, 2 );
     if ( !server_storage || !socket_storage )
     {
         rocketnet_free( NULL, socket_storage );
@@ -4397,8 +4483,6 @@ bool rocketnet_server_socket_test_receive_budget_spent()
 
     rocketnet_server_socket_t * server = rocketnet_server_socket_test_construct( server_storage );
     auto * sockets = (rocketnet_server_xdp_socket_t *) socket_storage;
-    new ( &sockets[0] ) rocketnet_server_xdp_socket_t;
-    new ( &sockets[1] ) rocketnet_server_xdp_socket_t;
     server->num_queues = 2;
     server->socket = sockets;
 
@@ -4463,7 +4547,7 @@ bool rocketnet_server_socket_test_receive_budget_spent()
 bool rocketnet_server_socket_test_receive_budget_exact()
 {
     void * server_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_socket_t ) );
-    void * socket_storage = rocketnet_malloc( NULL, 2 * sizeof( rocketnet_server_xdp_socket_t ) );
+    void * socket_storage = rocketnet_xdp_allocate_queues( NULL, 2 );
     if ( !server_storage || !socket_storage )
     {
         rocketnet_free( NULL, socket_storage );
@@ -4473,8 +4557,6 @@ bool rocketnet_server_socket_test_receive_budget_exact()
 
     rocketnet_server_socket_t * server = rocketnet_server_socket_test_construct( server_storage );
     auto * sockets = (rocketnet_server_xdp_socket_t *) socket_storage;
-    new ( &sockets[0] ) rocketnet_server_xdp_socket_t;
-    new ( &sockets[1] ) rocketnet_server_xdp_socket_t;
     server->num_queues = 2;
     server->socket = sockets;
 
@@ -4543,7 +4625,7 @@ bool rocketnet_server_socket_test_queue_room()
 {
     const int queues = 2;
     void * server_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_socket_t ) );
-    void * socket_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_xdp_socket_t ) * (size_t) queues );
+    void * socket_storage = rocketnet_xdp_allocate_queues( NULL, queues );
     if ( !server_storage || !socket_storage )
     {
         rocketnet_free( NULL, socket_storage );
@@ -4555,10 +4637,6 @@ bool rocketnet_server_socket_test_queue_room()
     auto * sockets = (rocketnet_server_xdp_socket_t *) socket_storage;
     for ( int q = 0; q < queues; q++ )
     {
-        // default-initialised, not value-initialised: the members take their own
-        // initialisers and the megabytes of buffers stay untouched, so the case
-        // costs no resident memory beyond one queue's
-        new ( &sockets[q] ) rocketnet_server_xdp_socket_t;
         sockets[q].send_flow_index.store( sockets[q].send_handoff.producer );
     }
     server->num_queues = queues;
@@ -4653,7 +4731,7 @@ bool rocketnet_server_socket_test_queue_room()
 bool rocketnet_server_socket_test_inactive_flow()
 {
     void * server_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_socket_t ) );
-    void * socket_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_xdp_socket_t ) );
+    void * socket_storage = rocketnet_xdp_allocate_queues( NULL, 1 );
     if ( !server_storage || !socket_storage )
     {
         rocketnet_free( NULL, socket_storage );
@@ -4662,7 +4740,7 @@ bool rocketnet_server_socket_test_inactive_flow()
     }
 
     auto * server = rocketnet_server_socket_test_construct( server_storage );
-    auto * socket = new ( socket_storage ) rocketnet_server_xdp_socket_t();
+    auto * socket = (rocketnet_server_xdp_socket_t *) socket_storage;
     server->num_queues = 1;
     server->socket = socket;
 
@@ -4715,7 +4793,7 @@ bool rocketnet_server_socket_test_inactive_flow()
 bool rocketnet_server_socket_test_reply_mac_refreshed_at_finish()
 {
     void * server_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_socket_t ) );
-    void * socket_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_xdp_socket_t ) );
+    void * socket_storage = rocketnet_xdp_allocate_queues( NULL, 1 );
     if ( !server_storage || !socket_storage )
     {
         rocketnet_free( NULL, socket_storage );
@@ -4724,7 +4802,7 @@ bool rocketnet_server_socket_test_reply_mac_refreshed_at_finish()
     }
 
     auto * server = rocketnet_server_socket_test_construct( server_storage );
-    auto * socket = new ( socket_storage ) rocketnet_server_xdp_socket_t();
+    auto * socket = (rocketnet_server_xdp_socket_t *) socket_storage;
     server->num_queues = 1;
     server->socket = socket;
     socket->send_flow_index.store( socket->send_handoff.producer );
@@ -4835,7 +4913,7 @@ static bool rocketnet_server_socket_test_staged_mac( rocketnet_server_socket_t *
 bool rocketnet_server_socket_test_gateway_refresh()
 {
     void * server_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_socket_t ) );
-    void * socket_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_xdp_socket_t ) );
+    void * socket_storage = rocketnet_xdp_allocate_queues( NULL, 1 );
     if ( !server_storage || !socket_storage )
     {
         rocketnet_free( NULL, socket_storage );
@@ -4844,7 +4922,7 @@ bool rocketnet_server_socket_test_gateway_refresh()
     }
 
     auto * server = rocketnet_server_socket_test_construct( server_storage );
-    auto * socket = new ( socket_storage ) rocketnet_server_xdp_socket_t();
+    auto * socket = (rocketnet_server_xdp_socket_t *) socket_storage;
     server->num_queues = 1;
     server->socket = socket;
     socket->send_flow_index.store( socket->send_handoff.producer );
@@ -5015,10 +5093,10 @@ bool rocketnet_server_socket_test_replay_marks()
     // held at publish; its other packets, and a keep-alive to another
     // session, leave
 
-    void * socket_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_xdp_socket_t ) );
+    void * socket_storage = rocketnet_xdp_allocate_queues( NULL, 1 );
     if ( socket_storage )
     {
-        auto * socket = new ( socket_storage ) rocketnet_server_xdp_socket_t();
+        auto * socket = (rocketnet_server_xdp_socket_t *) socket_storage;
         server->num_queues = 1;
         server->socket = socket;
         socket->send_flow_index.store( socket->send_handoff.producer );
@@ -5399,7 +5477,7 @@ bool rocketnet_server_socket_test_receive_dropped( rocketnet_server_socket_test_
     // builtin one the transport's counter read calls, given the xdp table)
     // only once the queue publishes them, summed over reasons and queues
     void * server_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_socket_t ) );
-    void * queue_storage = rocketnet_malloc( NULL, 2 * sizeof( rocketnet_server_xdp_socket_t ) );
+    void * queue_storage = rocketnet_xdp_allocate_queues( NULL, 2 );
     if ( !server_storage || !queue_storage )
     {
         rocketnet_free( NULL, queue_storage );
@@ -5409,8 +5487,6 @@ bool rocketnet_server_socket_test_receive_dropped( rocketnet_server_socket_test_
 
     auto * server = new ( server_storage ) rocketnet_server_socket_t();
     auto * queues = (rocketnet_server_xdp_socket_t *) queue_storage;
-    new ( &queues[0] ) rocketnet_server_xdp_socket_t();
-    new ( &queues[1] ) rocketnet_server_xdp_socket_t();
     server->num_queues = 2;
     server->socket = queues;
 
@@ -5547,7 +5623,7 @@ bool rocketnet_server_socket_test_pin_refusals( rocketnet_server_socket_test_tra
     // builtin one the transport's counter read calls, given the xdp table),
     // read by value
     void * server_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_socket_t ) );
-    void * queue_storage = rocketnet_malloc( NULL, 2 * sizeof( rocketnet_server_xdp_socket_t ) );
+    void * queue_storage = rocketnet_xdp_allocate_queues( NULL, 2 );
     if ( !server_storage || !queue_storage )
     {
         rocketnet_free( NULL, queue_storage );
@@ -5561,7 +5637,6 @@ bool rocketnet_server_socket_test_pin_refusals( rocketnet_server_socket_test_tra
     auto * queues = (rocketnet_server_xdp_socket_t *) queue_storage;
     for ( int q = 0; q < 2; q++ )
     {
-        new ( &queues[q] ) rocketnet_server_xdp_socket_t();
         queues[q].queue = q;
         queues[q].num_os_cpus = 1;
     }
@@ -5661,7 +5736,7 @@ bool rocketnet_server_socket_test_send_failures_without_mutex()
     // A query must be valid even while the worker owns the send mutex. These
     // synthetic queues deliberately have no mutexes to acquire.
     void * server_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_socket_t ) );
-    void * queue_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_xdp_socket_t ) );
+    void * queue_storage = rocketnet_xdp_allocate_queues( NULL, 1 );
     if ( !server_storage || !queue_storage )
     {
         rocketnet_free( NULL, queue_storage );
@@ -5670,7 +5745,7 @@ bool rocketnet_server_socket_test_send_failures_without_mutex()
     }
 
     auto * server = rocketnet_server_socket_test_construct( server_storage );
-    auto * queue = new ( queue_storage ) rocketnet_server_xdp_socket_t();
+    auto * queue = (rocketnet_server_xdp_socket_t *) queue_storage;
     server->num_queues = 1;
     server->socket = queue;
     queue->send_refused_length.store( 5 );
@@ -5693,7 +5768,7 @@ bool rocketnet_server_socket_test_send_idle_hard_error()
     // worker error the stop waits; once the worker reports a hard TX wakeup
     // error the queue is released even though its TX ring still holds frames.
     void * server_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_socket_t ) );
-    void * queue_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_xdp_socket_t ) );
+    void * queue_storage = rocketnet_xdp_allocate_queues( NULL, 1 );
     if ( !server_storage || !queue_storage )
     {
         rocketnet_free( NULL, queue_storage );
@@ -5702,7 +5777,7 @@ bool rocketnet_server_socket_test_send_idle_hard_error()
     }
 
     auto * server = rocketnet_server_socket_test_construct( server_storage );
-    auto * queue = new ( queue_storage ) rocketnet_server_xdp_socket_t();
+    auto * queue = (rocketnet_server_xdp_socket_t *) queue_storage;
     server->num_queues = 1;
     server->socket = queue;
 
@@ -5988,7 +6063,7 @@ static void rocketnet_server_socket_xdp_thread_function( rocketnet_platform_thre
         // libxdp reserves the entire requested count or zero. A failed
         // reservation retains the entire batch for a later iteration. The
         // fill ring has a slot for every frame beyond the kernel's unpublished
-        // batch (ROCKETNET_XDP_FILL_RING_SIZE), so a flush never waits on the
+        // batch, so a flush never waits on the
         // kernel ending its batch (proofs/tla/RNXdpReceiveRing.tla Refill: the
         // pending return flushed at the top of the pass).
 
@@ -6001,7 +6076,7 @@ static void rocketnet_server_socket_xdp_thread_function( rocketnet_platform_thre
 
         rocketnet_server_socket_receive_buffer_t * receive_buffer =
             &socket->receive_buffer[socket->receive_handoff.worker];
-        uint32_t num_packets = rocketnet_xdp_receive_peek( &socket->receive_queue, receive_buffer, ROCKETNET_XDP_RECV_QUEUE_SIZE, &pending_return, &receive_index );
+        uint32_t num_packets = rocketnet_xdp_receive_peek( &socket->receive_queue, receive_buffer, (uint32_t) socket->geometry.rx, &pending_return, &receive_index );
 
         if ( num_packets > 0 )
         {
@@ -6037,8 +6112,8 @@ static void rocketnet_server_socket_xdp_thread_function( rocketnet_platform_thre
 
             uint64_t * frame = socket->receive_frames;
 
-            const uint64_t receive_region_begin = (uint64_t) ROCKETNET_XDP_NUM_FRAMES / 2 * ROCKETNET_XDP_FRAME_SIZE;
-            const uint64_t receive_region_end = (uint64_t) ROCKETNET_XDP_UMEM_FRAMES * ROCKETNET_XDP_FRAME_SIZE;
+            const uint64_t receive_region_begin = (uint64_t) socket->geometry.send_frames * ROCKETNET_XDP_FRAME_SIZE;
+            const uint64_t receive_region_end = (uint64_t) socket->geometry.umem_bytes();
 
             // a server of one family takes only that family's frames
             // (rocketnet_xdp_frame_receive's address_type)
@@ -6049,7 +6124,7 @@ static void rocketnet_server_socket_xdp_thread_function( rocketnet_platform_thre
             {
                 rocketnet_xdp_receive_take( &socket->receive_queue, receive_index, &num_consumed,
                                             socket->buffer, receive_region_begin, receive_region_end, address_type,
-                                            receive_buffer, ROCKETNET_XDP_RECV_QUEUE_SIZE,
+                                            receive_buffer, (uint32_t) socket->geometry.rx,
                                             frame, &num_returned, &socket->receive_drops, socket->vlan_id );
             }
 
@@ -6117,17 +6192,17 @@ static void rocketnet_server_socket_xdp_thread_function( rocketnet_platform_thre
                 // IMPORTANT: clamp num packets because it's an atomic increment across multiple threads so it can go over max if unlucky
 
                 const uint64_t num_claimed = send_buffer->num_packets;
-                const int num_staged_packets = num_claimed < (uint64_t) ROCKETNET_XDP_SEND_QUEUE_SIZE ? (int) num_claimed : ROCKETNET_XDP_SEND_QUEUE_SIZE;
+                const int num_staged_packets = num_claimed < (uint64_t) socket->geometry.tx ? (int) num_claimed : socket->geometry.tx;
 
                 rocketnet_assert( num_staged_packets >= 0 );
-                rocketnet_assert( num_staged_packets <= ROCKETNET_XDP_SEND_QUEUE_SIZE );
+                rocketnet_assert( num_staged_packets <= socket->geometry.tx );
 
                 // grab a batch of non-zero byte packets from the send buffer
 
                 const int start_index = send_buffer->packet_start_index;
 
                 rocketnet_assert( start_index >= 0 );
-                rocketnet_assert( start_index <= ROCKETNET_XDP_SEND_QUEUE_SIZE );
+                rocketnet_assert( start_index <= socket->geometry.tx );
 
                 for ( int i = start_index; i < num_staged_packets; i++ )
                 {
@@ -6407,14 +6482,14 @@ bool rocketnet_server_socket_test_worker_stack()
         return false;
     }
 
-    void * socket_storage = rocketnet_malloc( NULL, sizeof( rocketnet_server_xdp_socket_t ) );
+    void * socket_storage = rocketnet_xdp_allocate_queues( NULL, 1 );
     if ( !socket_storage )
     {
         munmap( map, map_bytes );
         return false;
     }
 
-    auto * socket = new ( socket_storage ) rocketnet_server_xdp_socket_t();
+    auto * socket = (rocketnet_server_xdp_socket_t *) socket_storage;
     const bool send_mutex_ok = rocketnet_platform_mutex_create( &socket->send_mutex );
     const bool receive_mutex_ok = rocketnet_platform_mutex_create( &socket->receive_mutex );
     if ( !send_mutex_ok || !receive_mutex_ok )

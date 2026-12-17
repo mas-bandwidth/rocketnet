@@ -36,7 +36,7 @@
 // ROCKETNET_STATUS_TRANSPORT_BIND_REFUSED (rocketnet_create_status; NULL: not
 // asked).
 int rocketnet_server_udp_open( const char * transport, const rocketnet_address_t * bind_address, int queue_index,
-                               int max_clients, uint16_t * bound_port, int * status );
+                               int max_clients, uint16_t * bound_port, int * status, bool low_bandwidth = false );
 
 // The signature of setsockopt(2): the probe's one system call, a parameter so
 // a unit case can answer it without a socket.

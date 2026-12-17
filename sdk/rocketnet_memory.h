@@ -292,11 +292,12 @@ uint64_t rocketnet_server_gso_allocation_bytes( int queues, int max_clients );
 uint64_t rocketnet_server_iocp_allocation_bytes( int workers, int max_clients );
 // with send_threads asked as rocketnet_server_iocp_create_threads takes it (0 the default); 0 back for a refused count
 uint64_t rocketnet_server_iocp_allocation_bytes_threads( int workers, int send_threads, int max_clients );
-uint64_t rocketnet_server_xdp_allocation_bytes( int queues, int max_clients );
+uint64_t rocketnet_server_xdp_allocation_bytes( int queues, int max_clients, bool low_bandwidth = false );
 uint64_t rocketnet_server_rio_registered_region_bytes( int max_clients );
 
 // UMEM bytes for a queue count. Plan and the XDP preflight share this; do not restate the product.
-uint64_t rocketnet_xdp_umem_bytes( int queues );
+uint64_t rocketnet_xdp_umem_bytes( int queues, bool low_bandwidth = false );
+uint64_t rocketnet_xdp_ring_bytes( bool low_bandwidth ); // one queue, RX and TX descriptors only
 
 // The OS-owned memory a transport takes at connect or start that never comes
 // from the caller's allocator: the default stack of each thread
@@ -304,7 +305,7 @@ uint64_t rocketnet_xdp_umem_bytes( int queues );
 // attributes, CreateThread with zero: the platform default), and on Linux the
 // io_uring provided buffer rings, which liburing or the fallback mmap.
 uint64_t rocketnet_thread_stack_bytes();
-uint64_t rocketnet_server_uring_mapped_bytes( int queues );
+uint64_t rocketnet_server_uring_mapped_bytes( int queues, bool sparse = false );
 
 // allocator_bytes is the most the caller's allocator holds for one transport
 // generation, every rocketnet_malloc with its overhead; os_bytes is what the
@@ -319,7 +320,7 @@ struct rocketnet_server_memory_plan_t
     int worker_threads, sockets;
     // the kernel buffer bytes the sockets ask for, when they differ by socket
     // (msgx: one shared socket and a small socket per client). Not planned:
-    // every socket asks for ROCKETNET_SOCKET_SEND_BUFFER_SIZE and the
+    // every socket asks for the mode-specific send request and the
     // transport's receive request (rocketnet_server_host_memory_estimate)
     bool socket_buffers_planned;
     uint64_t socket_send_buffer_bytes, socket_receive_buffer_bytes;

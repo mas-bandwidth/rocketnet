@@ -2987,6 +2987,22 @@ static struct rocketnet_message_server_t * rn_message_server_create( void * cont
         kbps = resolved->server_send_kbps;
     }
 
+    // Direct message-layer callers bypass the public config expansion.
+    rocketnet_server_transport_config_t sparse_transport;
+    if ( !resolved_memory_budget && message_config && message_config->low_bandwidth )
+    {
+        if ( transport_config )
+        {
+            sparse_transport = *transport_config;
+        }
+        else
+        {
+            rocketnet_server_transport_default_config( &sparse_transport );
+        }
+        sparse_transport.low_bandwidth = 1;
+        transport_config = &sparse_transport;
+    }
+
     // the count the transport will admit: the internal create's transport
     // applies the environment itself (rocketnet_server_transport_create_current_internal),
     // so the object is sized from the same count, read here without the

@@ -2527,7 +2527,7 @@ rocketnet_server_iocp_t * rocketnet_server_iocp_create_threads( void * context, 
                                                                 int fail_stage, int flags
 #endif // #if ROCKETNET_DEV
                                                                 ,
-                                                                int * status )
+                                                                int * status, bool low_bandwidth )
 {
 #if ROCKETNET_DEV
     flags |= rocketnet_iocp_test_forced_flags.load( std::memory_order_relaxed );
@@ -2627,10 +2627,9 @@ rocketnet_server_iocp_t * rocketnet_server_iocp_create_threads( void * context, 
     sockaddr_storage address;
     int address_bytes = rocketnet_platform_sockaddr_for( iocp->ipv6, bind_address, &address );
 
-    // one update's inbound packets at the server's configured client count
-    // (a request; the stack charges only what it holds)
+    // Low bandwidth changes only the socket requests. Queues keep their client-count sizing.
 
-    const int receive_buffer_bytes = rocketnet_server_transport_receive_buffer_request( "iocp", max_clients );
+    const int receive_buffer_bytes = rocketnet_server_transport_receive_buffer_request( "iocp", max_clients, low_bandwidth );
     int buffer_bytes = receive_buffer_bytes;
     int granted_receive_bytes = 0;
     int granted_length = sizeof( granted_receive_bytes );
@@ -2919,7 +2918,7 @@ rocketnet_server_iocp_t * rocketnet_server_iocp_create_threads( void * context, 
             }
             rocketnet_server_receive_buffer_granted( "iocp", receive_buffer_bytes, granted_receive_bytes );
         }
-        buffer_bytes = ROCKETNET_SOCKET_SEND_BUFFER_SIZE;
+        buffer_bytes = rocketnet_server_send_buffer_request( max_clients, low_bandwidth );
         if ( setsockopt( socket, SOL_SOCKET, SO_SNDBUF, (const char *) &buffer_bytes, sizeof( buffer_bytes ) ) == SOCKET_ERROR )
         {
             goto failed;

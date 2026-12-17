@@ -250,6 +250,23 @@ static struct rocketnet_message_client_t * rn_message_client_create( void * cont
         return NULL;
     }
 
+    // Layered callers can request low bandwidth on the message config alone.
+    // Pass it down before socket creation, leaving the caller's config intact.
+    rocketnet_client_transport_config_t local_transport;
+    if ( !resolved_memory_budget && message_config && message_config->low_bandwidth )
+    {
+        if ( transport_config )
+        {
+            local_transport = *transport_config;
+        }
+        else
+        {
+            rocketnet_client_transport_default_config_current( &local_transport );
+        }
+        local_transport.low_bandwidth = 1;
+        transport_config = &local_transport;
+    }
+
     // the transport is seeded at 0.0, and the object hands it time relative
     // to the first update (clock_from_first_update), so the connect attempt's
     // timers and the token's lifetime start at the first update, whatever the

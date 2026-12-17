@@ -326,6 +326,11 @@ struct rocketnet_client_transport_config_t
     int link_mtus[ROCKETNET_MAX_LINK_MTUS];
     /** @brief The entries of link_mtus in use, 1 through ROCKETNET_MAX_LINK_MTUS; default 1. */
     int num_link_mtus;
+#if UINTPTR_MAX == UINT64_MAX
+    uint32_t revision_3_padding;
+#endif
+    /** @brief Use low-bandwidth socket buffers from the first open. */
+    int low_bandwidth;
 };
 
 // a NULL config is a counted no-op
@@ -884,6 +889,9 @@ struct rocketnet_server_transport_config_t
 #endif
     /** @brief Minimum payload ring slots on buffered transports, 0 through 32768. Zero keeps automatic sizing. */
     int payload_ring_packets;
+    uint32_t revision_10_padding;
+    /** @brief Size sockets and transport queues for low-bandwidth traffic. */
+    int low_bandwidth;
 };
 
 /** @brief Resolves the local address a server transport binds from its config and served address.

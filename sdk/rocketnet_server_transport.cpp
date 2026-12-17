@@ -2650,7 +2650,7 @@ uint64_t rocketnet_server_transport_required_memory( const rocketnet_server_tran
 // Whole-host estimate (TRANSPORT_READINESS.md): the plan plus what each
 // built-in transport asks of the kernel. Requests only, never grants. The sizes
 // are the ones the transports pass: every UDP server socket sets SO_SNDBUF to
-// ROCKETNET_SOCKET_SEND_BUFFER_SIZE and SO_RCVBUF to
+// rocketnet_server_send_buffer_request and SO_RCVBUF to
 // rocketnet_server_transport_receive_buffer_request, the function each create
 // calls (rocketnet_driver_builtin.cpp, rocketnet_server_gso_linux.cpp,
 // rocketnet_server_uring_linux.cpp, rocketnet_server_iocp_windows.cpp,
@@ -2688,7 +2688,7 @@ bool rocketnet_server_transport_host_memory_estimate( const struct rocketnet_ser
     if ( xdp )
     {
 #if ROCKETNET_XDP
-        const uint64_t ring_bytes = (uint64_t) ( ROCKETNET_XDP_RECV_QUEUE_SIZE + ROCKETNET_XDP_SEND_QUEUE_SIZE ) * sizeof( struct xdp_desc );
+        const uint64_t ring_bytes = rocketnet_xdp_ring_bytes( config && config->low_bandwidth != 0 );
         if ( !rocketnet_memory_add( e.xdp_ring_bytes, (uint64_t) plan.sockets, ring_bytes ) )
         {
             return false;
@@ -2706,9 +2706,9 @@ bool rocketnet_server_transport_host_memory_estimate( const struct rocketnet_ser
     else
     {
         const int max_clients = config && config->max_clients > 0 ? config->max_clients : ROCKETNET_DEFAULT_MAX_CLIENTS;
-        if ( !rocketnet_memory_add( e.socket_send_buffer_bytes, (uint64_t) plan.sockets, ROCKETNET_SOCKET_SEND_BUFFER_SIZE ) ||
+        if ( !rocketnet_memory_add( e.socket_send_buffer_bytes, (uint64_t) plan.sockets, (uint64_t) rocketnet_server_send_buffer_request( max_clients, config && config->low_bandwidth != 0 ) ) ||
              !rocketnet_memory_add( e.socket_receive_buffer_bytes, (uint64_t) plan.sockets,
-                                    (uint64_t) rocketnet_server_transport_receive_buffer_request( transport, max_clients ) ) )
+                                    (uint64_t) rocketnet_server_transport_receive_buffer_request( transport, max_clients, config && config->low_bandwidth != 0 ) ) )
         {
             return false;
         }

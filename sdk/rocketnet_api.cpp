@@ -419,6 +419,7 @@ static bool rn_client_split( const struct rocketnet_client_config_t * config, bo
         return false;
     }
 
+    transport->low_bandwidth = message->low_bandwidth;
     message->client_send_kbps = resolved;
     *kbps = rn_budget_kbps( resolved );
 
@@ -573,6 +574,7 @@ static bool rn_server_split( const struct rocketnet_server_config_t * config, bo
         return false;
     }
 
+    transport->low_bandwidth = message->low_bandwidth;
     message->server_send_kbps = resolved;
     *kbps = rn_budget_kbps( resolved );
 

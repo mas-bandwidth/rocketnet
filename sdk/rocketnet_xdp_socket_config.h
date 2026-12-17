@@ -16,8 +16,7 @@
 // sdk/rocketnet_server_socket_linux.cpp). It sizes the fill and
 // completion rings explicitly: libxdp 1.4.2's xsk_umem__create returns
 // -EINVAL for a zeroed config's zero ring sizes, so the server never starts
-// there without them. The fill ring asks for ROCKETNET_XDP_FILL_RING_SIZE
-// entries, twice the ROCKETNET_XDP_FILL_FRAMES receive frames the server puts
+// there without them. The fill ring asks for twice the receive frames the server puts
 // on it at start (sdk/rocketnet_server_socket_linux.cpp): the kernel publishes
 // the fill ring's consumer index only when its cached batch is used up, so the
 // worker needs a free slot beyond that batch for every frame it hands back
@@ -47,11 +46,11 @@ static inline void rocketnet_xdp_socket_config( struct xsk_socket_config * confi
     config->bind_flags = (uint16_t) ( XDP_USE_NEED_WAKEUP | ( zero_copy ? XDP_ZEROCOPY : XDP_COPY ) );
 }
 
-static inline void rocketnet_xdp_umem_config( struct xsk_umem_config * config )
+static inline void rocketnet_xdp_umem_config( struct xsk_umem_config * config, uint32_t fill_size = ROCKETNET_XDP_FILL_RING_SIZE )
 {
     memset( config, 0, sizeof( *config ) );
 
-    config->fill_size = ROCKETNET_XDP_FILL_RING_SIZE;
+    config->fill_size = fill_size;
     config->comp_size = XSK_RING_CONS__DEFAULT_NUM_DESCS;
     config->frame_size = ROCKETNET_XDP_FRAME_SIZE;
     config->frame_headroom = 0;

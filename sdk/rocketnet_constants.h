@@ -356,10 +356,11 @@ ROCKETNET_STATIC_ASSERT( ROCKETNET_FRAME_STRIDE <= ROCKETNET_FRAME_SIZE, "a fram
 // ROCKETNET_IPV4_HEADER_BYTES and ROCKETNET_UDP_HEADER_BYTES live in
 // rocketnet_wire.h, beside the MTU they derive the packet size from
 
+#define ROCKETNET_LOW_BANDWIDTH_SOCKET_BUFFER_SIZE                         65536
 #define ROCKETNET_SOCKET_SEND_BUFFER_SIZE                              1000000
 #define ROCKETNET_SOCKET_RECEIVE_BUFFER_SIZE                           1000000
 
-// A server socket's receive request holds one update's inbound packets at
+// In normal mode a server socket's receive request holds one update's inbound packets at
 // max_clients (rocketnet_server_receive_buffer_bytes, USAGE.md "Receive
 // buffer sizing"): max_clients x the per-client receive rate x the longest
 // update interval x the margin, never below ROCKETNET_SOCKET_RECEIVE_BUFFER_SIZE

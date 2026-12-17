@@ -1151,12 +1151,35 @@ int rocketnet_server_receive_buffer_bytes( int max_clients, int receive_kbps_per
     return (int) bytes;
 }
 
-int rocketnet_server_receive_buffer_request( int max_clients )
+int rocketnet_server_receive_buffer_request( int max_clients, bool low_bandwidth )
 {
+    if ( low_bandwidth )
+    {
+        // One synchronized update of maximum-size packets, including headroom
+        // for kernel bookkeeping. Keep the full population on each reuseport socket.
+        const uint64_t clients = max_clients > 0 ? (uint64_t) max_clients : 1u;
+        const uint64_t bytes = clients * ROCKETNET_LINK_MTU_BYTES * ROCKETNET_SERVER_RECEIVE_BUFFER_MARGIN;
+        if ( bytes < ROCKETNET_LOW_BANDWIDTH_SOCKET_BUFFER_SIZE )
+        {
+            return ROCKETNET_LOW_BANDWIDTH_SOCKET_BUFFER_SIZE;
+        }
+        return bytes > INT_MAX ? INT_MAX : (int) bytes;
+    }
     return rocketnet_server_receive_buffer_bytes( max_clients, ROCKETNET_DEFAULT_CLIENT_TO_SERVER_KBPS, ROCKETNET_SERVER_RECEIVE_MIN_UPDATE_HZ );
 }
 
-int rocketnet_server_transport_receive_buffer_request( const char * transport, int max_clients )
+int rocketnet_server_send_buffer_request( int max_clients, bool low_bandwidth )
+{
+    if ( !low_bandwidth )
+    {
+        return ROCKETNET_SOCKET_SEND_BUFFER_SIZE;
+    }
+    const int burst = rocketnet_server_receive_buffer_request( max_clients, true );
+    const int cap = 256 * 1024;
+    return burst < cap ? burst : cap;
+}
+
+int rocketnet_server_transport_receive_buffer_request( const char * transport, int max_clients, bool low_bandwidth )
 {
     if ( !transport )
     {
@@ -1165,7 +1188,7 @@ int rocketnet_server_transport_receive_buffer_request( const char * transport, i
     if ( strcmp( transport, "portable" ) == 0 || strcmp( transport, "msgx" ) == 0 || strcmp( transport, "gso" ) == 0 ||
          strcmp( transport, "io_uring" ) == 0 || strcmp( transport, "iocp" ) == 0 || strcmp( transport, "rio" ) == 0 )
     {
-        return rocketnet_server_receive_buffer_request( max_clients );
+        return rocketnet_server_receive_buffer_request( max_clients, low_bandwidth );
     }
     return 0;
 }

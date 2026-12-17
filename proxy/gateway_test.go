@@ -4,15 +4,51 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/gorilla/websocket"
 )
+
+func TestSocketPacket(t *testing.T) {
+	var buf [maxPacket + 1]byte
+	for _, n := range []int{0, 1, 127, maxPacket, maxPacket + 1} {
+		data := bytes.Repeat([]byte{37}, n)
+		want := n
+		if n > maxPacket {
+			want = 0
+		}
+		for _, r := range []io.Reader{iotest.OneByteReader(bytes.NewReader(data)), iotest.DataErrReader(bytes.NewReader(data))} {
+			got := readPacket(r, &buf)
+			if got != want || !bytes.Equal(buf[:got], data[:want]) {
+				t.Fatalf("received %d bytes for %d, want %d", got, n, want)
+			}
+		}
+	}
+	truncated := io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(io.ErrUnexpectedEOF))
+	if readPacket(truncated, &buf) != 0 {
+		t.Fatal("forwarded a truncated message")
+	}
+}
+
+func TestSocketLaneSelection(t *testing.T) {
+	a, b := new(websocket.Conn), new(websocket.Conn)
+	p := &group{lanes: []*websocket.Conn{nil, b}}
+	for _, tc := range []struct{ first, second, want *websocket.Conn }{
+		{nil, b, b}, {a, b, a}, {nil, b, b}, {nil, nil, nil},
+	} {
+		p.lanes[0], p.lanes[1] = tc.first, tc.second
+		if p.selectOutput() != (tc.want != nil) || p.out.Load() != tc.want {
+			t.Fatal("incorrect reply lane")
+		}
+	}
+}
 
 func TestBatch(t *testing.T) {
 	if packets, err := unpack(nil); err != nil || len(packets) != 0 {
@@ -102,6 +138,19 @@ func TestIndependentUploads(t *testing.T) {
 				if !release {
 					t.Logf("%d/%d packets before releasing lane 0", count, len(seen))
 				}
+			}
+			addr, err := net.ResolveUDPAddr("udp4", clientAddr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reply := bytes.Repeat([]byte{42}, maxPacket)
+			if _, err := sink.WriteToUDP(reply, addr); err != nil {
+				t.Fatal(err)
+			}
+			lanes[0].SetReadDeadline(time.Now().Add(2 * time.Second))
+			kind, got, err := lanes[0].ReadMessage()
+			if err != nil || kind != websocket.BinaryMessage || !bytes.Equal(got, reply) {
+				t.Fatalf("reply on first lane: type %d, length %d, error %v", kind, len(got), err)
 			}
 		})
 	}
@@ -215,5 +264,54 @@ func TestGatewayPlayerLimit(t *testing.T) {
 	}
 	if !g.register([]byte("next"), 64, now.Add(31*time.Second)) || len(g.pending) != 4 {
 		t.Fatal("expired grants were not released")
+	}
+}
+
+func TestGroupReleaseOnce(t *testing.T) {
+	g := newGateway("https://example.org")
+	p := &group{udp: new(net.UDPConn), lanes: make([]*websocket.Conn, 1)}
+	g.groups["key"] = p
+	g.slots <- struct{}{}
+	done := make(chan struct{})
+	go func() {
+		g.drop("key", p)
+		close(done)
+	}()
+	g.leave("key", p, 0)
+	<-done
+	if len(g.groups) != 0 || len(g.slots) != 0 {
+		t.Fatal("group retained a reservation")
+	}
+	// A late leave from the previous group must leave its replacement alone.
+	replacement := &group{}
+	g.groups["key"] = replacement
+	g.leave("key", p, 0)
+	if g.groups["key"] != replacement {
+		t.Fatal("stale leave removed a new group")
+	}
+}
+
+func TestGrantExpiryBetweenSweeps(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		g := newGateway("https://example.org")
+		if full {
+			g.slots = make(chan struct{}, 1)
+		}
+		now := time.Now()
+		deadline := now.Add(100 * time.Millisecond)
+		ids := exampleGrant("first").grantIDs
+		if g.installGrant(ids, 64, now, deadline) != http.StatusNoContent {
+			t.Fatal("setup")
+		}
+		replacement := ids
+		if full {
+			replacement = exampleGrant("other").grantIDs
+		}
+		if g.installGrant(replacement, 64, deadline.Add(-1), deadline.Add(time.Second)) == http.StatusNoContent {
+			t.Fatal("replaced a live grant")
+		}
+		if g.installGrant(replacement, 64, deadline, deadline.Add(time.Second)) != http.StatusNoContent || len(g.pending) != 4 {
+			t.Fatal("expired grant blocked new admission until sweep")
+		}
 	}
 }

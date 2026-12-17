@@ -336,11 +336,11 @@ int rocketnet_server_socket_queue_irqs_off_worker( const char * root, const char
 // Requested XDP component bytes (userspace queues, the parts sized from the
 // server's configured max_clients, and UMEM), excluding kernel bookkeeping,
 // thread stacks and allocator overhead; no privileged operations.
-uint64_t rocketnet_server_socket_memory_required( int num_queues, int max_clients );
+uint64_t rocketnet_server_socket_memory_required( int num_queues, int max_clients, bool low_bandwidth = false );
 
 // max_clients is the server's configured client count: it sizes the receive
 // view, the reply MAC table, the replay marks and the kernel replay map.
-struct rocketnet_server_socket_t * rocketnet_server_socket_create( void * context, const char * server_address, const uint8_t * packet_filter, int max_clients, int num_xdp_threads = ROCKETNET_XDP_DEFAULT_THREADS, int num_os_cpus = 1, const char * second_server_address = NULL, int * create_status = NULL );
+struct rocketnet_server_socket_t * rocketnet_server_socket_create( void * context, const char * server_address, const uint8_t * packet_filter, int max_clients, int num_xdp_threads = ROCKETNET_XDP_DEFAULT_THREADS, int num_os_cpus = 1, const char * second_server_address = NULL, int * create_status = NULL, bool low_bandwidth = false );
 
 void rocketnet_server_socket_destroy( struct rocketnet_server_socket_t * server_socket );
 

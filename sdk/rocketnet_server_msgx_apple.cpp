@@ -309,6 +309,7 @@ struct rocketnet_server_msgx_t
     int num_workers;
     int max_clients;
     bool ipv6;
+    bool low_bandwidth;
     bool stopping;
     rocketnet_address_t bind;                   // with the bound port: every client socket binds it
     uint8_t packet_filter[ROCKETNET_PACKET_FILTER_BYTES];
@@ -496,13 +497,13 @@ static int rocketnet_server_msgx_table_open( void * user, const rocketnet_addres
 {
     struct rocketnet_server_msgx_t * msgx = (struct rocketnet_server_msgx_t *) user;
 
-    const int fd = rocketnet_server_msgx_open_bound( &msgx->bind, msgx->ipv6, ROCKETNET_MSGX_CLIENT_SOCKET_BUFFER, false );
+    const int fd = rocketnet_server_msgx_open_bound( &msgx->bind, msgx->ipv6, rocketnet_server_msgx_client_buffer( msgx->low_bandwidth ), false );
     if ( fd < 0 )
     {
         return fd;
     }
 
-    rocketnet_platform_set_socket_buffer_size( fd, SO_RCVBUF, ROCKETNET_MSGX_CLIENT_SOCKET_BUFFER, "receive", false );
+    rocketnet_platform_set_socket_buffer_size( fd, SO_RCVBUF, rocketnet_server_msgx_client_buffer( msgx->low_bandwidth ), "receive", false );
 
     struct sockaddr_storage sockaddr;
     const socklen_t socklen = rocketnet_server_msgx_address_to_sockaddr( address, msgx->ipv6, &sockaddr );
@@ -1764,7 +1765,7 @@ bool rocketnet_server_msgx_test_allocate( int num_workers, int max_clients )
 #endif // #if ROCKETNET_DEV
 
 struct rocketnet_server_msgx_t * rocketnet_server_msgx_create( void * context, struct rocketnet_address_t * bind_address, int num_workers,
-                                                               int max_clients, const uint8_t * packet_filter, int * status )
+                                                               int max_clients, const uint8_t * packet_filter, int * status, bool low_bandwidth )
 {
     rocketnet_assert( bind_address );
     rocketnet_assert( packet_filter );
@@ -1805,6 +1806,7 @@ struct rocketnet_server_msgx_t * rocketnet_server_msgx_create( void * context, s
         rocketnet_create_status( status, ROCKETNET_STATUS_OUT_OF_MEMORY );
         return NULL;
     }
+    msgx->low_bandwidth = low_bandwidth;
     msgx->ipv6 = bind_address->type == ROCKETNET_ADDRESS_IPV6;
     msgx->sendmsg_x = send_fn;
     msgx->recvmsg_x = recv_fn;
@@ -1813,7 +1815,7 @@ struct rocketnet_server_msgx_t * rocketnet_server_msgx_create( void * context, s
     // the shared socket: handshakes, and every client without its own socket.
     // Its receive buffer takes a whole update's inbound at the full client
     // count, as every transport's does.
-    msgx->shared_fd = rocketnet_server_msgx_open_bound( bind_address, msgx->ipv6, ROCKETNET_SOCKET_SEND_BUFFER_SIZE, true );
+    msgx->shared_fd = rocketnet_server_msgx_open_bound( bind_address, msgx->ipv6, rocketnet_server_send_buffer_request( max_clients, low_bandwidth ), true );
     if ( msgx->shared_fd < 0 )
     {
         if ( rocketnet_platform_bind_refused( -msgx->shared_fd ) )
@@ -1829,7 +1831,7 @@ struct rocketnet_server_msgx_t * rocketnet_server_msgx_create( void * context, s
     // stock, of which about 7.1 MiB is grantable) with ENOBUFS and keeps its
     // default (about 768 KiB): the platform's halving walk takes the most it
     // grants, and the log line says what was asked and what was granted
-    const int receive_request = rocketnet_server_transport_receive_buffer_request( "msgx", max_clients );
+    const int receive_request = rocketnet_server_transport_receive_buffer_request( "msgx", max_clients, low_bandwidth );
     rocketnet_platform_set_socket_buffer_size( msgx->shared_fd, SO_RCVBUF, receive_request, "receive", false );
     int granted_receive = 0;
     socklen_t optlen = sizeof( granted_receive );

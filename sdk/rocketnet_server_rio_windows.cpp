@@ -1292,7 +1292,7 @@ static rocketnet_rio_lane_t * rocketnet_rio_lane_create( void * context, rocketn
                                                          int fail_stage
 #endif // #if ROCKETNET_DEV
                                                          ,
-                                                         int * status )
+                                                         int * status, bool low_bandwidth )
 {
     if ( !bind_address || ( bind_address->type != ROCKETNET_ADDRESS_IPV4 && bind_address->type != ROCKETNET_ADDRESS_IPV6 ) )
     {
@@ -1326,11 +1326,9 @@ static rocketnet_rio_lane_t * rocketnet_rio_lane_create( void * context, rocketn
 
     SOCKADDR_INET address;
     int address_bytes = 0;
-    // one update's inbound packets at the server's configured client count
-    // (rocketnet_server_transport_receive_buffer_request; a request, and the
-    // stack charges only what it holds)
+    // Low bandwidth changes only the socket requests. Queues keep their client-count sizing.
 
-    const int receive_buffer_bytes = rocketnet_server_transport_receive_buffer_request( "rio", max_clients );
+    const int receive_buffer_bytes = rocketnet_server_transport_receive_buffer_request( "rio", max_clients, low_bandwidth );
     int buffer_bytes = receive_buffer_bytes;
     int granted_receive_bytes = 0;
     int granted_length = sizeof( granted_receive_bytes );
@@ -1478,7 +1476,7 @@ static rocketnet_rio_lane_t * rocketnet_rio_lane_create( void * context, rocketn
         granted_receive_bytes = 0;
     }
     rocketnet_server_receive_buffer_granted( "rio", receive_buffer_bytes, granted_receive_bytes );
-    buffer_bytes = ROCKETNET_SOCKET_SEND_BUFFER_SIZE;
+    buffer_bytes = rocketnet_server_send_buffer_request( max_clients, low_bandwidth );
     if ( setsockopt( rio->socket, SOL_SOCKET, SO_SNDBUF, (const char *) &buffer_bytes, sizeof( buffer_bytes ) ) == SOCKET_ERROR )
     {
         goto failed;
@@ -3997,6 +3995,7 @@ rocketnet_server_rio_t * rocketnet_server_rio_create( void * context, rocketnet_
         return NULL;
     }
     const uint8_t * packet_filter = options ? options->packet_filter : NULL;
+    const bool low_bandwidth = options && options->low_bandwidth;
     const rocketnet_address_t asked_address = *bind_address;
     void * storage = rocketnet_malloc( context, sizeof( rocketnet_server_rio_t ) );
     if ( !storage )
@@ -4075,7 +4074,7 @@ rocketnet_server_rio_t * rocketnet_server_rio_create( void * context, rocketnet_
                                                    ( fail_stage >> 4 ) == i ? ( fail_stage & 15 ) : 0
 #endif // #if ROCKETNET_DEV
                                                    ,
-                                                   status );
+                                                   status, low_bandwidth );
         if ( !rio->lanes[i] )
         {
             // the lanes already made stop and drain before they are freed;

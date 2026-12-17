@@ -43,7 +43,7 @@ static void rocketnet_server_udp_set_socket_option( void * user, int level, int 
 }
 
 int rocketnet_server_udp_open( const char * transport, const rocketnet_address_t * bind_address, int queue_index,
-                               int max_clients, uint16_t * bound_port, int * status )
+                               int max_clients, uint16_t * bound_port, int * status, bool low_bandwidth )
 {
     rocketnet_assert( transport );
     rocketnet_assert( bind_address );
@@ -100,8 +100,8 @@ int rocketnet_server_udp_open( const char * transport, const rocketnet_address_t
     // and the kernel charges only what it holds): SO_REUSEPORT may hash any
     // share of the clients to this one socket
 
-    int send_buffer_size = ROCKETNET_SOCKET_SEND_BUFFER_SIZE;
-    int receive_buffer_size = rocketnet_server_transport_receive_buffer_request( transport, max_clients );
+    int send_buffer_size = rocketnet_server_send_buffer_request( max_clients, low_bandwidth );
+    int receive_buffer_size = rocketnet_server_transport_receive_buffer_request( transport, max_clients, low_bandwidth );
 
     if ( setsockopt( fd, SOL_SOCKET, SO_SNDBUF, &send_buffer_size, sizeof( int ) ) != 0 )
     {

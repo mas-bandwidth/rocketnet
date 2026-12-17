@@ -115,19 +115,21 @@ REGISTER_UNIT_TEST( test_iocp_memory_plan_counts_workers_and_send_threads );
 #include "../sdk/rocketnet_driver.h"
 
 extern const rocketnet_transport_backend_t rocketnet_iocp_transport;
-extern void rocketnet_server_iocp_set_create_for_test( rocketnet_server_iocp_t * ( *function )(void *, rocketnet_address_t *, int, int, int, int, int, int *) );
+extern void rocketnet_server_iocp_set_create_for_test( decltype( &rocketnet_server_iocp_create_threads ) function );
 
 static int iocp_create_seen_workers = -1;
 static int iocp_create_seen_send_threads = -1;
 static int iocp_create_seen_max_clients = -1;
+static bool iocp_create_seen_low_bandwidth = false;
 static int iocp_create_calls = 0;
 
-static rocketnet_server_iocp_t * iocp_create_recorder( void *, rocketnet_address_t *, int num_workers, int num_send_threads, int max_clients, int, int, int * )
+static rocketnet_server_iocp_t * iocp_create_recorder( void *, rocketnet_address_t *, int num_workers, int num_send_threads, int max_clients, int, int, int *, bool low_bandwidth )
 {
     iocp_create_calls++;
     iocp_create_seen_workers = num_workers;
     iocp_create_seen_send_threads = num_send_threads;
     iocp_create_seen_max_clients = max_clients;
+    iocp_create_seen_low_bandwidth = low_bandwidth;
     return NULL;
 }
 
@@ -174,12 +176,14 @@ static void test_iocp_server_creates_the_workers_asked()
     {
         transport.num_iocp_completion_workers = cases[i].asked;
         transport.num_iocp_send_threads = cases[i].send_threads;
+        transport.low_bandwidth = i % 2;
         iocp_create_seen_workers = -1;
         rocketnet_unit_check( rocketnet_iocp_transport.server->create( NULL, &config, cases[i].bind ) == NULL );
         rocketnet_unit_check( iocp_create_calls == i + 1 );
         rocketnet_unit_check( iocp_create_seen_workers == cases[i].workers );
         rocketnet_unit_check( iocp_create_seen_send_threads == cases[i].send_threads );
         rocketnet_unit_check( iocp_create_seen_max_clients == transport.max_clients );
+        rocketnet_unit_check( iocp_create_seen_low_bandwidth == ( transport.low_bandwidth != 0 ) );
     }
 
     // past the transport's workers is refused before any socket is made

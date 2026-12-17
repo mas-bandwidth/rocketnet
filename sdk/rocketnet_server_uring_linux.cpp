@@ -800,23 +800,29 @@ static void rocketnet_server_uring_worker_thread( struct rocketnet_platform_thre
 
 // a queue's receive config: the transport's geometry for max_clients
 
+// Preserve full GRO datagrams. Sparse sockets need fewer simultaneous buffers.
+static int rn_uring_buffers( bool sparse )
+{
+    return sparse ? 256 : ROCKETNET_URING_RECV_BUFFERS;
+}
+
 static void rocketnet_server_uring_receive_config( struct rocketnet_uring_receive_queue_config_t * config, int queue_index, int fd, int max_clients, bool ipv6, bool gro,
-                                                   bool socket_drops, const uint8_t * packet_filter )
+                                                   bool socket_drops, const uint8_t * packet_filter, bool sparse )
 {
     memset( config, 0, sizeof( *config ) );
     config->queue_index = queue_index;
     config->fd = fd;
     config->bgid = queue_index;
-    config->buffers = ROCKETNET_URING_RECV_BUFFERS;
+    config->buffers = rn_uring_buffers( sparse );
     config->buffer_bytes = ROCKETNET_URING_RECV_BUFFER_BYTES;
-    config->slots = rocketnet_server_uring_bank_packets( max_clients );
+    config->slots = rocketnet_server_uring_bank_packets( max_clients, sparse );
     config->ipv6 = ipv6;
     config->gro = gro;
     config->socket_drops = socket_drops;
     config->packet_filter = packet_filter;
 }
 
-uint64_t rocketnet_server_uring_allocation_bytes( int queues, int max_clients )
+uint64_t rocketnet_server_uring_allocation_bytes( int queues, int max_clients, bool sparse )
 {
     if ( queues < 1 || queues > ROCKETNET_URING_MAX_QUEUES || max_clients < 1 || max_clients > ROCKETNET_MAX_CLIENTS )
     {
@@ -824,11 +830,11 @@ uint64_t rocketnet_server_uring_allocation_bytes( int queues, int max_clients )
     }
 
     struct rocketnet_uring_receive_queue_config_t config;
-    rocketnet_server_uring_receive_config( &config, 0, -1, max_clients, true, true, true, NULL );
+    rocketnet_server_uring_receive_config( &config, 0, -1, max_clients, true, true, true, NULL, sparse );
     const uint64_t receive = rocketnet_uring_receive_queue_allocation_bytes( &config );
-    const uint64_t banks = rocketnet_uring_send_queues_allocation_bytes( queues, rocketnet_server_uring_send_slots( max_clients, queues ) );
-    const uint64_t send = rocketnet_uring_queue_send_allocation_bytes( queues, rocketnet_server_uring_send_slots( max_clients, queues ) );
-    const uint64_t view = rocketnet_server_process_packets_allocation_bytes( rocketnet_server_uring_bank_packets( max_clients ) );
+    const uint64_t banks = rocketnet_uring_send_queues_allocation_bytes( queues, rocketnet_server_uring_send_slots( max_clients, queues, sparse ) );
+    const uint64_t send = rocketnet_uring_queue_send_allocation_bytes( queues, rocketnet_server_uring_send_slots( max_clients, queues, sparse ) );
+    const uint64_t view = rocketnet_server_process_packets_allocation_bytes( rocketnet_server_uring_bank_packets( max_clients, sparse ) );
     if ( !receive || !banks || !send || !view )
     {
         return 0;
@@ -858,13 +864,13 @@ int rocketnet_server_uring_send_queue_size( const struct rocketnet_server_uring_
 // pages, and an upper bound of the queue's submission and completion ring
 // mappings (rocketnet_server_uring_ring_mapped_bound)
 
-uint64_t rocketnet_server_uring_mapped_bytes( int queues )
+uint64_t rocketnet_server_uring_mapped_bytes( int queues, bool sparse )
 {
     if ( queues < 1 || queues > ROCKETNET_URING_MAX_QUEUES )
     {
         return 0;
     }
-    return (uint64_t) queues * ( rocketnet_uring_receive_queue_mapped_bytes( ROCKETNET_URING_RECV_BUFFERS ) + rocketnet_server_uring_ring_mapped_bound( ROCKETNET_URING_ENTRIES ) );
+    return (uint64_t) queues * ( rocketnet_uring_receive_queue_mapped_bytes( rn_uring_buffers( sparse ) ) + rocketnet_server_uring_ring_mapped_bound( ROCKETNET_URING_ENTRIES ) );
 }
 
 // ---------------------------------------------------------------------------
@@ -1031,7 +1037,7 @@ struct rocketnet_server_uring_t * rocketnet_server_uring_create_flags( void * co
 }
 
 struct rocketnet_server_uring_t * rocketnet_server_uring_create_pinned( void * context, struct rocketnet_address_t * bind_address, int num_queues, int max_clients, int flags, int num_os_cpus,
-                                                                        int * status, const uint8_t * packet_filter )
+                                                                        int * status, const uint8_t * packet_filter, bool sparse )
 {
     rocketnet_assert( bind_address );
     rocketnet_assert( bind_address->type == ROCKETNET_ADDRESS_IPV4 || bind_address->type == ROCKETNET_ADDRESS_IPV6 );
@@ -1092,8 +1098,8 @@ struct rocketnet_server_uring_t * rocketnet_server_uring_create_pinned( void * c
     uring->reserve_cpu_0 = ( flags & ROCKETNET_SERVER_URING_CPU_0_NOT_RESERVED ) == 0;
     uring->ipv6 = bind_address->type == ROCKETNET_ADDRESS_IPV6;
     uring->max_clients = max_clients;
-    uring->bank_size = rocketnet_server_uring_bank_packets( max_clients );
-    uring->send_slots = rocketnet_server_uring_send_slots( max_clients, num_queues );
+    uring->bank_size = rocketnet_server_uring_bank_packets( max_clients, sparse );
+    uring->send_slots = rocketnet_server_uring_send_slots( max_clients, num_queues, sparse );
 
     // the send modules refuse only arguments outside their ranges (the queue
     // count is checked above against ROCKETNET_URING_MAX_QUEUES, which
@@ -1127,7 +1133,7 @@ struct rocketnet_server_uring_t * rocketnet_server_uring_create_pinned( void * c
 
     for ( int i = 0; i < num_queues; i++ )
     {
-        uring->queues[i].fd = rocketnet_server_udp_open( "io_uring", bind_address, i, max_clients, &bound_port, status );
+        uring->queues[i].fd = rocketnet_server_udp_open( "io_uring", bind_address, i, max_clients, &bound_port, status, sparse );
         if ( uring->queues[i].fd < 0 )
         {
             rocketnet_server_uring_free( uring );
@@ -1144,8 +1150,8 @@ struct rocketnet_server_uring_t * rocketnet_server_uring_create_pinned( void * c
     // (rocketnet_socket_buffer_log). a short grant is a fact about the host,
     // not an error
 
-    const int send_buffer_size = ROCKETNET_SOCKET_SEND_BUFFER_SIZE;
-    const int receive_buffer_size = rocketnet_server_transport_receive_buffer_request( "io_uring", max_clients );
+    const int send_buffer_size = rocketnet_server_send_buffer_request( max_clients, sparse );
+    const int receive_buffer_size = rocketnet_server_transport_receive_buffer_request( "io_uring", max_clients, sparse );
 
     for ( int i = 0; i < num_queues; i++ )
     {
@@ -1228,7 +1234,7 @@ struct rocketnet_server_uring_t * rocketnet_server_uring_create_pinned( void * c
         }
 
         struct rocketnet_uring_receive_queue_config_t receive_config;
-        rocketnet_server_uring_receive_config( &receive_config, i, queue->fd, max_clients, uring->ipv6, gro, socket_drops, packet_filter );
+        rocketnet_server_uring_receive_config( &receive_config, i, queue->fd, max_clients, uring->ipv6, gro, socket_drops, packet_filter, sparse );
         receive_config.setup_retries = &setup_retries;
         bool receive_out_of_memory = false;
         queue->receive = rocketnet_uring_receive_queue_create( context, &queue->ring, &receive_config, &receive_out_of_memory );
@@ -1304,7 +1310,7 @@ struct rocketnet_server_uring_t * rocketnet_server_uring_create_pinned( void * c
 
     rocketnet_info( "io_uring transport: %d queue reuseport group on port %d, a worker and a %d entry ring per queue, %d receive buffers of %d bytes per queue, "
                     "%d receive slots and %d send slots per queue, UDP_SEGMENT %s, UDP_GRO %s, socket drop counts on %d of %d sockets, prefilter %s",
-                    num_queues, bound_port, ROCKETNET_URING_ENTRIES, ROCKETNET_URING_RECV_BUFFERS, ROCKETNET_URING_RECV_BUFFER_BYTES, uring->bank_size,
+                    num_queues, bound_port, ROCKETNET_URING_ENTRIES, rn_uring_buffers( sparse ), ROCKETNET_URING_RECV_BUFFER_BYTES, uring->bank_size,
                     uring->send_slots, segment ? "yes" : "no (one SENDMSG per packet)", gro ? "yes" : "no (one datagram per receive buffer)",
                     socket_drop_queues, num_queues, packet_filter ? "in the workers" : "off (raw datagrams)" );
 
@@ -1874,7 +1880,7 @@ bool rocketnet_server_uring_available()
     return false;
 }
 
-uint64_t rocketnet_server_uring_allocation_bytes( int queues, int max_clients )
+uint64_t rocketnet_server_uring_allocation_bytes( int queues, int max_clients, bool )
 {
     (void) queues;
     (void) max_clients;
@@ -1891,7 +1897,7 @@ int rocketnet_server_uring_send_queue_size( const struct rocketnet_server_uring_
     return 0;
 }
 
-uint64_t rocketnet_server_uring_mapped_bytes( int queues )
+uint64_t rocketnet_server_uring_mapped_bytes( int queues, bool )
 {
     (void) queues;
     return 0;
@@ -1918,7 +1924,7 @@ struct rocketnet_server_uring_t * rocketnet_server_uring_create_flags( void * co
 }
 
 struct rocketnet_server_uring_t * rocketnet_server_uring_create_pinned( void * context, struct rocketnet_address_t * bind_address, int num_queues, int max_clients, int flags, int num_os_cpus,
-                                                                        int * status, const uint8_t * packet_filter )
+                                                                        int * status, const uint8_t * packet_filter, bool )
 {
     (void) num_os_cpus;
     return rocketnet_server_uring_create_flags( context, bind_address, num_queues, max_clients, flags, status, packet_filter );

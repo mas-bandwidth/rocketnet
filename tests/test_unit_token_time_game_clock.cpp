@@ -171,7 +171,8 @@ static void test_token_time_game_clock_admits_a_fixed_token()
     const uint64_t expire = create + TOKEN_LIFETIME;
 
     check( ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_1_ORIGINAL == offsetof( struct rocketnet_client_transport_config_t, time_callback ) + sizeof( void * ) );
-    check( ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_3 == sizeof( struct rocketnet_client_transport_config_t ) );
+    check( ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_3 == offsetof( struct rocketnet_client_transport_config_t, low_bandwidth ) );
+    check( ROCKETNET_CLIENT_TRANSPORT_CONFIG_BYTES_4 == sizeof( struct rocketnet_client_transport_config_t ) );
     {
         static const size_t known[] = { ROCKETNET_CLIENT_TRANSPORT_CONFIG_KNOWN_BYTES };
         struct rocketnet_client_transport_config_t defaults, old_caller, read;

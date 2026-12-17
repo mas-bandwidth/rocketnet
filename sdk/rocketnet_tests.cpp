@@ -14041,6 +14041,67 @@ void rocketnet_test_handshake_deadline_is_configured()
     rocketnet_check( rocketnet_config_validate( "server", &config, fields, num_fields ) );
 }
 
+static void rocketnet_test_low_bandwidth_buffers()
+{
+    rocketnet_check( rocketnet_server_receive_buffer_request( 20000 ) == 500000000 );
+    rocketnet_check( rocketnet_server_receive_buffer_request( 20000, true ) == 60000000 );
+    rocketnet_check( rocketnet_server_receive_buffer_request( INT_MAX, true ) == INT_MAX );
+    rocketnet_check( rocketnet_server_receive_buffer_request( 1, true ) == 65536 );
+    rocketnet_check( rocketnet_server_send_buffer_request( 1, true ) == 65536 );
+    rocketnet_check( rocketnet_server_send_buffer_request( 20000, true ) == 262144 );
+    rocketnet_check( rocketnet_server_transport_receive_buffer_request( "xdp", 20000, true ) == 0 );
+    rocketnet_check( rocketnet_server_transport_receive_buffer_request( "custom", 20000, true ) == 0 );
+
+    rocketnet_message_config_t message;
+    rocketnet_client_transport_config_t client_transport;
+    rocketnet_client_config_t client;
+    uint32_t kbps = 0;
+    rocketnet_check( rocketnet_client_default_config( &client ) == ROCKETNET_STATUS_OK );
+    rocketnet_client_transport_io_config_t io = {};
+    io.transport = &client_transport;
+    rocketnet_check( rocketnet_client_config_resolve( &client, false, &client_transport, &message, &kbps ) );
+    rocketnet_check( rocketnet_client_socket_send_buffer( &io ) == ROCKETNET_SOCKET_SEND_BUFFER_SIZE );
+    rocketnet_check( rocketnet_client_socket_receive_buffer( &io ) == ROCKETNET_SOCKET_RECEIVE_BUFFER_SIZE );
+    client.low_bandwidth = 1;
+    rocketnet_check( rocketnet_client_config_resolve( &client, false, &client_transport, &message, &kbps ) );
+    rocketnet_check( rocketnet_client_socket_send_buffer( &io ) == 65536 );
+    rocketnet_check( rocketnet_client_socket_receive_buffer( &io ) == 65536 );
+
+    rocketnet_server_config_t server;
+    rocketnet_test_server_dev_keys_config( &server );
+    server.low_bandwidth = 1;
+    rocketnet_server_transport_config_t config;
+    rocketnet_check( rocketnet_server_config_resolve( &server, false, &config, &message, &kbps ) );
+    rocketnet_check( config.low_bandwidth == 1 );
+    const char * transports[] = { "portable", "msgx", "gso", "io_uring", "iocp", "rio", "xdp" };
+    for ( const char * transport : transports )
+    {
+        const bool xdp = strcmp( transport, "xdp" ) == 0;
+        rocketnet_check( rocketnet_server_transport_receive_buffer_request( transport, 20000, true ) == ( xdp ? 0 : 60000000 ) );
+        rocketnet_host_memory_estimate_t regular, low;
+        config.low_bandwidth = 0;
+        if ( !rocketnet_server_transport_host_memory_estimate( &config, transport, &regular ) )
+        {
+            continue;
+        }
+        config.low_bandwidth = 1;
+        rocketnet_check( rocketnet_server_transport_host_memory_estimate( &config, transport, &low ) );
+        rocketnet_check( low.total_bytes < regular.total_bytes );
+        rocketnet_check( low.sockets == regular.sockets );
+        if ( xdp )
+        {
+            rocketnet_check( low.umem_bytes * 4 == regular.umem_bytes );
+            rocketnet_check( low.xdp_ring_bytes * 4 == regular.xdp_ring_bytes );
+            rocketnet_check( low.allocator_bytes < regular.allocator_bytes );
+        }
+        else
+        {
+            rocketnet_check( low.socket_send_buffer_bytes < regular.socket_send_buffer_bytes );
+            rocketnet_check( low.socket_receive_buffer_bytes < regular.socket_receive_buffer_bytes );
+        }
+    }
+}
+
 static void rocketnet_test_low_bandwidth_timing()
 {
     rn_window_ack_t ack = {};
@@ -16710,6 +16771,7 @@ static const struct rocketnet_unit_test_t rocketnet_unit_tests[] = {
     { "test_config_bytes_exact", rocketnet_test_config_bytes_exact },
 #endif // #if ROCKETNET_DEV
     { "test_handshake_deadline_is_configured", rocketnet_test_handshake_deadline_is_configured },
+    { "test_low_bandwidth_buffers", rocketnet_test_low_bandwidth_buffers },
     { "test_low_bandwidth_timing", rocketnet_test_low_bandwidth_timing },
     { "test_config_validation", rocketnet_test_config_validation },
     { "test_transport_order_parse", rocketnet_test_transport_order_parse },

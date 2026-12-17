@@ -144,6 +144,7 @@ struct rocketnet_server_rio_options_t
 {
     int lanes;
     const uint8_t * packet_filter;
+    bool low_bandwidth = false;
 };
 
 // bind_address is updated with the actual port. IPv6 binds are dual stack
