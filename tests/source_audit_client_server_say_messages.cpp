@@ -201,10 +201,14 @@ static const allowlist_row_t allowlist[] = {
 
     // PACKET FILTER AND ACK TRACKING: per-datagram transport state.
     { F_H, "packets_in_flight", "PACKET FILTER AND ACK TRACKING" },
+    { F_H, "Compact acknowledgments and a 64-packet window", "PACKET FILTER AND ACK TRACKING" },
+    { F_O, "message->packets_in_flight", "PACKET FILTER AND ACK TRACKING" },
+    { F_S, "Ordered delivery may spread a burst over several packets", "FRAGMENT PACKING" },
     { F_API, "packets_in_flight", "PACKET FILTER AND ACK TRACKING" },
 
     // PACKET BUILD CAP: how many packets the message layer builds per update.
     { F_H, "packets_per_update", "PACKET BUILD CAP" },
+    { F_O, "message->packets_per_update", "PACKET BUILD CAP" },
     { F_API, "packets_per_update", "PACKET BUILD CAP" },
 
     // LINK CALLBACK TO THE TRANSPORT: hands a frame to the transport.
