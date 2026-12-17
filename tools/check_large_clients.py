@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build the 262144-slot SDK and check its limits without allocating a full server."""
 
+import argparse
 from pathlib import Path
 import subprocess
 import tempfile
@@ -19,10 +20,15 @@ CASES = (
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=ROOT)
+    root = parser.parse_args().root
+    if not (root / "CMakeLists.txt").is_file():
+        parser.error(f"no CMakeLists.txt in {root}")
     with tempfile.TemporaryDirectory(prefix="rocketnet-large-") as tmp:
         build = Path(tmp)
         configure = [
-            "cmake", "-S", str(ROOT), "-B", tmp, "-DCMAKE_BUILD_TYPE=Debug",
+            "cmake", "-S", str(root), "-B", tmp, "-DCMAKE_BUILD_TYPE=Debug",
             f"-DCMAKE_RUNTIME_OUTPUT_DIRECTORY={tmp}", f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={tmp}",
             "-DROCKETNET_BUILD_EXAMPLES=OFF", "-DROCKETNET_BUILD_TOOLS=OFF",
             "-DROCKETNET_XDP=OFF",

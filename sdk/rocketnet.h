@@ -136,7 +136,11 @@
 // The bounds are the transports' fixed geometry: below 512 a server's
 // per-update receive budget is smaller than its largest send ring allows,
 // and only low-bandwidth servers may exceed the regular queue geometry.
+
+/// Maximum client count for a server using regular bandwidth.
 #define ROCKETNET_REGULAR_MAX_CLIENTS 32768
+
+/// Maximum client count in a low bandwidth build on transports supporting the larger layout.
 #define ROCKETNET_LOW_BANDWIDTH_MAX_CLIENTS 262144
 
 #if ROCKETNET_MAX_CLIENTS < 512 || ROCKETNET_MAX_CLIENTS > ROCKETNET_LOW_BANDWIDTH_MAX_CLIENTS
@@ -1948,7 +1952,9 @@ struct rocketnet_client_config_t
     /// or ROCKETNET_LOW_BANDWIDTH_COMPACT (2) for compact acknowledgments.
     /// Select the same mode at both ends.
     int low_bandwidth;
-    int low_bandwidth_padding; // previous revision's trailing padding, leave zero
+
+    /// Reserved for compatibility with the previous layout. Leave zero.
+    int low_bandwidth_padding;
 
     /// ROCKETNET_CLIENT_LOW_BANDWIDTH_OUTSTANDING_EVENTS sets the local
     /// send slots per connection. Default 32, range 1..64. A slot stays occupied
@@ -2440,7 +2446,9 @@ struct rocketnet_server_config_t
     /// or ROCKETNET_LOW_BANDWIDTH_COMPACT (2) for compact acknowledgments.
     /// Select the same mode at both ends.
     int low_bandwidth;
-    int low_bandwidth_padding; // previous revision's trailing padding, leave zero
+
+    /// Reserved for compatibility with the previous layout. Leave zero.
+    int low_bandwidth_padding;
 
     /// ROCKETNET_SERVER_LOW_BANDWIDTH_OUTSTANDING_EVENTS sets the local
     /// send slots per connection. Default 32, range 1..64. A slot stays occupied

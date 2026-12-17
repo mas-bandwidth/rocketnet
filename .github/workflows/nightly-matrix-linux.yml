@@ -640,6 +640,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: cmake --build build --target test_xdp_packet_blaster
 
+      - name: Low-bandwidth client limit (MAX_CLIENTS=262144)
+        if: ${{ !cancelled() }}
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 8
+        run: python3 tools/check_large_clients.py
+
       - if: always()
         uses: ./.github/actions/ccache-stats
 

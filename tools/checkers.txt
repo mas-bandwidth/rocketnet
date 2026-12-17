@@ -37,6 +37,7 @@ tools/check_hardening.py	python3 tools/test_check_hardening.py	python3 tools/che
 tools/check_header_exports.py	python3 tools/test_check_header_exports.py -v	python3 tools/check_header_exports.py --header {emptyfile} --exports {emptyfile}	ci.yml	lint	Self-tests of the registered checkers
 tools/check_header_guards.py	python3 tools/check_header_guards.py --self-test -v	python3 tools/check_header_guards.py --root {empty}	ci.yml	lint-models	Test the header-guard checker's verdicts
 tools/check_instructions.py	python3 tools/test_check_instructions.py	python3 tools/check_instructions.py --bin {emptyfile}	ci.yml	instruction-gate	Test the instruction-count checker
+tools/check_large_clients.py	python3 tools/check_large_clients.py	python3 tools/check_large_clients.py --root {empty}	nightly-matrix-linux.yml	singles	Low-bandwidth client limit (MAX_CLIENTS=262144)
 tools/check_lsan_supp.py	python3 tools/check_lsan_supp.py --self-test	python3 tools/check_lsan_supp.py --root {empty}	ci.yml	lint	Every LeakSanitizer suppression names a live function
 tools/check_make_jobs.py	python3 tools/check_make_jobs.py --self-test	cd {empty} && python3 "$OLDPWD/tools/check_make_jobs.py"	ci.yml	lint-tools	Every parallel build names its job count
 tools/check_memlock.sh	bash tools/test_check_memlock.sh	bash tools/check_memlock.sh --root {empty}	ci.yml	lint	Self-tests of the registered checkers
