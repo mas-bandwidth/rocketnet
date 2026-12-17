@@ -251,7 +251,10 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // of the client's token storage landing one line higher than on Linux, as on
 // macOS: actual=15398956 (test matrix, windows Release unit, MSVC).
 #define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1576865311 )
-#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14350444 )
+// Low-bandwidth configuration and ACK state add 128 bytes to the normal
+// client on MSVC, as on macOS. Measured 15399084 including the caller's
+// 1 MiB slack (Windows x64 Release, DEV=ON, CI job 154452222339).
+#define LIGHT_CLIENT_MAX_BYTES ( (size_t) 14350508 )
 #elif defined( __APPLE__ )
 // macOS arm64 (studio), clang, Release.
 // The figures are the planned peak: the probe's actual= lines (server
