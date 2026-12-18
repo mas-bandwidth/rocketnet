@@ -1530,6 +1530,8 @@ static int rocketnet_server_process_probe( struct rocketnet_server_protocol_t * 
 
     mapping->control->last_receive_time = current_time;
 
+    bool confirmed = false;
+
     if ( kind == ROCKETNET_PROBE_KIND_CONFIRM )
     {
         if ( !rocketnet_server_packet_bytes_allowed( server, from, size_field ) )
@@ -1545,7 +1547,7 @@ static int rocketnet_server_process_probe( struct rocketnet_server_protocol_t * 
                              rocketnet_server_protocol_mapping_packet_bytes( mapping ), size_field );
 
             mapping->packet_bytes = size_field;
-            counters[ROCKETNET_COUNTER_CONNECTION_PROBE_CONFIRMED]++;
+            confirmed = true;
         }
     }
 
@@ -1568,7 +1570,7 @@ static int rocketnet_server_process_probe( struct rocketnet_server_protocol_t * 
 
     *response_bytes = reply_bytes;
 
-    counters[ROCKETNET_COUNTER_CONNECTION_PROBE_ANSWERED]++;
+    counters[confirmed ? ROCKETNET_COUNTER_CONNECTION_PROBE_CONFIRMED : ROCKETNET_COUNTER_CONNECTION_PROBE_ANSWERED]++;
 
     return ROCKETNET_SERVER_PROCESS_SEND_PROBE;
 }
