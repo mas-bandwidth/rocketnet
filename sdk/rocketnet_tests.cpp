@@ -10705,6 +10705,49 @@ void rocketnet_test_ack_endpoint_processing()
     rocketnet_free( NULL, endpoint );
 }
 
+void rocketnet_test_ack_reconcile_u64max()
+{
+    // rn_ack_reconcile must terminate without uint64_t wrap when
+    // highest_sequence == UINT64_MAX, both on the first reconcile and on a
+    // subsequent call when sent_bits_checked == UINT64_MAX.
+
+    struct rocketnet_ack_endpoint_t * endpoint = (struct rocketnet_ack_endpoint_t *)
+        rocketnet_malloc( NULL, sizeof( struct rocketnet_ack_endpoint_t ) + sizeof( rn_sparse_history_t ) );
+    rocketnet_check( endpoint );
+    rocketnet_ack_endpoint_reset( endpoint, endpoint + 1, true );
+
+    const uint64_t packet_id = 42;
+    rocketnet_ack_endpoint_record_sent( endpoint, UINT64_MAX, 64, packet_id, 1, ROCKETNET_TIME_SECONDS( 1 ) );
+
+    struct rocketnet_ack_block_t block;
+    memset( &block, 0, sizeof( block ) );
+    block.largest = UINT64_MAX;
+    block.first_range_length = 1;
+
+    uint64_t acked[8];
+    int acked_count = 0;
+    uint64_t unknown = 0;
+    uint64_t batch_full = 0;
+
+    // First call: highest_sequence == UINT64_MAX, sent_bits_checked == 0.
+    rocketnet_check( rocketnet_ack_endpoint_process_block( endpoint, &block, ROCKETNET_TIME_SECONDS( 2 ), acked, 8, &acked_count, &unknown, &batch_full ) == 1 );
+    rocketnet_check( acked_count == 1 );
+    rocketnet_check( acked[0] == packet_id );
+    rocketnet_check( unknown == 0 );
+    rocketnet_check( batch_full == 0 );
+    rocketnet_check( endpoint->sent_bits_checked == UINT64_MAX );
+
+    // Second call (bypassing memo via process_block_full): sent_bits_checked == UINT64_MAX.
+    acked_count = 0;
+    rocketnet_check( rocketnet_ack_endpoint_process_block_full( endpoint, &block, ROCKETNET_TIME_SECONDS( 3 ), acked, 8, &acked_count, &unknown, &batch_full ) == 0 );
+    rocketnet_check( acked_count == 0 );
+    rocketnet_check( unknown == 0 );
+    rocketnet_check( batch_full == 0 );
+    rocketnet_check( endpoint->sent_bits_checked == UINT64_MAX );
+
+    rocketnet_free( NULL, endpoint );
+}
+
 // establishes a connected client against the protocol-level test server
 
 static void rocketnet_test_ack_connect( struct rocketnet_test_server_t * test,
@@ -16814,6 +16857,7 @@ static const struct rocketnet_unit_test_t rocketnet_unit_tests[] = {
     { "test_ack_endpoint_processing", rocketnet_test_ack_endpoint_processing },
     { "test_ack_apply_skips_acked_range", rocketnet_test_ack_apply_skips_acked_range },
     { "test_ack_apply_counts_unknown_in_acked_run", rocketnet_test_ack_apply_counts_unknown_in_acked_run },
+    { "test_ack_reconcile_u64max", rocketnet_test_ack_reconcile_u64max },
     { "test_ack_debt", rocketnet_test_ack_debt },
     { "test_client_standalone_ack_stamps_send_clock", rocketnet_test_client_standalone_ack_stamps_send_clock },
     { "test_ack_non_elicitation", rocketnet_test_ack_non_elicitation },

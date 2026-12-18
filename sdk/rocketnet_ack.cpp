@@ -2199,6 +2199,11 @@ static void rn_ack_reconcile( struct rocketnet_ack_endpoint_t * endpoint )
     // slot's bits. One check per sent sequence, amortized across blocks, so
     // the bitmaps stay equal to the ring (BitsMatchRing).
 
+    if ( endpoint->sent_bits_checked >= endpoint->highest_sequence )
+    {
+        return;
+    }
+
     {
         uint64_t reconcile_low = 1;
 
@@ -2213,7 +2218,7 @@ static void rn_ack_reconcile( struct rocketnet_ack_endpoint_t * endpoint )
             x = reconcile_low;
         }
 
-        for ( ; x <= endpoint->highest_sequence; x++ )
+        for ( ;; )
         {
             struct rocketnet_sent_packet_record_t * record = &endpoint->sent[x % endpoint->sent_depth];
             if ( !rocketnet_ack_bit( endpoint->sent_written, x % endpoint->sent_depth ) || record->sequence != x )
@@ -2222,6 +2227,11 @@ static void rn_ack_reconcile( struct rocketnet_ack_endpoint_t * endpoint )
                 endpoint->sent_held[slot >> 6] &= ~( 1ull << ( slot & 63 ) );
                 endpoint->sent_unacked[slot >> 6] &= ~( 1ull << ( slot & 63 ) );
             }
+            if ( x == endpoint->highest_sequence )
+            {
+                break;
+            }
+            x++;
         }
 
         endpoint->sent_bits_checked = endpoint->highest_sequence;
