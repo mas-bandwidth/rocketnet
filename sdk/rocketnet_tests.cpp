@@ -17247,9 +17247,9 @@ void rocketnet_test_client_probe_counters_conserved()
     rocketnet_check( rocketnet_test_pump( &test, &client, -1, ROCKETNET_TIME_SECONDS( 5 ) ) == ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECTED );
     rocketnet_check( client.probing == 1 && client.num_probe_candidates > 1 );
 
-    uint8_t small[ROCKETNET_CONNECTION_PROBE_MAX_WIRE_BYTES];
+    uint8_t small_probe[ROCKETNET_CONNECTION_PROBE_MAX_WIRE_BYTES];
     int small_bytes = 0;
-    uint8_t large[ROCKETNET_CONNECTION_PROBE_MAX_WIRE_BYTES];
+    uint8_t large_probe[ROCKETNET_CONNECTION_PROBE_MAX_WIRE_BYTES];
     int large_bytes = 0;
     uint8_t response[ROCKETNET_RECEIVE_CEILING];
     int response_bytes = 0;
@@ -17266,12 +17266,12 @@ void rocketnet_test_client_probe_counters_conserved()
     for ( int strike = 0; strike < ROCKETNET_LINK_MTU_PROBE_STRIKES; strike++ )
     {
         rocketnet_server_protocol_update( &test.server, now );
-        rocketnet_client_protocol_probe_update( &client, now, small, &small_bytes, large, &large_bytes );
+        rocketnet_client_protocol_probe_update( &client, now, small_probe, &small_bytes, large_probe, &large_bytes );
         rocketnet_check( small_bytes == ROCKETNET_CONNECTION_PROBE_SMALL_WIRE_BYTES );
         rocketnet_check( large_bytes > small_bytes );
 
         response_bytes = 0;
-        int action = rocketnet_server_protocol_process_packet( &test.server, &test.client_address, small, small_bytes,
+        int action = rocketnet_server_protocol_process_packet( &test.server, &test.client_address, small_probe, small_bytes,
                                                                ROCKETNET_TEST_CREATE_TS, now,
                                                                response, &response_bytes,
                                                                payload, &payload_bytes, &payload_client_index );
@@ -17288,12 +17288,12 @@ void rocketnet_test_client_probe_counters_conserved()
     // 2. P0-kept large probe reply: the walk is now at P0 (num_probe_candidates - 1).
 
     rocketnet_server_protocol_update( &test.server, now );
-    rocketnet_client_protocol_probe_update( &client, now, small, &small_bytes, large, &large_bytes );
+    rocketnet_client_protocol_probe_update( &client, now, small_probe, &small_bytes, large_probe, &large_bytes );
     rocketnet_check( client.probe_index == client.num_probe_candidates - 1 );
     rocketnet_check( large_bytes == rocketnet_client_protocol_packet_bytes( &client ) );
 
     response_bytes = 0;
-    int action = rocketnet_server_protocol_process_packet( &test.server, &test.client_address, large, large_bytes,
+    int action = rocketnet_server_protocol_process_packet( &test.server, &test.client_address, large_probe, large_bytes,
                                                            ROCKETNET_TEST_CREATE_TS, now,
                                                            response, &response_bytes,
                                                            payload, &payload_bytes, &payload_client_index );
@@ -17329,11 +17329,11 @@ void rocketnet_test_client_probe_counters_conserved()
 
     now = client.probe_next_time;
     rocketnet_server_protocol_update( &test.server, now );
-    rocketnet_client_protocol_probe_update( &client, now, small, &small_bytes, large, &large_bytes );
+    rocketnet_client_protocol_probe_update( &client, now, small_probe, &small_bytes, large_probe, &large_bytes );
     rocketnet_check( large_bytes > rocketnet_client_protocol_packet_bytes( &client ) );
 
     response_bytes = 0;
-    action = rocketnet_server_protocol_process_packet( &test.server, &test.client_address, large, large_bytes,
+    action = rocketnet_server_protocol_process_packet( &test.server, &test.client_address, large_probe, large_bytes,
                                                        ROCKETNET_TEST_CREATE_TS, now,
                                                        response, &response_bytes,
                                                        payload, &payload_bytes, &payload_client_index );
