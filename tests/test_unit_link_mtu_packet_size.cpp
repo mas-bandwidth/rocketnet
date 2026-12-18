@@ -800,6 +800,8 @@ static void reuse_ruled_out_then_full( bool new_client )
     const uint64_t ruled = rocketnet_counter_value( counters, ROCKETNET_COUNTER_CLIENT_PROBE_RULED_OUT );
     const uint64_t accepted = rocketnet_counter_value( counters, ROCKETNET_COUNTER_CLIENT_PROBE_ACCEPTED );
     const uint64_t received = rocketnet_counter_value( counters, ROCKETNET_COUNTER_CLIENT_PROBE_RECEIVED );
+    const rocketnet_counters_t * server_counters = rocketnet_server_transport_counters( rocketnet_message_server_transport( rocketnet_server_message_server( world.server ) ) );
+    const uint64_t confirmed = rocketnet_counter_value( server_counters, ROCKETNET_COUNTER_CONNECTION_PROBE_CONFIRMED );
     check( rocketnet_client_max_packet_bytes( client ) == 548 );
     check( rocketnet_server_client_max_packet_bytes( world.server, 0 ) == 548 );
     const double reused = reuse_climb( world, client, ROCKETNET_MAX_PACKET_BYTES, any );
@@ -816,6 +818,8 @@ static void reuse_ruled_out_then_full( bool new_client )
     check( rocketnet_counter_value( counters, ROCKETNET_COUNTER_CLIENT_PROBE_ACCEPTED ) - accepted ==
            rocketnet_counter_value( counters, ROCKETNET_COUNTER_CLIENT_PROBE_RECEIVED ) - received );
     check( rocketnet_counter_value( counters, ROCKETNET_COUNTER_CLIENT_PROBE_ACCEPTED ) > accepted );
+    // the climb is two raises, 548 to 1172 to the largest, one step at a time: the server confirms each
+    check( rocketnet_counter_value( server_counters, ROCKETNET_COUNTER_CONNECTION_PROBE_CONFIRMED ) - confirmed == 2 );
     check( rocketnet_server_client_link_mtu( world.server, 0 ) == 1492 );
 
     rn_test_client_stop_and_destroy( client );
