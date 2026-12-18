@@ -1570,7 +1570,10 @@ static void test_link_mtu_walks_up_one_step_at_a_time()
     check( path->num_sizes == 4 );
     check( path->sizes[0] == 548 && path->sizes[1] == 1252 && path->sizes[2] == 1372 && path->sizes[3] == 1452 );
     check( path->client_reached >= 0.0 && path->server_reached >= 0.0 && path->server_reached < 1.0 );
-    check( path->client_counters.values[ROCKETNET_COUNTER_CLIENT_PROBE_ACCEPTED] == 3 );
+    // CLIENT_PROBE_ACCEPTED counts every accepted reply, not only raises: on a
+    // lossless path every reply is accepted. The three raises are the sizes
+    // above and the server's three confirms below.
+    check( path->client_counters.values[ROCKETNET_COUNTER_CLIENT_PROBE_ACCEPTED] == path->client_counters.values[ROCKETNET_COUNTER_CLIENT_PROBE_RECEIVED] );
     check( path->server_counters.values[ROCKETNET_COUNTER_CONNECTION_PROBE_CONFIRMED] == 3 );
     check( !path->client.probing );
 

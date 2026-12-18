@@ -280,7 +280,8 @@ static void test_link_mtu_no_hang_on_a_1200_link()
     check( hang_steps_to_size( pair, 1172, 3000 ) >= 0 );
     check( rocketnet_client_state( pair.client ) == ROCKETNET_CLIENT_STATE_CONNECTED );
     check( hang_client_counter( pair, ROCKETNET_COUNTER_CLIENT_PROBE_RULED_OUT ) == 1 );
-    check( hang_client_counter( pair, ROCKETNET_COUNTER_CLIENT_PROBE_ACCEPTED ) == 1 );
+    // every reply that crossed the link was accepted; the one raise is the server's one confirm below
+    check( hang_client_counter( pair, ROCKETNET_COUNTER_CLIENT_PROBE_ACCEPTED ) == hang_client_counter( pair, ROCKETNET_COUNTER_CLIENT_PROBE_RECEIVED ) );
     check( hang_server_counter( pair, ROCKETNET_COUNTER_CONNECTION_PROBE_CONFIRMED ) == 1 );
 
     hang_pair_destroy( pair );

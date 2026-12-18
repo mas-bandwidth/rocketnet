@@ -304,7 +304,6 @@ static void rocketnet_client_probe_raise( struct rocketnet_client_protocol_t * c
     client->packet_bytes = packet_bytes;
     client->confirm_bytes = packet_bytes;
     client->confirm_next_time = current_time;
-    client->counters->values[ROCKETNET_COUNTER_CLIENT_PROBE_ACCEPTED]++;
 
     if ( client->probe_index == 0 )
     {
@@ -1139,6 +1138,7 @@ static int rocketnet_client_process_probe( struct rocketnet_client_protocol_t * 
         {
             client->confirm_bytes = 0;
         }
+        counters[ROCKETNET_COUNTER_CLIENT_PROBE_ACCEPTED]++;
         return 1;
     }
 
@@ -1164,6 +1164,7 @@ static int rocketnet_client_process_probe( struct rocketnet_client_protocol_t * 
         }
 
         client->probe_pair_small = 1;
+        counters[ROCKETNET_COUNTER_CLIENT_PROBE_ACCEPTED]++;
         return 1;
     }
 
@@ -1201,6 +1202,7 @@ static int rocketnet_client_process_probe( struct rocketnet_client_protocol_t * 
         rocketnet_client_probe_wait( client, current_time );
     }
 
+    counters[ROCKETNET_COUNTER_CLIENT_PROBE_ACCEPTED]++;
     return 1;
 }
 
