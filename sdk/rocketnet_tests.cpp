@@ -16380,6 +16380,7 @@ struct rocketnet_unit_test_t
 
 void rocketnet_test_public_connect_token_string_refused();
 void rocketnet_test_server_probe_confirm_counter_conserved();
+void rocketnet_test_client_probe_counters_conserved();
 
 #if ROCKETNET_FIXED_POINT
 // the resend delay saturates at its maximum for any round trip the update
@@ -16875,6 +16876,7 @@ static const struct rocketnet_unit_test_t rocketnet_unit_tests[] = {
     { "test_ack_payload_seal_with_ranges", rocketnet_test_ack_payload_seal_with_ranges },
     { "test_public_connect_token_string_refused", rocketnet_test_public_connect_token_string_refused },
     { "test_server_probe_confirm_counter_conserved", rocketnet_test_server_probe_confirm_counter_conserved },
+    { "test_client_probe_counters_conserved", rocketnet_test_client_probe_counters_conserved },
 #if ROCKETNET_DEV
     { "test_config_env_round_trip", rocketnet_test_config_env_round_trip },
 #endif // #if ROCKETNET_DEV
@@ -17213,6 +17215,157 @@ void rocketnet_test_server_probe_confirm_counter_conserved()
     rocketnet_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_PROBE_RECEIVED] == 3 );
     rocketnet_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_PROBE_CONFIRMED] == 1 );
     rocketnet_check( test.counters.values[ROCKETNET_COUNTER_CONNECTION_PROBE_ANSWERED] == 2 );
+
+    rocketnet_test_server_teardown( &test );
+}
+
+// Accepted client probe replies (small probe reply, P0-kept large probe reply,
+// packet-size raise reply, and confirm echo reply) each increment
+// CLIENT_PROBE_ACCEPTED so the CLIENT_PROBE_RECEIVED counter family balances.
+
+void rocketnet_test_client_probe_counters_conserved()
+{
+    struct rocketnet_test_server_t test;
+    rocketnet_test_server_setup( &test );
+
+    struct rocketnet_counters_t client_counters;
+    memset( &client_counters, 0, sizeof( client_counters ) );
+
+    struct rocketnet_client_protocol_t client;
+    rocketnet_client_protocol_init( &client, &client_counters );
+
+    test.server.link_mtus[0] = 1500;
+    test.server.link_mtus[1] = 1280;
+    test.server.num_link_mtus = 2;
+    client.link_mtus[0] = 1500;
+    client.link_mtus[1] = 1280;
+    client.num_link_mtus = 2;
+
+    uint8_t token_data[ROCKETNET_CONNECT_TOKEN_BYTES];
+    rocketnet_test_mint_token( token_data, 0xBEE0ULL, ROCKETNET_TEST_CREATE_TS, ROCKETNET_TEST_EXPIRE_TS, 10 );
+    rocketnet_check( rocketnet_client_protocol_connect( &client, token_data, ROCKETNET_TIME_SECONDS( 100 ), ROCKETNET_TEST_CREATE_TS ) );
+    rocketnet_check( rocketnet_test_pump( &test, &client, -1, ROCKETNET_TIME_SECONDS( 5 ) ) == ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECTED );
+    rocketnet_check( client.probing == 1 && client.num_probe_candidates > 1 );
+
+    uint8_t small[ROCKETNET_CONNECTION_PROBE_MAX_WIRE_BYTES];
+    int small_bytes = 0;
+    uint8_t large[ROCKETNET_CONNECTION_PROBE_MAX_WIRE_BYTES];
+    int large_bytes = 0;
+    uint8_t response[ROCKETNET_RECEIVE_CEILING];
+    int response_bytes = 0;
+    uint8_t payload[ROCKETNET_RECEIVE_CEILING];
+    int payload_bytes = 0;
+    int payload_client_index = -1;
+    char report[256];
+
+    rocketnet_time_t now = client.probe_next_time;
+
+    // 1. Small probe replies: deliver only the small probe for ROCKETNET_LINK_MTU_PROBE_STRIKES
+    //    pairs so the first candidate above P0 is ruled out and the walk checks P0 itself.
+
+    for ( int strike = 0; strike < ROCKETNET_LINK_MTU_PROBE_STRIKES; strike++ )
+    {
+        rocketnet_server_protocol_update( &test.server, now );
+        rocketnet_client_protocol_probe_update( &client, now, small, &small_bytes, large, &large_bytes );
+        rocketnet_check( small_bytes == ROCKETNET_CONNECTION_PROBE_SMALL_WIRE_BYTES );
+        rocketnet_check( large_bytes > small_bytes );
+
+        response_bytes = 0;
+        int action = rocketnet_server_protocol_process_packet( &test.server, &test.client_address, small, small_bytes,
+                                                               ROCKETNET_TEST_CREATE_TS, now,
+                                                               response, &response_bytes,
+                                                               payload, &payload_bytes, &payload_client_index );
+        rocketnet_check( action == ROCKETNET_SERVER_PROCESS_SEND_PROBE );
+        rocketnet_check( response_bytes == small_bytes );
+
+        rocketnet_check( rocketnet_client_protocol_process_packet( &client, response, response_bytes, now, payload, sizeof( payload ), &payload_bytes ) == 1 );
+        rocketnet_check( client.probe_pair_small == 1 );
+        rocketnet_check( rocketnet_counters_conserved( &client_counters, report, sizeof( report ) ) == 1 );
+
+        now = client.probe_next_time;
+    }
+
+    // 2. P0-kept large probe reply: the walk is now at P0 (num_probe_candidates - 1).
+
+    rocketnet_server_protocol_update( &test.server, now );
+    rocketnet_client_protocol_probe_update( &client, now, small, &small_bytes, large, &large_bytes );
+    rocketnet_check( client.probe_index == client.num_probe_candidates - 1 );
+    rocketnet_check( large_bytes == rocketnet_client_protocol_packet_bytes( &client ) );
+
+    response_bytes = 0;
+    int action = rocketnet_server_protocol_process_packet( &test.server, &test.client_address, large, large_bytes,
+                                                           ROCKETNET_TEST_CREATE_TS, now,
+                                                           response, &response_bytes,
+                                                           payload, &payload_bytes, &payload_client_index );
+    rocketnet_check( action == ROCKETNET_SERVER_PROCESS_SEND_PROBE );
+    rocketnet_check( response_bytes == large_bytes );
+
+    rocketnet_check( rocketnet_client_protocol_process_packet( &client, response, response_bytes, now, payload, sizeof( payload ), &payload_bytes ) == 1 );
+    rocketnet_check( client.probe_waiting == 1 );
+    rocketnet_check( rocketnet_counters_conserved( &client_counters, report, sizeof( report ) ) == 1 );
+
+    rocketnet_test_server_teardown( &test );
+
+    // 3. Raise reply + confirm echo reply on a fresh connection.
+
+    rocketnet_test_server_setup( &test );
+    memset( &client_counters, 0, sizeof( client_counters ) );
+    rocketnet_client_protocol_init( &client, &client_counters );
+
+    test.server.link_mtus[0] = 1500;
+    test.server.link_mtus[1] = 1280;
+    test.server.num_link_mtus = 2;
+    client.link_mtus[0] = 1500;
+    client.link_mtus[1] = 1280;
+    client.num_link_mtus = 2;
+
+    rocketnet_test_mint_token( token_data, 0xBEE1ULL, ROCKETNET_TEST_CREATE_TS, ROCKETNET_TEST_EXPIRE_TS, 10 );
+    rocketnet_check( rocketnet_client_protocol_connect( &client, token_data, ROCKETNET_TIME_SECONDS( 100 ), ROCKETNET_TEST_CREATE_TS ) );
+    rocketnet_check( rocketnet_test_pump( &test, &client, -1, ROCKETNET_TIME_SECONDS( 5 ) ) == ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECTED );
+    rocketnet_check( client.probing == 1 && client.num_probe_candidates > 1 );
+
+    struct rocketnet_encryption_mapping_t * mapping = rocketnet_test_established_mapping( &test );
+    rocketnet_check( mapping != NULL );
+
+    now = client.probe_next_time;
+    rocketnet_server_protocol_update( &test.server, now );
+    rocketnet_client_protocol_probe_update( &client, now, small, &small_bytes, large, &large_bytes );
+    rocketnet_check( large_bytes > rocketnet_client_protocol_packet_bytes( &client ) );
+
+    response_bytes = 0;
+    action = rocketnet_server_protocol_process_packet( &test.server, &test.client_address, large, large_bytes,
+                                                       ROCKETNET_TEST_CREATE_TS, now,
+                                                       response, &response_bytes,
+                                                       payload, &payload_bytes, &payload_client_index );
+    rocketnet_check( action == ROCKETNET_SERVER_PROCESS_SEND_PROBE );
+    rocketnet_check( response_bytes == large_bytes );
+
+    rocketnet_check( rocketnet_client_protocol_process_packet( &client, response, response_bytes, now, payload, sizeof( payload ), &payload_bytes ) == 1 );
+    rocketnet_check( client.confirm_bytes == large_bytes );
+    rocketnet_check( rocketnet_counters_conserved( &client_counters, report, sizeof( report ) ) == 1 );
+
+    // Seal a confirm echo reply from server to client.
+
+    uint8_t confirm_plain[ROCKETNET_CONNECTION_PROBE_SMALL_WIRE_BYTES];
+    const int confirm_plain_bytes = ROCKETNET_CONNECTION_PROBE_SMALL_WIRE_BYTES - ROCKETNET_PACKET_OVERHEAD_BYTES;
+    memset( confirm_plain, 0, (size_t) confirm_plain_bytes );
+    uint8_t * cp = confirm_plain;
+    rocketnet_write_uint8( &cp, (uint8_t) ROCKETNET_PROBE_KIND_CONFIRM );
+    rocketnet_write_uint8( &cp, 0 );
+    rocketnet_write_uint16( &cp, (uint16_t) client.confirm_bytes );
+    rocketnet_write_uint32( &cp, 0 );
+
+    const uint64_t reply_seq = rocketnet_session_sequence_take( &mapping->send_sequence_session );
+    response_bytes = rocketnet_write_sealed_packet( response, ROCKETNET_CONNECTION_PROBE_PACKET,
+                                                    test.server.packet_filter, reply_seq,
+                                                    NULL, confirm_plain, confirm_plain_bytes,
+                                                    test.server.protocol_id, mapping->connection_salt,
+                                                    NULL, mapping->keys.session_server_to_client );
+    rocketnet_check( response_bytes == ROCKETNET_CONNECTION_PROBE_SMALL_WIRE_BYTES );
+
+    rocketnet_check( rocketnet_client_protocol_process_packet( &client, response, response_bytes, now, payload, sizeof( payload ), &payload_bytes ) == 1 );
+    rocketnet_check( client.confirm_bytes == 0 );
+    rocketnet_check( rocketnet_counters_conserved( &client_counters, report, sizeof( report ) ) == 1 );
 
     rocketnet_test_server_teardown( &test );
 }
