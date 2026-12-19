@@ -402,6 +402,19 @@ jobs:
         if: (matrix.leg == 'source_checks' || (matrix.leg == 'checks' && !matrix.split_checks))
         run: python3 tools/check_header_guards.py
 
+      # windows.h defines ordinary words (small, near, far, Yield()) as
+      # macros. The Windows rows do not build ROCKETNET_FIXED_POINT, so its
+      # units are compiled here syntax-only with tools/windows_sdk_macros.h
+      # forced in. Configure only, then -fsyntax-only: nothing is linked.
+      - name: Check fixed-point units against the Windows SDK's macros
+        if: (matrix.leg == 'source_checks' || (matrix.leg == 'checks' && !matrix.split_checks)) && ( runner.os == 'Linux' )
+        run: |
+          set -euo pipefail
+          python3 tools/check_windows_sdk_macros.py --self-test
+          cmake -S . -B "$RUNNER_TEMP/windows-sdk-macros" -DROCKETNET_FIXED_POINT=ON \
+            -DROCKETNET_XDP=OFF -DROCKETNET_IO_URING=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON > /dev/null
+          python3 tools/check_windows_sdk_macros.py "$RUNNER_TEMP/windows-sdk-macros/compile_commands.json"
+
       - name: Every DST check is reached by the DST run
         if: (matrix.leg == 'source_checks' || (matrix.leg == 'checks' && !matrix.split_checks))
         run: |
