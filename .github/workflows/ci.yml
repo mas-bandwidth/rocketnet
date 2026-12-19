@@ -527,6 +527,17 @@ jobs:
             | tee "$RUNNER_TEMP/clang-cl-floor/configure.log"
           grep -q 'Floating-point floor (clang-cl)' "$RUNNER_TEMP/clang-cl-floor/configure.log"
 
+      # sdk/rocketnet_time.h's 128-bit multiply-divide as clang-cl compiles it
+      # for x64 Windows (_MSC_VER set, no _udiv128, no __udivti3 in the MSVC
+      # runtime). The Windows rows here build with cl and without
+      # ROCKETNET_FIXED_POINT, so this is the per-push look at that path.
+      # Compile to assembly only; no Windows SDK needed.
+      - name: Check the fixed-point time divide under clang-cl
+        if: (matrix.leg == 'source_checks' || (matrix.leg == 'checks' && !matrix.split_checks)) && ( runner.os == 'Linux' )
+        run: |
+          python3 tools/check_clang_cl_time.py --self-test
+          python3 tools/check_clang_cl_time.py
+
       # tools/check_no_thread_local.py exits 1 when a production build
       # (ROCKETNET_DEV=0) of sdk/ defines or touches thread-local storage. On
       # macOS a thread's first touch of any thread-local makes dyld allocate
