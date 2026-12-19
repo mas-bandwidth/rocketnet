@@ -123,7 +123,14 @@ static inline uint64_t rocketnet_muldiv_add( uint64_t a, uint64_t b, uint64_t ad
     {
         return (uint64_t) INT64_MAX;
     }
+#if defined( __clang__ )
+    // clang-cl has _umul128 but no _udiv128: the same 128 by 64 divide, as the one x64 instruction.
+    // high < d, so the quotient fits in 64 bits and divq cannot fault.
+    uint64_t quotient;
+    __asm__( "divq %[divisor]" : "=a"( quotient ), "=d"( remainder ) : [divisor] "rm"( d ), "a"( low ), "d"( high ) );
+#else // #if defined( __clang__ )
     const uint64_t quotient = _udiv128( high, low, d, &remainder );
+#endif // #if defined( __clang__ )
 #else // #if defined( _MSC_VER ) && defined( _M_X64 )
     const __uint128_t quotient = ( (__uint128_t) a * b + add ) / d;
 #endif // #if defined( _MSC_VER ) && defined( _M_X64 )
