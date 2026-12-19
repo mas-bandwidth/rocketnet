@@ -13580,12 +13580,12 @@ void rocketnet_test_server_payload_ring_packets()
     uint32_t kbps;
     rocketnet_check( rocketnet_server_config_resolve( &config, false, &transport, &message, &kbps ) );
     rocketnet_check( transport.payload_ring_packets == 16000 );
-    rocketnet_server_memory_plan_t small, large;
-    rocketnet_check( rocketnet_server_transport_memory_plan( &transport, "loopback", large ) );
+    rocketnet_server_memory_plan_t small_plan, large_plan;
+    rocketnet_check( rocketnet_server_transport_memory_plan( &transport, "loopback", large_plan ) );
     transport.payload_ring_packets = 0;
-    rocketnet_check( rocketnet_server_transport_memory_plan( &transport, "loopback", small ) );
-    rocketnet_check( large.transport_bytes - small.transport_bytes == expanded - normal );
-    rocketnet_check( large.total_bytes - small.total_bytes == expanded - normal );
+    rocketnet_check( rocketnet_server_transport_memory_plan( &transport, "loopback", small_plan ) );
+    rocketnet_check( large_plan.transport_bytes - small_plan.transport_bytes == expanded - normal );
+    rocketnet_check( large_plan.total_bytes - small_plan.total_bytes == expanded - normal );
 
     // The preceding revision stops before the new field, even if the
     // caller's storage has a nonzero value immediately after its prefix.
@@ -13615,7 +13615,7 @@ void rocketnet_test_server_payload_ring_packets()
         config.payload_ring_packets = invalid;
         rocketnet_check( rocketnet_server_required_memory( &config ) == 0 );
         transport.payload_ring_packets = invalid;
-        rocketnet_check( !rocketnet_server_transport_memory_plan( &transport, "loopback", large ) );
+        rocketnet_check( !rocketnet_server_transport_memory_plan( &transport, "loopback", large_plan ) );
     }
 #endif // #if ROCKETNET_FIXED_POINT
 }
