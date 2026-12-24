@@ -414,7 +414,7 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // Separate acknowledgement history storage and configurable event windows.
 // Apple clang arm64 Debug, DEV ON, measured with the 1 MiB slack included:
 // 1664931451 on the server and 15046602 on the client.
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1664980795 )
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1664980731 )
 #define LIGHT_CLIENT_MAX_BYTES ( (size_t) 13998026 )
 #else
 // Linux x86-64 with io_uring and XDP built (vision), gcc, Release (a Debug build reports the same figure).
@@ -533,8 +533,8 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // to the client: 33472 for places kept (rocketnet_server_set_takeover), 1052288
 // for the pass over the clients (rocketnet_server_set_parallel_for), 8000 for the
 // send budget's drops, and with io_uring 168 for the datagram hooks:
-// actual=2148120474 with the slack (gcc, Release, DEV ON), measured; the other
-// platforms computed.
+// actual=2148120474 on Linux x86-64 and 1666029307 on macOS arm64 (DEV ON, with the
+// slack), measured; the other platforms computed.
 #if defined( __aarch64__ )
 // Linux arm64 adds 56 bytes to the server: glibc's pthread_mutex_t is 48
 // bytes on aarch64 and 40 on x86-64, so the thread record each worker
