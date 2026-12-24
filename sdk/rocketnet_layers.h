@@ -2268,6 +2268,7 @@ static inline struct rocketnet_server_client_stats_t rn_server_client_stats_of( 
 // not connected or no transport (rocketnet_conditions_t)
 rocketnet_time_t rocketnet_server_transport_heard_age( const struct rocketnet_server_transport_t * server_transport, int client_index );
 rocketnet_time_t rocketnet_client_transport_heard_age( const struct rocketnet_client_transport_t * client_transport );
+uint64_t rocketnet_client_transport_newest_received( const struct rocketnet_client_transport_t * client_transport );
 
 // the message layer's half of rocketnet_conditions_t; false when not connected
 bool rocketnet_message_server_conditions( const struct rocketnet_message_server_t * server, int client_index, struct rocketnet_conditions_t * conditions );

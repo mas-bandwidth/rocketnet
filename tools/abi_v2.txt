@@ -269,6 +269,8 @@ fieldtype rocketnet_conditions_t seconds_since_heard double
 fieldtype rocketnet_conditions_t seconds_since_progress double
 fieldtype rocketnet_conditions_t reliable_in_flight uint64_t
 fieldtype rocketnet_conditions_t send_refused uint64_t
+fieldtype rocketnet_conditions_t unreliable_over_budget uint64_t
+fieldtype rocketnet_conditions_t newest_received uint64_t
 fieldtype rocketnet_client_config_t config_bytes size_t
 fieldtype rocketnet_client_config_t transport const char*
 fieldtype rocketnet_client_config_t state_change_callback void(*)(void*context, enum rocketnet_client_state_t previous_state, enum rocketnet_client_state_t current_state)
@@ -441,11 +443,13 @@ field rocketnet_server_client_stats_t packet_loss_percent 48 8
 field rocketnet_server_client_stats_t bandwidth_sent_kbps 56 8
 field rocketnet_server_client_stats_t bandwidth_received_kbps 64 8
 field rocketnet_server_client_stats_t bandwidth_acked_kbps 72 8
-struct rocketnet_conditions_t 32
+struct rocketnet_conditions_t 48
 field rocketnet_conditions_t seconds_since_heard 0 8
 field rocketnet_conditions_t seconds_since_progress 8 8
 field rocketnet_conditions_t reliable_in_flight 16 8
 field rocketnet_conditions_t send_refused 24 8
+field rocketnet_conditions_t unreliable_over_budget 32 8
+field rocketnet_conditions_t newest_received 40 8
 struct rocketnet_client_config_t 184
 field rocketnet_client_config_t config_bytes 0 8
 field rocketnet_client_config_t transport 8 8

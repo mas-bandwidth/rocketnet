@@ -1232,6 +1232,18 @@ struct rocketnet_conditions_t
     /// Starts refused on this connection because its send memory was full.
 
     uint64_t send_refused;
+
+    /// Unreliable messages finished on this connection and then dropped by its
+    /// own send budget before the wire. Finish returned a serial for each. A
+    /// pass's drops are all counted once its send has returned.
+
+    uint64_t unreliable_over_budget;
+
+    /// Client only, 0 on the server. The sequence of the newest packet from the
+    /// server. The server numbers what it sends from 1, one number a packet, so
+    /// two readings and packets_received between them are what the path lost.
+
+    uint64_t newest_received;
 };
 
 /// Every public enum has the same size as int.
