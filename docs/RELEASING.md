@@ -12,7 +12,7 @@ The version lives in `sdk/rocketnet.h`, in two branches selected by
 The shipping branch carries `ROCKETNET_VERSION_FULL` and the integer macros
 `ROCKETNET_VERSION_MAJOR`, `ROCKETNET_VERSION_MINOR` and
 `ROCKETNET_VERSION_PATCH`. At this revision, the full label is
-`"v1.7.2"` and the integers are `1.7.2`. The development branch uses
+`"v1.8.0"` and the integers are `1.8.0`. The development branch uses
 `"dev"` and the integer sentinel `255.255.255`.
 
 The header label does not identify the current checkout as a release. Check
@@ -22,7 +22,7 @@ Advancing a label alone neither tags nor publishes a release.
 The numeric `ROCKETNET_VERSION`, CMake project `VERSION` and installed
 `RocketNetConfigVersion.cmake` remain numeric. CMake reads the full label
 from the header and checks that its numeric portion matches the project
-version. It exports `RocketNet_VERSION_STRING` as `v1.7.2` and
+version. It exports `RocketNet_VERSION_STRING` as `v1.8.0` and
 `RocketNet_VERSION_PRERELEASE` as an empty string. There is no separate public
 prerelease macro.
 
@@ -50,6 +50,7 @@ tag. The job classifies a commit as wire-affecting when it touches one of these 
 - `sdk/rocketnet_link_mtu.h`
 - `sdk/rocketnet_protocol.h`
 - `sdk/rocketnet_protocol.cpp`
+- `sdk/rocketnet_aead.h`
 - `sdk/rocketnet_connect_token.h`
 - `sdk/rocketnet_connect_token.cpp`
 - `sdk/rocketnet_message.cpp`

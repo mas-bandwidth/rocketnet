@@ -187,6 +187,7 @@ WIRE_PATHS = [
     'sdk/rocketnet_wire.h',
     'sdk/rocketnet_protocol.h',
     'sdk/rocketnet_protocol.cpp',
+    'sdk/rocketnet_aead.h',
     'sdk/rocketnet_connect_token.h',
     'sdk/rocketnet_connect_token.cpp',
     'sdk/rocketnet_message.cpp',
