@@ -1,0 +1,139 @@
+----------------------------- MODULE RNTakeover -----------------------------
+(***************************************************************************)
+(* A client that lost its connection comes back into its own place         *)
+(* (rocketnet_server_set_takeover, sdk/rocketnet_server_protocol.cpp).     *)
+(*                                                                         *)
+(* A connection is the token it was made with: a token carries one client  *)
+(* id and, once a response bound it, one address, so a token is used from  *)
+(* one address only (RNSecurityTables.tla). Request and Respond are the    *)
+(* server's answers to a client, Heard is a packet of a live connection    *)
+(* and Sweep is the end of an update, and time. A client id's old          *)
+(* connection gives way only to a response, only of a token that was not   *)
+(* bound before its request, and only when it has been silent. The place   *)
+(* is then kept for that id until the handshake would have ended.          *)
+(*                                                                         *)
+(* README-RNTakeover.md.                                                   *)
+(*                                                                         *)
+(* Reversed witnesses, each a switch that must fail the invariant named:   *)
+(*   WaitForSilence = FALSE  HeardKeeps     (a second window throws out    *)
+(*                                           the player who is playing)    *)
+(*   OnlyResponses = FALSE   ProvenOnly     (a request, which proves no    *)
+(*                                           keys, throws somebody out)    *)
+(*   FreshOnly = FALSE       FreshTakes     (an old token takes the place  *)
+(*                                           back)                         *)
+(*   KeepsPlace = FALSE      NobodySlipsIn  (a stranger takes the place)   *)
+(*   CountsFreed = FALSE     OwnPlace       (a place kept for another, not *)
+(*                                           yet left, denies him his own) *)
+(***************************************************************************)
+EXTENDS Integers, FiniteSets
+
+CONSTANTS Clients,          \* client ids
+          TokensEach,       \* tokens a client may be given
+          Slots,
+          Silence,          \* takeover_silence
+          Deadline,         \* handshake_deadline_seconds
+          Timeout,          \* a connection's own
+          MaxTime,
+          WaitForSilence, OnlyResponses, FreshOnly, KeepsPlace, CountsFreed
+
+Tokens == Clients \X (1 .. TokensEach)
+Id(t) == t[1]
+
+VARIABLES now,
+          asked,            \* of each token with a mapping but no slot: when it gives up, and whether it was fresh
+          live,             \* tokens that hold a slot
+          heard,            \* when each of them was last heard
+          leaving,          \* those that were made to time out in this update's sweep
+          kept,             \* client ids that a place is kept for, and until when
+          bound,            \* tokens whose response has come
+          promised,         \* history: kept as it should be, whatever KeepsPlace says
+          robbed,           \* history: somebody was let in to a place promised to another
+          thrown            \* history: of each connection that gave way: token, silence, to a response, to a fresh token
+
+vars == <<now, asked, live, heard, leaving, kept, bound, promised, robbed, thrown>>
+
+Holder(c) == { t \in live : Id(t) = c }
+Without(f, d) == [ x \in DOMAIN f \ d |-> f[x] ]
+With(f, x, v) == [ y \in DOMAIN f \cup {x} |-> IF y = x THEN v ELSE f[y] ]
+\* rocketnet_server_silent_holder. What was made to time out has been silent
+Silent(old) == \A t \in old : ~WaitForSilence \/ t \in leaving \/ now - heard[t] >= Silence
+\* rocketnet_server_places_for
+PlacesFor(c) == Slots - Cardinality(live) -
+    Cardinality({ k \in DOMAIN kept : k # c /\ kept[k] > now /\ (CountsFreed => Holder(k) = {}) })
+
+Init == /\ now = 0 /\ asked = <<>> /\ live = {} /\ heard = <<>> /\ leaving = {} /\ kept = <<>>
+        /\ bound = {} /\ promised = <<>> /\ robbed = FALSE /\ thrown = {}
+
+GiveWay(t, old, response, fresh) ==
+    /\ leaving' = leaving \cup old
+    /\ kept' = IF KeepsPlace THEN With(kept, Id(t), now + Deadline) ELSE kept
+    /\ promised' = With(promised, Id(t), now + Deadline)
+    /\ thrown' = thrown \cup { <<o, now - heard[o], response, fresh>> : o \in old \ leaving }
+
+CanRequest(t) ==
+    LET old == Holder(Id(t))
+    IN IF old = {} THEN PlacesFor(Id(t)) > 0 ELSE (FreshOnly => t \notin bound) /\ Silent(old)
+
+Request(t) ==
+    /\ t \notin DOMAIN asked /\ t \notin live
+    /\ CanRequest(t)
+    /\ asked' = With(asked, t, [until |-> now + Deadline, fresh |-> t \notin bound])
+    /\ LET old == Holder(Id(t)) IN
+       IF ~OnlyResponses /\ old # {} THEN GiveWay(t, old, FALSE, TRUE) ELSE UNCHANGED <<leaving, kept, promised, thrown>>
+    /\ UNCHANGED <<now, live, heard, bound, robbed>>
+
+Respond(t) ==
+    /\ t \in DOMAIN asked
+    /\ bound' = bound \cup {t}
+    /\ LET old == Holder(Id(t)) IN
+       IF old # {}
+       THEN /\ IF (FreshOnly => asked[t].fresh) /\ Silent(old)
+               THEN GiveWay(t, old, TRUE, asked[t].fresh)
+               ELSE UNCHANGED <<leaving, kept, promised, thrown>>
+            /\ UNCHANGED <<asked, live, heard, robbed>>
+       ELSE IF PlacesFor(Id(t)) <= 0
+       THEN UNCHANGED <<asked, live, heard, leaving, kept, promised, robbed, thrown>>        \* denied
+       ELSE /\ live' = live \cup {t}
+            /\ heard' = With(heard, t, now)
+            /\ asked' = Without(asked, {t})
+            /\ robbed' = (robbed \/ Slots - Cardinality(live) <= Cardinality({ k \in DOMAIN promised : k # Id(t) /\ promised[k] > now /\ Holder(k) = {} }))
+            /\ promised' = Without(promised, {Id(t)})
+            /\ kept' = Without(kept, {Id(t)})
+            /\ UNCHANGED <<leaving, thrown>>
+    /\ UNCHANGED now
+
+\* a packet of a connection. It may come in the very update that would have ended it
+Heard(t) ==
+    /\ t \in live
+    /\ heard' = [heard EXCEPT ![t] = now]
+    /\ leaving' = leaving \ {t}
+    /\ thrown' = { x \in thrown : x[1] # t }
+    /\ UNCHANGED <<now, asked, live, kept, bound, promised, robbed>>
+
+\* rocketnet_server_protocol_update, and time
+Sweep ==
+    /\ now < MaxTime
+    /\ now' = now + 1
+    /\ LET gone == leaving \cup { t \in live : now - heard[t] >= Timeout }
+           Over(f) == { c \in DOMAIN f : f[c] <= now \/ \E t \in live \ gone : Id(t) = c }
+       IN /\ live' = live \ gone
+          /\ heard' = Without(heard, gone)
+          /\ kept' = Without(kept, Over(kept))
+          /\ promised' = Without(promised, Over(promised))
+    /\ leaving' = {}
+    /\ asked' = Without(asked, { t \in DOMAIN asked : asked[t].until <= now })
+    /\ UNCHANGED <<bound, robbed, thrown>>
+
+Next == Sweep \/ \E t \in Tokens : Request(t) \/ Respond(t) \/ Heard(t)
+Spec == Init /\ [][Next]_vars
+
+TypeOK == live \subseteq Tokens /\ DOMAIN heard = live /\ leaving \subseteq live
+NeverTooMany == Cardinality(live) <= Slots
+OneEach == \A c \in Clients : Cardinality(Holder(c)) <= 1
+HeardKeeps == \A x \in thrown : x[2] >= Silence
+ProvenOnly == \A x \in thrown : x[3]
+FreshTakes == \A x \in thrown : x[4]
+NobodySlipsIn == ~robbed
+\* whoever a place is kept for is not denied, once it is free
+OwnPlace == KeepsPlace => \A c \in DOMAIN kept : (kept[c] > now /\ Holder(c) = {}) => PlacesFor(c) > 0
+=============================================================================

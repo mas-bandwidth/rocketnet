@@ -79,7 +79,7 @@ struct rn_message_object_t;
     X( KEEP, control ) X( RESET, keys ) X( RESET, connection_salt ) X( RESET, session_nonce ) \
     X( RESET, server_ephemeral_public_key ) X( RESET, client_ephemeral_public_key ) \
     X( RESET, challenge_packet ) X( RESET, client_id ) X( RESET, user_data ) \
-    X( RESET, token_identifier ) X( RESET, token_expire_timestamp ) \
+    X( RESET, token_identifier ) X( RESET, token_expire_timestamp ) X( RESET, token_was_fresh ) \
     X( RESET, last_send_time ) X( RESET, last_keep_alive_send_time ) \
     X( RESET, send_sequence_handshake ) X( RESET, send_sequence_session ) \
     X( RESET, handshake_highest_opened ) X( RESET, replay_session ) X( RESET, accepted_session ) X( RESET, integrity_failures ) \
