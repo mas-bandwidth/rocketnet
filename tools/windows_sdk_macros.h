@@ -8,6 +8,12 @@
 // TRUE, FALSE), winnt.h (VOID, DELETE, MemoryBarrier), winbase.h (Yield,
 // INFINITE, CopyMemory, ZeroMemory, FillMemory, MoveMemory,
 // GetCurrentTime), combaseapi.h (interface).
+
+#pragma once
+
+#ifndef ROCKETNET_TOOLS_WINDOWS_SDK_MACROS_H
+#define ROCKETNET_TOOLS_WINDOWS_SDK_MACROS_H
+
 #define small char
 #define hyper long long
 #define near
@@ -37,3 +43,5 @@
 #define MoveMemory( destination, source, length ) memmove( ( destination ), ( source ), ( length ) )
 #define GetCurrentTime() GetTickCount()
 #define interface struct
+
+#endif // ROCKETNET_TOOLS_WINDOWS_SDK_MACROS_H
