@@ -5,6 +5,7 @@
 
 #include "rocketnet_uring_send_queue.h"
 #include "rocketnet_layers.h"
+#include "rocketnet_platform.h"
 #include "rocketnet_memory.h"
 #include "rocketnet_internal.h"
 
@@ -97,6 +98,7 @@ struct rocketnet_uring_send_queues_t * rocketnet_uring_send_queues_create( void 
     {
         struct rocketnet_uring_send_queue_t * queue = new ( &queues->queue[q] ) rocketnet_uring_send_queue_t();
         queue->producer = 0;
+        queue->turns = 0;
         for ( int b = 0; b < ROCKETNET_URING_SEND_BANKS; b++ )
         {
             const size_t bank = (size_t) q * ROCKETNET_URING_SEND_BANKS + (size_t) b;
@@ -129,6 +131,53 @@ void rocketnet_uring_send_queues_destroy( struct rocketnet_uring_send_queues_t *
     rocketnet_free( context, memory );
 }
 
+// The next slot of a transport's bank for the calling thread, or -1 when the
+// bank is full. A line of threads claims ROCKETNET_FILL_SHARE slots at once
+// while the bank has room to spare, and one at a time after that. A slot that
+// is claimed and never used has no bytes, as an aborted one, and the worker
+// passes over it. RNUringQueueBankLayout.tla has banks smaller than a share,
+// which claim one at a time. Here are the steps of proofs/tla/RNFillShare.tla:
+// Take from the line's share; when it is Spent, Look whether there is room to
+// spare, Claim on the bank's counter, and Keep the rest for the line, or leave
+// the claim and take from the share another thread put there.
+
+static int rocketnet_uring_send_queue_claim( struct rocketnet_uring_send_queues_t * queues, struct rocketnet_uring_send_queue_t * queue, struct rocketnet_uring_send_bank_t * bank )
+{
+    const uint64_t slots = (uint64_t) queues->slots;
+    const uint64_t spare = slots - ROCKETNET_URING_SEND_BANK_SLOTS / 2;
+
+    struct rocketnet_fill_share_t * share = &queue->shares[rocketnet_fill_phase_line_of( rocketnet_platform_thread_id() )];
+    for ( ;; )
+    {
+        const int64_t own = share->take();
+        if ( own >= 0 )
+        {
+            return (int) own;
+        }
+
+        const uint64_t count = bank->num_packets.load( std::memory_order_relaxed ) < spare ? ROCKETNET_FILL_SHARE : 1;
+        const uint64_t first = bank->num_packets.fetch_add( count );
+        if ( first >= slots )
+        {
+            queues->refused.fetch_add( 1, std::memory_order_relaxed );
+            return -1;
+        }
+
+        // many threads may pass spare together, so the last share is cut at the bank's end
+
+        const uint64_t end = first + count < slots ? first + count : slots;
+        for ( uint64_t i = first; i < end; i++ )
+        {
+            bank->slot[i].packet_bytes = 0;
+        }
+
+        if ( share->keep( (uint32_t) first, (uint32_t) ( end - first ) ) )
+        {
+            return (int) first;
+        }
+    }
+}
+
 // proofs/tla/RNUringQueueBankLayout.tla Start(t, d, ptr, pid), or
 // StartFull(t, d, pid) when it returns NULL: the destination's queue
 // (QueueOf), the id gid * Q + q (PidOf, IdRule "mul") and one claim on the
@@ -143,12 +192,23 @@ uint8_t * rocketnet_uring_send_queues_start( struct rocketnet_uring_send_queues_
 
     const int q = rocketnet_send_queue_of( to, queues->num_queues );
 
-    *packet_id = rocketnet_send_queue_packet_id( queues->packet_id.fetch_add( 1, std::memory_order_relaxed ), queues->num_queues, q );
-
     struct rocketnet_uring_send_queue_t * queue = &queues->queue[q];
     struct rocketnet_uring_send_bank_t * bank = &queue->bank[queue->producer];
 
-    const int index = rocketnet_send_queue_claim( bank->num_packets, queues->slots, queues->refused );
+    int index;
+    if ( queues->slots >= ROCKETNET_URING_SEND_BANK_SLOTS )
+    {
+        // a transport's bank. The id comes from the slot, so no word is written by every line
+
+        index = rocketnet_uring_send_queue_claim( queues, queue, bank );
+        *packet_id = rocketnet_send_queue_packet_id( queue->turns * (uint64_t) queues->slots + (uint64_t) ( index < 0 ? 0 : index ), queues->num_queues, q );
+    }
+    else
+    {
+        *packet_id = rocketnet_send_queue_packet_id( queues->packet_id.fetch_add( 1, std::memory_order_relaxed ), queues->num_queues, q );
+        index = rocketnet_send_queue_claim( bank->num_packets, queues->slots, queues->refused );
+    }
+
     if ( index < 0 )
     {
         rocketnet_spam( "io_uring send queue %d bank full. packet dropped", q );
@@ -249,6 +309,11 @@ void rocketnet_uring_send_queues_turn_to( struct rocketnet_uring_send_queues_t *
 #if !defined( ROCKETNET_URING_SEND_QUEUE_PLANT )
     queue->bank[next].num_packets.store( 0, std::memory_order_relaxed );
 #endif // #if !defined( ROCKETNET_URING_SEND_QUEUE_PLANT )
+    for ( struct rocketnet_fill_share_t & share : queue->shares )
+    {
+        share.word.store( 0, std::memory_order_relaxed );
+    }
+    queue->turns++;
     queue->producer = next;
 }
 

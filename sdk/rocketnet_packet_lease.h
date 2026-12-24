@@ -5,17 +5,84 @@
 #define ROCKETNET_SDK_ROCKETNET_PACKET_LEASE_H
 
 #include "rocketnet_internal.h"
+#include "rocketnet_fill_phase.h"
+#include "rocketnet_platform.h"
 #include <atomic>
 
 // Process-wide, non-repeating packet tickets. Zero means exhausted.
 uint64_t rocketnet_next_packet_lease_id();
+
+// The attempts of a fill, counted for insert (proofs/tla/RNPacketLease.tla
+// IUsed): one more counted, false past limit. This one is for a table one
+// thread fills at a time.
+
+struct rocketnet_lease_attempts_t
+{
+    std::atomic<uint64_t> used{ 0 };
+
+    bool count( uint64_t limit )
+    {
+        return used.fetch_add( 1, std::memory_order_relaxed ) < limit;
+    }
+
+    void reset()
+    {
+        used.store( 0, std::memory_order_relaxed );
+    }
+};
+
+// And this one for a table many game threads fill together: each line of
+// threads counts a share at a time while there is room to spare, and one at a
+// time after that, so a lease writes no counter that every line writes. It never
+// lets more than limit through. What a line has left when the fill ends was
+// counted and not used.
+
+struct rocketnet_lease_attempts_by_line_t
+{
+    std::atomic<uint64_t> used{ 0 };
+    rocketnet_fill_share_t shares[ROCKETNET_FILL_PHASE_FILL_LINES];
+
+    bool count( uint64_t limit )
+    {
+        rocketnet_fill_share_t & share = shares[rocketnet_fill_phase_line_of( rocketnet_platform_thread_id() )];
+        if ( share.take() >= 0 )
+        {
+            return true;
+        }
+
+        constexpr uint64_t margin = 2 * (uint64_t) ROCKETNET_FILL_SHARE;
+        const uint64_t spare = limit > margin ? limit - margin : 0;
+        if ( used.load( std::memory_order_relaxed ) < spare )
+        {
+            const uint64_t first = used.fetch_add( ROCKETNET_FILL_SHARE, std::memory_order_relaxed );
+            if ( first + ROCKETNET_FILL_SHARE <= limit )
+            {
+                (void) share.keep( (uint32_t) first, ROCKETNET_FILL_SHARE );
+                return true;
+            }
+        }
+
+        return used.fetch_add( 1, std::memory_order_relaxed ) < limit;
+    }
+
+    // the main thread, with the game threads joined
+
+    void reset()
+    {
+        used.store( 0, std::memory_order_relaxed );
+        for ( rocketnet_fill_share_t & share : shares )
+        {
+            share.word.store( 0, std::memory_order_relaxed );
+        }
+    }
+};
 
 // Contexts remain convenient caller-owned views. This table owns the metadata
 // used by finish/abort. Slots are immutable during a fill; consuming a copied
 // context succeeds once. Only the joined main thread advances the epoch.
 // The table is modelled with its own state word, probe arithmetic and epoch limit in
 // proofs/tla/RNPacketLease.tla (README-RNPacketLease.md).
-template <size_t Capacity> struct rocketnet_packet_leases_t
+template <size_t Capacity, typename Attempts = rocketnet_lease_attempts_t> struct rocketnet_packet_leases_t
 {
     static_assert( ( Capacity & ( Capacity - 1 ) ) == 0, "lease table must be a power of two" );
 
@@ -68,7 +135,7 @@ template <size_t Capacity> struct rocketnet_packet_leases_t
     static_assert( sizeof( entry_t ) == 64 && alignof( entry_t ) == 64, "one lease entry per cache line" );
 
     entry_t entries[Capacity];
-    std::atomic<uint64_t> used{ 0 };
+    Attempts attempts;
     uint64_t epoch = 1;
 
     static size_t hash( const uint8_t * frame )
@@ -88,7 +155,7 @@ template <size_t Capacity> struct rocketnet_packet_leases_t
         // The loop below waits on no other thread: it ends within Capacity probes
         // (MCRNPacketLeaseInsertWaitFree.cfg).
 
-        if ( !epoch || used.fetch_add( 1, std::memory_order_relaxed ) >= Capacity / 2 )
+        if ( !epoch || !attempts.count( Capacity / 2 ) )
         {
             return false;
         }
@@ -282,7 +349,7 @@ template <size_t Capacity> struct rocketnet_packet_leases_t
     void reset()
     {
         epoch = epoch && epoch < ( UINT64_MAX >> 2 ) ? epoch + 1 : 0;
-        used.store( 0, std::memory_order_relaxed );
+        attempts.reset();
     }
 };
 

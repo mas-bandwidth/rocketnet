@@ -18,8 +18,9 @@ concurrently during the fill phase. Only the joined main thread calls `reset`.
 - **Probe.** `Hash(frame)` is `(frame - 1) mod HashSpread`; `HashSpread = 1`
   makes every frame collide, the worst case. The probe steps to
   `(slot + 1) mod Capacity` for at most `Capacity` entries.
-- **Insert.** `StartInsert`, then `IUsed` (the `used` fetch-add, refusing at
-  `UsedLimit`), `ITicket`, `ILoad` (skip entries of the current epoch), `ICas`
+- **Insert.** `StartInsert`, then `IUsed` (the count of attempts, refusing at
+  `UsedLimit`; the server's table counts a share at a time for each line of
+  threads, `RNFillShare.tla`, and never lets more through), `ITicket`, `ILoad` (skip entries of the current epoch), `ICas`
   (claim by compare-and-swap, or continue the probe), `IWrite` (the four fields
   in any order) and `IPublish` (the release store of active). `StartInsert`
   refuses a frame only while an unconsumed lease of it is current or an

@@ -1081,6 +1081,9 @@ MCRNFillPhaseBrokenKickAll.cfg	MCRNFillPhase.tla	invariant	NoKickOnOpenUpdate	ch
 MCRNFillPhaseBrokenFreshKept.cfg	MCRNFillPhase.tla	invariant	NoKickOnOpenUpdate	check	rnfillphase	required	-
 MCRNFillPhaseBrokenShutOnEarly.cfg	MCRNFillPhase.tla	invariant	StageShut	check	rnfillphase	required	-
 MCRNFillPhaseBrokenScanFirst.cfg	MCRNFillPhase.tla	invariant	PlainChecked	check	rnfillphase	required	-
+MCRNFillShare.cfg	MCRNFillShare.tla	pass	-	check	rnfillshare	required	-
+MCRNFillShareBrokenNoEnd.cfg	MCRNFillShare.tla	invariant	Rising	check	rnfillshare	required	-
+MCRNFillShareBrokenOwn.cfg	MCRNFillShare.tla	invariant	Rising	check	rnfillshare	required	-
 MCRNSendReserveCalls.cfg	MCRNSendReserveCalls.tla	pass	-	check	rnsendreserve	required	-
 MCRNSendReserveCallsBrokenRoomOnly.cfg	MCRNSendReserveCalls.tla	invariant	ReserveKept	check	rnsendreserve	required	-
 MCRNSendReserveCallsBrokenNoRefresh.cfg	MCRNSendReserveCalls.tla	invariant	NeverStarved	check	rnsendreserve	required	-

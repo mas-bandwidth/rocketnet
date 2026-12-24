@@ -462,3 +462,46 @@ static void test_packet_lease_retired_rewritten_entry()
     check( !leases.retired( changed ) );
 }
 REGISTER_UNIT_TEST( test_packet_lease_retired_rewritten_entry );
+
+// the count of attempts moves a share at a time while the table has room, still
+// refuses at exactly half the table, starts again after a reset, and every
+// lease has a ticket of its own (proofs/tla/RNPacketLease.tla IUsed, ITicket)
+static void test_packet_lease_counts_in_shares()
+{
+    typedef rocketnet_packet_leases_t<512, rocketnet_lease_attempts_by_line_t> leases_t;
+    static leases_t leases;
+    static uint8_t frames[512][16];
+    static uint64_t tickets[256];
+
+    for ( int fill = 0; fill < 2; fill++ )
+    {
+        for ( int i = 0; i < 256; i++ )
+        {
+            rocketnet_packet_context_t context{};
+            context.frame = frames[i];
+            check( leases.insert( context ) );
+            check( context.packet_id != 0 );
+            tickets[i] = context.packet_id;
+            if ( i < ROCKETNET_FILL_SHARE )
+            {
+                check( leases.attempts.used.load() == ROCKETNET_FILL_SHARE );
+            }
+        }
+
+        rocketnet_packet_context_t context{};
+        context.frame = frames[256];
+        check( !leases.insert( context ) );
+
+        for ( int i = 0; i < 256; i++ )
+        {
+            for ( int j = 0; j < i; j++ )
+            {
+                check( tickets[i] != tickets[j] );
+            }
+        }
+
+        leases.reset();
+        check( leases.attempts.used.load() == 0 );
+    }
+}
+REGISTER_UNIT_TEST( test_packet_lease_counts_in_shares );

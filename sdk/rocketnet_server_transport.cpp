@@ -317,7 +317,7 @@ struct rocketnet_server_transport_t
 {
     // the cache-line-aligned members lead, each a whole number of cache
     // lines, so the compiler inserts no alignment padding before any of them
-    rocketnet_packet_leases_t<ROCKETNET_SERVER_PACKET_LEASES> packet_leases;
+    rocketnet_packet_leases_t<ROCKETNET_SERVER_PACKET_LEASES, rocketnet_lease_attempts_by_line_t> packet_leases;
     struct rocketnet_server_payload_ring_t payload_ring;
     struct rocketnet_server_stats_frame_t stats_frames[ROCKETNET_NUM_SERVER_STATS_FRAMES];
 

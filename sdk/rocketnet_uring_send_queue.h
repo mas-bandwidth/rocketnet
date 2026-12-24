@@ -29,6 +29,7 @@
 
 #include "rocketnet_address.h"
 #include "rocketnet_constants.h"
+#include "rocketnet_fill_phase.h"
 #include "rocketnet_send_queue.h"
 
 #include <atomic>
@@ -54,7 +55,9 @@ struct rocketnet_uring_send_bank_t
 
 struct rocketnet_uring_send_queue_t
 {
+    struct rocketnet_fill_share_t shares[ROCKETNET_FILL_PHASE_FILL_LINES];  // each line's claimed, unused slots of the producer bank
     int producer;                           // the bank start claims from; written only by turn
+    uint64_t turns;                         // the banks turned so far; written only by turn
     struct rocketnet_uring_send_bank_t bank[ROCKETNET_URING_SEND_BANKS];
 };
 
