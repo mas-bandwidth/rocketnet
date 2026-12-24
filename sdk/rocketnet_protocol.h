@@ -230,4 +230,8 @@ int rocketnet_generate_cookie_mac( uint8_t * mac,
                                    uint64_t cookie_expire_timestamp,
                                    const uint8_t * cookie_key );
 
+#if ROCKETNET_DEV
+bool rocketnet_test_packet_aead( bool seal, uint8_t * out, const uint8_t * data, int bytes, const uint8_t * ad, int ad_bytes, const uint8_t * nonce, const uint8_t * key );
+#endif // #if ROCKETNET_DEV
+
 #endif // ROCKETNET_SDK_ROCKETNET_PROTOCOL_H

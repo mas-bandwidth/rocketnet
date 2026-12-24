@@ -4,6 +4,7 @@
 */
 
 #include "rocketnet_protocol.h"
+#include "rocketnet_aead.h"
 #include "rocketnet_constants.h"
 #include "rocketnet_counters.h"
 #include "rocketnet_read_write.h"
@@ -14,7 +15,6 @@
 #include "rocketnet_ack.h"
 #include "rocketnet_platform.h"
 
-#include <sodium.h>
 #include <string.h>
 
 #if ROCKETNET_DEV
@@ -170,8 +170,7 @@ static void rocketnet_sequence_nonce( uint8_t * nonce, uint64_t sequence )
 // clean link -- it is sealed where it lies: the header and block land in
 // front of it and the tag behind it, no staging copy. A block carrying
 // loss ranges moves the payload up by the extra bytes first, bounded by
-// the send budget. libsodium's chacha20poly1305_ietf encrypt is documented
-// safe in place.
+// the send budget. the seal is safe in place (rocketnet_aead.h).
 
 int rocketnet_write_sealed_payload_in_place( uint8_t * wire_start,
                                              const uint8_t * packet_filter,
@@ -225,16 +224,9 @@ int rocketnet_write_sealed_payload_in_place( uint8_t * wire_start,
     rocketnet_sequence_nonce( nonce, sequence );
 
     ROCKETNET_CRYPTO_TALLY( aead_seal );
-    unsigned long long sealed_bytes = 0;
-    if ( crypto_aead_chacha20poly1305_ietf_encrypt( p, &sealed_bytes, p,
-                                                    (unsigned long long) ( ack_block_bytes + payload_bytes ),
-                                                    associated_data, (unsigned long long) associated_data_bytes,
-                                                    NULL, nonce, key ) != 0 )
-    {
-        return 0;
-    }
+    rocketnet_aead_seal( p, p, (size_t) ( ack_block_bytes + payload_bytes ), associated_data, (size_t) associated_data_bytes, nonce, key );
 
-    return (int) ( p - wire_start ) + (int) sealed_bytes;
+    return (int) ( p - wire_start ) + ack_block_bytes + payload_bytes + ROCKETNET_PACKET_TAG_BYTES;
 }
 
 int rocketnet_write_sealed_packet( uint8_t * packet_data,
@@ -295,17 +287,9 @@ int rocketnet_write_sealed_packet( uint8_t * packet_data,
     rocketnet_sequence_nonce( nonce, sequence );
 
     ROCKETNET_CRYPTO_TALLY( aead_seal );
-    unsigned long long sealed_bytes = 0;
-    if ( crypto_aead_chacha20poly1305_ietf_encrypt( p, &sealed_bytes, data, (unsigned long long) data_bytes,
-                                                    associated_data, (unsigned long long) associated_data_bytes,
-                                                    NULL, nonce, key ) != 0 )
-    {
-        return 0;
-    }
+    rocketnet_aead_seal( p, data, (size_t) data_bytes, associated_data, (size_t) associated_data_bytes, nonce, key );
 
-    p += sealed_bytes;
-
-    return (int) ( p - packet_data );
+    return (int) ( p - packet_data ) + data_bytes + ROCKETNET_PACKET_TAG_BYTES;
 }
 
 int rocketnet_open_sealed_packet( uint8_t * out_data,
@@ -376,17 +360,12 @@ int rocketnet_open_sealed_packet( uint8_t * out_data,
     rocketnet_sequence_nonce( nonce, sequence );
 
     ROCKETNET_CRYPTO_TALLY( aead_open );
-    unsigned long long opened_bytes = 0;
-    if ( crypto_aead_chacha20poly1305_ietf_decrypt( out_data, &opened_bytes, NULL,
-                                                    packet_data + header_bytes,
-                                                    (unsigned long long) ( packet_bytes - header_bytes ),
-                                                    associated_data, (unsigned long long) associated_data_bytes,
-                                                    nonce, key ) != 0 )
+    if ( !rocketnet_aead_open( out_data, packet_data + header_bytes, (size_t) ( packet_bytes - header_bytes ), associated_data, (size_t) associated_data_bytes, nonce, key ) )
     {
         return -1;
     }
 
-    return (int) opened_bytes;
+    return plaintext_bytes;
 }
 
 void rocketnet_write_connection_request_packet( uint8_t * packet_data,
@@ -606,3 +585,18 @@ int rocketnet_generate_cookie_mac( uint8_t * mac,
 
     return 1;
 }
+
+#if ROCKETNET_DEV
+// the cipher this library was built with, for tests/test_unit_packet_aead.cpp
+
+bool rocketnet_test_packet_aead( bool seal, uint8_t * out, const uint8_t * data, int bytes, const uint8_t * ad, int ad_bytes, const uint8_t * nonce, const uint8_t * key )
+{
+    if ( !seal )
+    {
+        return rocketnet_aead_open( out, data, (size_t) bytes, ad, (size_t) ad_bytes, nonce, key );
+    }
+
+    rocketnet_aead_seal( out, data, (size_t) bytes, ad, (size_t) ad_bytes, nonce, key );
+    return true;
+}
+#endif // #if ROCKETNET_DEV
