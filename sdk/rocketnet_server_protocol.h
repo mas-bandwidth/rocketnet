@@ -315,6 +315,52 @@ int rocketnet_server_protocol_process_packet( struct rocketnet_server_protocol_t
 
 #define ROCKETNET_SERVER_MAPPING_NOT_LOOKED_UP -2
 
+// One pass over the clients (proofs/tla/RNClientPass.tla).
+//
+// The transport fills one of these for each packet it has received, and chains together the session packets of each
+// connected client in arrival order. rocketnet_server_protocol_pass_client then does everything that one client's
+// packets ask for, on any thread: decrypt, replay window, acknowledgements, statistics. All of it is that client's own state,
+// so different clients run at once and in any order. What is not his own is left for the main thread: the counters
+// come back in the pass, and a goodbye only ends the chain. The main thread frees the slot, and processes
+// what is left of the chain as packets from an address with no connection, as it would have.
+
+struct rocketnet_server_open_t
+{
+    const uint8_t * packet_data;
+    uint8_t * opened;                                       // ROCKETNET_RECEIVE_CEILING bytes for the plaintext
+    uint64_t owner_generation;                              // the mapping's, when it was looked up
+    const uint8_t * payload;                                // inside opened, NULL for none
+    uint64_t payload_sequence;
+    int payload_bytes;
+    int packet_bytes;
+    int mapping_index;                                      // as rocketnet_encryption_map_find gave it, or ROCKETNET_SERVER_MAPPING_NOT_LOOKED_UP
+    int next;                                               // the client's next packet, -1 for none
+    int outcome;                                            // ROCKETNET_SERVER_PROCESS_*, once done
+    bool shape_valid;
+    bool done;                                              // the pass processed it
+};
+
+#define ROCKETNET_SERVER_PASS_GOES_ON           0
+#define ROCKETNET_SERVER_PASS_GOODBYE           1           // his slot is to be freed
+#define ROCKETNET_SERVER_PASS_INTEGRITY_LIMIT   2           // his mapping is to be torn down
+
+struct rocketnet_server_pass_t
+{
+    uint64_t * counters;                                    // ROCKETNET_NUM_COUNTERS, added to
+    uint64_t * acked_ids;                                   // the packet ids his blocks newly acknowledged
+    int acked_capacity;
+    int num_acked;
+    int ended;                                              // ROCKETNET_SERVER_PASS_*
+    uint64_t payload_sequence;
+};
+
+void rocketnet_server_protocol_pass_client( struct rocketnet_server_protocol_t * server, struct rocketnet_server_open_t * opens, int first,
+                                            rocketnet_time_t current_time, struct rocketnet_server_pass_t * pass );
+
+// What the main thread owes a client whose pass ended
+
+void rocketnet_server_protocol_pass_ended( struct rocketnet_server_protocol_t * server, int client_index, int ended );
+
 int rocketnet_server_protocol_process_received( struct rocketnet_server_protocol_t * server,
                                                 const struct rocketnet_address_t * from,
                                                 int known_mapping_index,
@@ -467,6 +513,6 @@ int rocketnet_server_protocol_client_address( struct rocketnet_server_protocol_t
                                               struct rocketnet_address_t * out_address );
 
 // Commit only after the message layer accepted the entire payload.
-void rocketnet_server_protocol_accept_payload( struct rocketnet_server_protocol_t * server, int client_index, uint64_t connection_id, uint64_t sequence );
+void rocketnet_server_protocol_accept_payload( struct rocketnet_server_protocol_t * server, int client_index, uint64_t connection_id, uint64_t sequence, bool before_sweep = false );
 
 #endif // ROCKETNET_SDK_ROCKETNET_SERVER_PROTOCOL_H

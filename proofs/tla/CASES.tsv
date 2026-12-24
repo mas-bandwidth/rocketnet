@@ -1281,3 +1281,9 @@ MCRNTakeoverBrokenRequestTakes.cfg	MCRNTakeover.tla	invariant	ProvenOnly	ignore-
 MCRNTakeoverBrokenOldToken.cfg	MCRNTakeover.tla	invariant	FreshTakes	ignore-terminal	rntakeover	required	-
 MCRNTakeoverBrokenNotKept.cfg	MCRNTakeover.tla	invariant	NobodySlipsIn	ignore-terminal	rntakeover	required	-
 MCRNTakeoverBrokenCountsHeld.cfg	MCRNTakeover.tla	invariant	OwnPlace	ignore-terminal	rntakeover	required	-
+MCRNClientPass.cfg	MCRNClientPass.tla	pass	-	ignore-terminal	rnclientpass	required	-
+MCRNClientPassBrokenPastGoodbye.cfg	MCRNClientPass.tla	invariant	SameAsSerial	ignore-terminal	rnclientpass	required	-
+MCRNClientPassBrokenFromTheEnd.cfg	MCRNClientPass.tla	invariant	SameAsSerial	ignore-terminal	rnclientpass	required	-
+MCRNClientPassBrokenOneWindow.cfg	MCRNClientPass.tla	invariant	SameAsSerial	ignore-terminal	rnclientpass	required	-
+MCRNClientPassBrokenSlotKept.cfg	MCRNClientPass.tla	invariant	SameAsSerial	ignore-terminal	rnclientpass	required	-
+MCRNClientPassBrokenForgeryMoves.cfg	MCRNClientPass.tla	invariant	SameAsSerial	ignore-terminal	rnclientpass	required	-

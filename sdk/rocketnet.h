@@ -4370,6 +4370,31 @@ ROCKETNET_EXPORT void rocketnet_server_set_ack_of_ack( struct rocketnet_server_t
 /// silent. Zero or less turns takeover off.
 
 ROCKETNET_EXPORT void rocketnet_server_set_takeover( struct rocketnet_server_t * server, int silence_milliseconds );
+/// One part of a job: does items begin up to end, end not included.
+
+typedef void ( *rocketnet_parallel_task_function_t )( void * data, int begin, int end );
+
+/// The game's job system. Calls task( data, begin, end ) on any threads until
+/// every item from 0 up to count is done exactly once, and returns when all of
+/// those calls have returned.
+
+typedef void ( *rocketnet_parallel_for_function_t )( void * context, rocketnet_parallel_task_function_t task, void * data, int count );
+
+/// Does each client's part of an update on the game's threads, one item for each
+/// client slot: its packets are decrypted and processed, acknowledgements applied,
+/// timers run and messages delivered. The server calls parallel_for on the main
+/// thread, at most once in each rocketnet_server_update or
+/// rocketnet_server_update_receive. One client's packets keep their order, and
+/// nothing one client does waits on another, so the result is the same with any
+/// number of threads. Holds after a server restart. Off by default, and
+/// without effect with low_bandwidth.
+/// Thread: the caller owns the server one thread at a time.
+///
+/// @param server The server. NULL counts as API misuse.
+/// @param parallel_for The function, or NULL for the main thread alone.
+/// @param context Passed to parallel_for.
+
+ROCKETNET_EXPORT void rocketnet_server_set_parallel_for( struct rocketnet_server_t * server, rocketnet_parallel_for_function_t parallel_for, void * context );
 
 /// Copies the server's outgoing ACK and resend counts for this client slot.
 /// The counts are zero while stopped or for a slot without a connected client.

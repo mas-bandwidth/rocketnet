@@ -1713,9 +1713,10 @@ static int rocketnet_server_process_sealed_packet( struct rocketnet_server_proto
                                                    int out_payload_capacity,
                                                    const uint8_t ** out_payload,
                                                    int * out_payload_bytes,
-                                                   int * out_payload_client_index )
+                                                   int * out_payload_client_index,
+                                                   struct rocketnet_server_pass_t * pass )
 {
-    uint64_t * counters = server->counters->values;
+    uint64_t * counters = pass ? pass->counters : server->counters->values;
 
     int fail_response_denied_writer = 0;
     int fail_keep_alive_writer = 0;
@@ -1832,7 +1833,7 @@ static int rocketnet_server_process_sealed_packet( struct rocketnet_server_proto
                                                      sequence, server->protocol_id, mapping->connection_salt,
                                                      ephemeral, key );
 #if ROCKETNET_DEV
-    if ( opened_bytes >= 0 && packet_type == ROCKETNET_CONNECTION_PAYLOAD_PACKET )
+    if ( opened_bytes >= 0 && packet_type == ROCKETNET_CONNECTION_PAYLOAD_PACKET && !pass )
     {
         server->test_payload_writes++;
     }
@@ -1841,7 +1842,14 @@ static int rocketnet_server_process_sealed_packet( struct rocketnet_server_proto
     {
         rocketnet_spam( "server ignored sealed packet. did not open" );
         counters[type_counters->did_not_open]++;
-        rocketnet_server_integrity_failure( server, mapping_index, mapping );
+        if ( !pass )
+        {
+            rocketnet_server_integrity_failure( server, mapping_index, mapping );
+        }
+        else if ( ++mapping->integrity_failures >= ROCKETNET_INTEGRITY_LIMIT )
+        {
+            pass->ended = ROCKETNET_SERVER_PASS_INTEGRITY_LIMIT;
+        }
         return ROCKETNET_SERVER_PROCESS_IGNORED;
     }
 
@@ -1978,11 +1986,19 @@ static int rocketnet_server_process_sealed_packet( struct rocketnet_server_proto
         // deferred apply); its acked ids are tagged with the connection the
         // packet was received for (P9b) either way
 
-        rocketnet_server_acks_receive_block( server->acks, client_index, &block, current_time,
-                                             rocketnet_server_protocol_connection_id( server, client_index ),
-                                             server->acked_connection_ids,
-                                             &counters[ROCKETNET_COUNTER_ACK_UNKNOWN_SEQUENCE],
-                                             &counters[ROCKETNET_COUNTER_ACKED_BATCH_FULL] );
+        if ( pass )
+        {
+            rocketnet_ack_endpoint_process_block( endpoint, &block, current_time, pass->acked_ids, pass->acked_capacity, &pass->num_acked,
+                                                  &counters[ROCKETNET_COUNTER_ACK_UNKNOWN_SEQUENCE], &counters[ROCKETNET_COUNTER_ACKED_BATCH_FULL] );
+        }
+        else
+        {
+            rocketnet_server_acks_receive_block( server->acks, client_index, &block, current_time,
+                                                 rocketnet_server_protocol_connection_id( server, client_index ),
+                                                 server->acked_connection_ids,
+                                                 &counters[ROCKETNET_COUNTER_ACK_UNKNOWN_SEQUENCE],
+                                                 &counters[ROCKETNET_COUNTER_ACKED_BATCH_FULL] );
+        }
 
         if ( rocketnet_session_elicits_ack( packet_type ) )
         {
@@ -2023,11 +2039,19 @@ static int rocketnet_server_process_sealed_packet( struct rocketnet_server_proto
         *out_payload_bytes = type_data_bytes;
         counters[ROCKETNET_COUNTER_PAYLOAD_DELIVERED]++;
         *out_payload_client_index = client_index;
-        server->payload_sequence = sequence;
-        server->payload_connection_id = rocketnet_server_protocol_connection_id( server, client_index );     // P9b
+        const uint64_t connection_id = rocketnet_server_protocol_connection_id( server, client_index );     // P9b
+        if ( pass )
+        {
+            pass->payload_sequence = sequence;
+        }
+        else
+        {
+            server->payload_sequence = sequence;
+            server->payload_connection_id = connection_id;
+        }
         if ( !server->defer_payload_acks )
         {
-            rocketnet_server_protocol_accept_payload( server, client_index, server->payload_connection_id, sequence );
+            rocketnet_server_protocol_accept_payload( server, client_index, connection_id, sequence );
         }
         return ROCKETNET_SERVER_PROCESS_ACCEPTED;
     }
@@ -2039,9 +2063,55 @@ static int rocketnet_server_process_sealed_packet( struct rocketnet_server_proto
     rocketnet_debug( "client %d disconnected", client_index );
     counters[ROCKETNET_COUNTER_DISCONNECT_DISCONNECTED]++;
     counters[ROCKETNET_COUNTER_CLIENT_DISCONNECTED]++;
-    rocketnet_server_connection_reset( server, client_index, ROCKETNET_DISCONNECT_REASON_CLIENT_DISCONNECTED );
+    if ( pass )
+    {
+        pass->ended = ROCKETNET_SERVER_PASS_GOODBYE;
+    }
+    else
+    {
+        rocketnet_server_connection_reset( server, client_index, ROCKETNET_DISCONNECT_REASON_CLIENT_DISCONNECTED );
+    }
 
     return ROCKETNET_SERVER_PROCESS_ACCEPTED;
+}
+
+// proofs/tla/RNClientPass.tla Pass
+void rocketnet_server_protocol_pass_client( struct rocketnet_server_protocol_t * server, struct rocketnet_server_open_t * opens, int first,
+                                            rocketnet_time_t current_time, struct rocketnet_server_pass_t * pass )
+{
+    rocketnet_assert( server );
+    rocketnet_assert( opens );
+    rocketnet_assert( pass );
+
+    for ( int i = first; i >= 0 && pass->ended == ROCKETNET_SERVER_PASS_GOES_ON; i = opens[i].next )
+    {
+        struct rocketnet_server_open_t * open = &opens[i];
+        int response_bytes = 0;                     // a session packet has no response
+        int client_index = -1;
+        pass->counters[ROCKETNET_COUNTER_PACKETS_RECEIVED]++;
+        open->outcome = rocketnet_server_process_sealed_packet( server, NULL, open->mapping_index, open->packet_data[0], open->packet_data, open->packet_bytes,
+                                                                0, current_time, NULL, &response_bytes,
+                                                                open->opened, ROCKETNET_RECEIVE_PAYLOAD_BYTES,
+                                                                &open->payload, &open->payload_bytes, &client_index, pass );
+        open->payload_sequence = pass->payload_sequence;
+        open->done = true;
+        rocketnet_assert( response_bytes == 0 );
+    }
+}
+
+// proofs/tla/RNClientPass.tla Gather
+void rocketnet_server_protocol_pass_ended( struct rocketnet_server_protocol_t * server, int client_index, int ended )
+{
+    rocketnet_assert( server );
+    if ( ended == ROCKETNET_SERVER_PASS_GOODBYE )
+    {
+        rocketnet_server_connection_reset( server, client_index, ROCKETNET_DISCONNECT_REASON_CLIENT_DISCONNECTED );
+    }
+    else if ( ended == ROCKETNET_SERVER_PASS_INTEGRITY_LIMIT )
+    {
+        const int mapping_index = rocketnet_client_slots_mapping_index( server->client_slots, client_index );
+        rocketnet_server_integrity_failure( server, mapping_index, rocketnet_encryption_map_entry( server->encryption_map, mapping_index ) );
+    }
 }
 
 int rocketnet_server_protocol_process_received( struct rocketnet_server_protocol_t * server,
@@ -2128,7 +2198,7 @@ int rocketnet_server_protocol_process_received( struct rocketnet_server_protocol
     return rocketnet_server_process_sealed_packet( server, from, known_mapping_index, (uint8_t) packet_type, packet_data, packet_bytes,
                                                    current_timestamp, current_time,
                                                    response_packet, response_bytes,
-                                                   opened, out_payload_capacity, out_payload, out_payload_bytes, out_payload_client_index );
+                                                   opened, out_payload_capacity, out_payload, out_payload_bytes, out_payload_client_index, NULL );
 }
 
 // The copying form, for a caller that owns no open buffer: the packet opens
@@ -2564,7 +2634,7 @@ int rocketnet_server_protocol_write_ack_if_due( struct rocketnet_server_protocol
         return 0;
     }
 
-    if ( server->acks->endpoints[client_index].ack_debt == 0 )
+    if ( server->acks->endpoints[client_index].ack_debt == 0 || server->acks->endpoints[client_index].ack_debt_wait != 0 )
     {
         return 0;
     }
@@ -2651,7 +2721,7 @@ int rocketnet_server_protocol_maintenance_due( const struct rocketnet_server_pro
 
     const struct rocketnet_encryption_mapping_t * mapping = rocketnet_encryption_map_entry( server->encryption_map, mapping_index );
     if ( rocketnet_server_keep_alive_due( server, mapping, client_index, current_time ) ||
-         ( server->acks && server->acks->endpoints[client_index].ack_debt != 0 ) )
+         ( server->acks && server->acks->endpoints[client_index].ack_debt != 0 && server->acks->endpoints[client_index].ack_debt_wait == 0 ) )
     {
         return 1;
     }
@@ -2943,7 +3013,7 @@ void rocketnet_server_protocol_disconnect_client( struct rocketnet_server_protoc
     rocketnet_debug( "server disconnected client %d", client_index );
 }
 
-void rocketnet_server_protocol_accept_payload( struct rocketnet_server_protocol_t * server, int client_index, uint64_t connection_id, uint64_t sequence )
+void rocketnet_server_protocol_accept_payload( struct rocketnet_server_protocol_t * server, int client_index, uint64_t connection_id, uint64_t sequence, bool before_sweep )
 {
     if ( !sequence || !rocketnet_client_slots_connected( server->client_slots, client_index ) ||
          rocketnet_server_protocol_connection_id( server, client_index ) != connection_id )
@@ -2970,7 +3040,13 @@ void rocketnet_server_protocol_accept_payload( struct rocketnet_server_protocol_
     rocketnet_replay_advance( &mapping->accepted_session, sequence );
     if ( server->acks )
     {
-        server->acks->endpoints[client_index].ack_debt++;
+        // the debt is due at the first sweep after this update
+        rocketnet_ack_endpoint_t * endpoint = &server->acks->endpoints[client_index];
+        if ( endpoint->ack_debt == 0 )
+        {
+            endpoint->ack_debt_wait = before_sweep ? 2u : 0u;
+        }
+        endpoint->ack_debt++;
         if ( server->acks->maintenance_after )
         {
             server->acks->maintenance_after[client_index] = 0;

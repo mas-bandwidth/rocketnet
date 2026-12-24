@@ -75,6 +75,7 @@ rocketnet_server_required_memory
 rocketnet_server_running
 rocketnet_server_send_packets
 rocketnet_server_set_ack_of_ack
+rocketnet_server_set_parallel_for
 rocketnet_server_set_send_kbps
 rocketnet_server_set_takeover
 rocketnet_server_start

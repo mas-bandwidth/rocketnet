@@ -313,6 +313,7 @@ struct rocketnet_ack_endpoint_t
     uint64_t checkpoint_sequence;
 
     uint64_t ack_debt;                          // eliciting packets received since the last block sent
+    uint32_t ack_debt_wait;                     // server: maintenance sweeps before a standalone ack may pay the debt. Any packet sent before then pays it
 
     // published per-connection statistics. The running aggregates below keep
     // them current as each send, receive and ack lands. Every field is

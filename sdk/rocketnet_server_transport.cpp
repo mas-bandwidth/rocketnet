@@ -477,6 +477,21 @@ struct rocketnet_server_transport_t
     // payload it reads in place must have at least 8 readable bytes past the
     // end of its data -- the storage is the last carve, so the slack is real.
     uint8_t * payload_storage;
+
+    // One pass over the clients on the caller's threads (rocketnet_server_open_t). Without a parallel_for
+    // each packet is processed on the main thread as it is taken.
+    rocketnet_parallel_for_function_t parallel_for = NULL;
+    void * parallel_for_context = NULL;
+    rocketnet_server_client_pass_t * client_pass = NULL;    // the message layer's part of the pass
+    void * client_pass_context = NULL;
+    struct rocketnet_server_open_t * opens;                 // payloads.capacity: one for each packet of the update
+    int * open_first;                                       // by client: his chain's first packet and its last, -1 for none
+    int * open_last;
+    int * pass_ended;                                       // by client: ROCKETNET_SERVER_PASS_*
+    int * pass_acked;                                       // by client: the ids in his segment of the acks
+    int * pass_result;                                      // by client: what client_pass returned, or ROCKETNET_SERVER_NOT_PASSED
+    int open_num_slots;                                     // payload_storage slots taken by this update's packets
+    uint64_t open_map_generation;                           // the encryption map's next generation when the packets were looked up
 };
 
 // The carves behind the transport's fixed part, in order, and the whole
@@ -491,6 +506,7 @@ struct rocketnet_server_transport_layout_t
     uint64_t ring_info, ring_data, ring_sends, ring_send_client_index, ring_accepted;
     uint64_t disconnect_bursts_offset, disconnect_burst_keys, disconnect_plaintext;
     uint64_t payload_client_index, payload_connection_id, payload_sequence, payload_data, payload_bytes, payload_storage;
+    uint64_t opens, open_first, open_last, pass_ended, pass_acked, pass_result;
     uint64_t bytes;
 };
 
@@ -563,6 +579,12 @@ static bool rocketnet_server_transport_layout( int max_clients, int payload_ring
     layout->payload_sequence = rocketnet_carve( carve, receive, sizeof( uint64_t ) );
     layout->payload_data = rocketnet_carve( carve, receive, sizeof( uint8_t * ) );
     layout->payload_bytes = rocketnet_carve( carve, receive, sizeof( int ) );
+    layout->opens = rocketnet_carve( carve, receive, sizeof( rocketnet_server_open_t ) );
+    layout->open_first = rocketnet_carve( carve, (uint64_t) max_clients, sizeof( int ) );
+    layout->open_last = rocketnet_carve( carve, (uint64_t) max_clients, sizeof( int ) );
+    layout->pass_ended = rocketnet_carve( carve, (uint64_t) max_clients, sizeof( int ) );
+    layout->pass_acked = rocketnet_carve( carve, (uint64_t) max_clients, sizeof( int ) );
+    layout->pass_result = rocketnet_carve( carve, (uint64_t) max_clients, sizeof( int ) );
     layout->payload_storage = rocketnet_carve( carve, receive, ROCKETNET_SERVER_PAYLOAD_SLOT_BYTES );
     rocketnet_carve( carve, 1, 8, 1 );
 
@@ -654,6 +676,17 @@ static rocketnet_server_transport_t * rocketnet_server_transport_allocate( void 
     payloads->payload_data = (uint8_t **) ( base + layout.payload_data );
     payloads->payload_bytes = (int *) ( base + layout.payload_bytes );
     server_transport->payload_storage = base + layout.payload_storage;
+    server_transport->opens = (rocketnet_server_open_t *) ( base + layout.opens );
+    server_transport->open_first = (int *) ( base + layout.open_first );
+    server_transport->open_last = (int *) ( base + layout.open_last );
+    server_transport->pass_ended = (int *) ( base + layout.pass_ended );
+    server_transport->pass_acked = (int *) ( base + layout.pass_acked );
+    server_transport->pass_result = (int *) ( base + layout.pass_result );
+    for ( int i = 0; i < max_clients; ++i )
+    {
+        server_transport->open_first[i] = -1;
+        server_transport->pass_result[i] = ROCKETNET_SERVER_NOT_PASSED;
+    }
     ROCKETNET_RED_ZONE_CARVE( base, rocketnet_server_transport_layout( max_clients, payload_ring_packets, &layout, mode ) );     // ASan builds: poison the red zones between the carves (sdk/rocketnet_memory.h)
     return server_transport;
 }
@@ -4574,12 +4607,188 @@ void rocketnet_server_transport_set_payload_batch_capacity_for_test( int payload
 static const int rocketnet_server_test_payload_batch_capacity = 0;
 #endif // #if ROCKETNET_DEV
 
+// proofs/tla/RNClientPass.tla Pass: clients begin to end, on any thread. Everything one client's update asks for is
+// done here, so his memory is visited once
+
+static void rocketnet_server_pass_clients( void * data, int begin, int end )
+{
+    struct rocketnet_server_transport_t * server_transport = (struct rocketnet_server_transport_t *) data;
+    struct rocketnet_server_protocol_t * protocol = &server_transport->protocol;
+    struct rocketnet_server_acks_t * acks = protocol->acks;
+    uint64_t counters[ROCKETNET_NUM_COUNTERS] = {};
+
+    for ( int i = begin; i < end; i++ )
+    {
+        const int first = server_transport->open_first[i];
+        server_transport->pass_result[i] = ROCKETNET_SERVER_NOT_PASSED;
+        if ( !rocketnet_client_slots_connected( protocol->client_slots, i ) )
+        {
+            rocketnet_assert( first < 0 );
+            continue;
+        }
+
+        struct rocketnet_server_pass_t pass = {};
+        pass.counters = counters;
+        pass.acked_ids = acks->segments + (size_t) i * (size_t) acks->depth;
+        pass.acked_capacity = acks->depth;
+        if ( first >= 0 )
+        {
+            rocketnet_server_protocol_pass_client( protocol, server_transport->opens, first, server_transport->time, &pass );
+
+            struct rocketnet_server_wire_totals_t * totals = &server_transport->client_wire_totals[i];
+            const int header_bytes = rocketnet_wire_header_bytes( rocketnet_encryption_map_address( protocol->encryption_map, server_transport->opens[first].mapping_index )->type );
+            for ( int k = first; k >= 0 && server_transport->opens[k].done; k = server_transport->opens[k].next )
+            {
+                totals->packets_received++;
+                totals->bytes_received += (uint64_t) ( server_transport->opens[k].packet_bytes + header_bytes );
+            }
+        }
+        server_transport->pass_ended[i] = pass.ended;
+        server_transport->pass_acked[i] = pass.num_acked;
+
+        if ( server_transport->client_pass )
+        {
+            server_transport->pass_result[i] = server_transport->client_pass( server_transport->client_pass_context, i, pass.ended != ROCKETNET_SERVER_PASS_GOES_ON,
+                                                                              pass.acked_ids, pass.num_acked, server_transport->opens, first );
+        }
+    }
+
+    for ( int i = 0; i < ROCKETNET_NUM_COUNTERS; i++ )
+    {
+        if ( counters[i] )
+        {
+            rocketnet_platform_atomic_add_u64( (volatile uint64_t *) &server_transport->counters.values[i], counters[i] );
+        }
+    }
+}
+
+// proofs/tla/RNClientPass.tla Gather: the main thread, in slot order, with every pass over
+
+static void rocketnet_server_pass_gather( struct rocketnet_server_transport_t * server_transport, int count )
+{
+    struct rocketnet_server_protocol_t * protocol = &server_transport->protocol;
+    struct rocketnet_server_acks_t * acks = protocol->acks;
+
+    if ( !server_transport->client_pass )
+    {
+        // nobody took the payloads and the acknowledgements in the pass: they are this update's batches
+        for ( int i = 0; i < count; i++ )
+        {
+            const struct rocketnet_server_open_t * open = &server_transport->opens[i];
+            if ( !open->done || !open->payload )
+            {
+                continue;
+            }
+            const int index = server_transport->payloads.num_payloads++;
+            const int client_index = rocketnet_server_mapping_client_index( server_transport, open->mapping_index );
+            server_transport->payloads.client_index[index] = client_index;
+            server_transport->payloads.connection_id[index] = rocketnet_server_protocol_connection_id( protocol, client_index );
+            server_transport->payloads.payload_data[index] = open->opened + ( open->payload - open->opened );
+            server_transport->payloads.payload_bytes[index] = open->payload_bytes;
+            server_transport->payloads.sequence[index] = open->payload_sequence;
+        }
+    }
+
+    for ( int i = 0; i < acks->max_clients; i++ )
+    {
+        if ( server_transport->open_first[i] < 0 )
+        {
+            continue;
+        }
+        server_transport->open_first[i] = -1;
+
+        for ( int k = 0; !server_transport->client_pass && k < server_transport->pass_acked[i] && acks->num_acked < acks->acked_capacity; k++ )
+        {
+            acks->acked_packet_ids[acks->num_acked] = acks->segments[(size_t) i * (size_t) acks->depth + (size_t) k];
+            acks->acked_client_index[acks->num_acked] = i;
+            protocol->acked_connection_ids[acks->num_acked] = rocketnet_server_protocol_connection_id( protocol, i );
+            acks->num_acked++;
+        }
+
+        rocketnet_server_protocol_pass_ended( protocol, i, server_transport->pass_ended[i] );
+    }
+}
+
+// proofs/tla/RNClientPass.tla Dispatch: looks up an update's session packets, count packets whose bytes are packet( i ), chains them by client and runs the pass.
+// What it leaves (requests, responses, probes, packets with no connection) receive_one processes afterwards, in arrival
+// order and with the look ups made here.
+
+template <typename Packet>
+static void rocketnet_server_open_packets( struct rocketnet_server_transport_t * server_transport, const rocketnet_address_t * from,
+                                           const int * packet_bytes, int count, const Packet & packet )
+{
+    rocketnet_assert( count <= server_transport->payloads.capacity );
+
+    struct rocketnet_server_protocol_t * protocol = &server_transport->protocol;
+    server_transport->open_num_slots = 0;
+    server_transport->open_map_generation = rocketnet_encryption_map_next_generation( protocol->encryption_map );
+
+    for ( int i = 0; i < count; i++ )
+    {
+        struct rocketnet_server_open_t * open = &server_transport->opens[i];
+        open->packet_data = packet( i );
+        open->packet_bytes = packet_bytes[i];
+        open->opened = NULL;
+        open->payload = NULL;
+        open->done = false;
+        open->mapping_index = ROCKETNET_SERVER_MAPPING_NOT_LOOKED_UP;
+        open->next = -1;
+        open->shape_valid = open->packet_bytes >= 0 && open->packet_bytes <= ROCKETNET_RECEIVE_CEILING &&
+                            rocketnet_server_packet_shape_valid( protocol, open->packet_data, open->packet_bytes );
+
+        if ( !open->shape_valid || rocketnet_session_min_wire_bytes( open->packet_data[0] ) == 0 )
+        {
+            continue;
+        }
+
+        open->mapping_index = rocketnet_encryption_map_find( protocol->encryption_map, &from[i] );
+        const int client_index = rocketnet_server_mapping_client_index( server_transport, open->mapping_index );
+        if ( client_index < 0 )
+        {
+            open->owner_generation = open->mapping_index < 0 ? 0 : rocketnet_encryption_map_owner_generation( protocol->encryption_map, open->mapping_index );
+            continue;
+        }
+
+        open->owner_generation = rocketnet_encryption_map_owner_generation( protocol->encryption_map, open->mapping_index );
+        open->opened = server_transport->payload_storage + server_transport->open_num_slots++ * ROCKETNET_SERVER_PAYLOAD_SLOT_BYTES;
+
+        if ( server_transport->open_first[client_index] < 0 )
+        {
+            server_transport->open_first[client_index] = i;
+        }
+        else
+        {
+            server_transport->opens[server_transport->open_last[client_index]].next = i;
+        }
+        server_transport->open_last[client_index] = i;
+    }
+
+    server_transport->parallel_for( server_transport->parallel_for_context, rocketnet_server_pass_clients, server_transport, protocol->acks->max_clients );
+    rocketnet_server_pass_gather( server_transport, count );
+}
+
 static void rocketnet_server_receive_one( struct rocketnet_server_transport_t * server_transport, const rocketnet_address_t * from,
                                           uint8_t * packet_data, int packet_bytes, int view_index,
-                                          uint64_t current_timestamp, rocketnet_time_t current_time )
+                                          uint64_t current_timestamp, rocketnet_time_t current_time,
+                                          const struct rocketnet_server_open_t * open )
 {
-    const bool shape_valid = rocketnet_server_packet_shape_valid( &server_transport->protocol, packet_data, packet_bytes );
-    const int mapping_index = rocketnet_server_receive_mapping_index( server_transport, shape_valid, from );
+    if ( open && open->done )
+    {
+        // the pass did the rest
+        server_transport->server_stats.packets_received++;
+        server_transport->server_stats.bytes_received += (uint64_t) ( packet_bytes + rocketnet_wire_header_bytes( from->type ) );
+        if ( view_index >= 0 && open->outcome == ROCKETNET_SERVER_PROCESS_ACCEPTED && server_transport->io.operations->client_accepted )
+        {
+            server_transport->io.operations->client_accepted( server_transport->io.instance, view_index );
+        }
+        return;
+    }
+
+    const bool shape_valid = open ? open->shape_valid : rocketnet_server_packet_shape_valid( &server_transport->protocol, packet_data, packet_bytes );
+    const bool looked_up = open && open->mapping_index != ROCKETNET_SERVER_MAPPING_NOT_LOOKED_UP &&
+                           rocketnet_encryption_map_find_holds( server_transport->protocol.encryption_map, open->mapping_index,
+                                                                open->owner_generation, server_transport->open_map_generation );
+    const int mapping_index = looked_up ? open->mapping_index : rocketnet_server_receive_mapping_index( server_transport, shape_valid, from );
     const int wire_client_before = rocketnet_server_mapping_client_index( server_transport, mapping_index );
     rocketnet_server_wire_totals_add_received( server_transport, wire_client_before, from, packet_bytes );
 
@@ -4590,9 +4799,13 @@ static void rocketnet_server_receive_one( struct rocketnet_server_transport_t * 
                                        rocketnet_server_test_payload_batch_capacity < server_transport->payloads.capacity
                                    ? rocketnet_server_test_payload_batch_capacity
                                    : server_transport->payloads.capacity;
-    const bool payload_slot_free = server_transport->payloads.num_payloads < batch_capacity;
     uint8_t payload_overflow[ROCKETNET_SERVER_PAYLOAD_SLOT_BYTES];
-    uint8_t * opened = payload_slot_free ? server_transport->payload_storage + server_transport->payloads.num_payloads * ROCKETNET_SERVER_PAYLOAD_SLOT_BYTES : payload_overflow;
+    const bool has_slot = open && open->opened;                                                     // it was given one with the rest of the update's
+    const int next_slot = server_transport->parallel_for ? server_transport->open_num_slots : server_transport->payloads.num_payloads;
+    const bool payload_slot_free = server_transport->payloads.num_payloads < batch_capacity && ( has_slot || next_slot < server_transport->payloads.capacity );
+    uint8_t * opened = has_slot            ? open->opened
+                       : payload_slot_free ? server_transport->payload_storage + next_slot * ROCKETNET_SERVER_PAYLOAD_SLOT_BYTES
+                                           : payload_overflow;
     const uint8_t * payload = NULL;
     int payload_bytes = 0;
     int payload_client_index = -1;
@@ -4657,6 +4870,7 @@ static void rocketnet_server_receive_one( struct rocketnet_server_transport_t * 
         server_transport->payloads.payload_bytes[index] = payload_bytes;
         server_transport->payloads.sequence[index] = server_transport->protocol.payload_sequence;
         server_transport->payloads.num_payloads++;
+        server_transport->open_num_slots += has_slot ? 0 : 1;
     }
     else if ( payload && payload_bytes > 0 )
     {
@@ -4862,6 +5076,16 @@ static void rocketnet_server_transport_update_receive_body( struct rocketnet_ser
             num_received = received->num_packets;
         }
 
+        // a transport whose view is larger than the payload batch opens the rest as they are processed
+        const int num_opens = !server_transport->parallel_for                      ? 0
+                              : num_received < server_transport->payloads.capacity ? num_received
+                                                                                   : server_transport->payloads.capacity;
+        if ( server_transport->parallel_for )
+        {
+            rocketnet_server_open_packets( server_transport, received->from, received->packet_bytes, num_opens, [received]( int i )
+                                           { return received->packet_data[i]; } );
+        }
+
         for ( int i = 0; i < num_received; i++ )
         {
             if ( received->packet_bytes[i] < 0 || received->packet_bytes[i] > ROCKETNET_RECEIVE_CEILING )
@@ -4877,7 +5101,8 @@ static void rocketnet_server_transport_update_receive_body( struct rocketnet_ser
             server_transport->stats_frames[stats_index].packets_received++;
             server_transport->stats_frames[stats_index].bytes_received += (uint64_t) ( received->packet_bytes[i] + rocketnet_wire_header_bytes( received->from[i].type ) );
 
-            rocketnet_server_receive_one( server_transport, &received->from[i], received->packet_data[i], received->packet_bytes[i], i, current_timestamp, current_time );
+            rocketnet_server_receive_one( server_transport, &received->from[i], received->packet_data[i], received->packet_bytes[i], i, current_timestamp, current_time,
+                                          i < num_opens ? &server_transport->opens[i] : NULL );
         }
     }
     else
@@ -4915,6 +5140,14 @@ static void rocketnet_server_transport_update_receive_body( struct rocketnet_ser
             num_received = batch_capacity;
         }
 
+        const bool open_packets = server_transport->parallel_for != NULL;
+        if ( open_packets )
+        {
+            rocketnet_server_open_packets( server_transport, receive_buffer->from, receive_buffer->packet_bytes, num_received,
+                                           [receive_buffer]( int i )
+                                           { return (const uint8_t *) receive_buffer->data + i * ROCKETNET_RECEIVE_CEILING; } );
+        }
+
         for ( int i = 0; i < num_received; i++ )
         {
             struct rocketnet_address_t from = receive_buffer->from[i];
@@ -4944,7 +5177,8 @@ static void rocketnet_server_transport_update_receive_body( struct rocketnet_ser
                 continue;
             }
 
-            rocketnet_server_receive_one( server_transport, &from, receive_frame, packet_bytes, -1, current_timestamp, current_time );
+            rocketnet_server_receive_one( server_transport, &from, receive_frame, packet_bytes, -1, current_timestamp, current_time,
+                                          open_packets ? &server_transport->opens[i] : NULL );
         }
     }
 
@@ -5042,6 +5276,11 @@ static void rocketnet_server_transport_update_finish_body( struct rocketnet_serv
         {
             server_transport->maintenance_next_client = ( i + 1 ) % max_clients;
             continue;
+        }
+
+        if ( acks->endpoints[i].ack_debt_wait > 0 )
+        {
+            acks->endpoints[i].ack_debt_wait--;
         }
 
         if ( acks->endpoints[i].internal_error )
@@ -6745,12 +6984,38 @@ void rocketnet_server_transport_set_ack_of_ack( struct rocketnet_server_transpor
 }
 
 void rocketnet_server_transport_set_takeover( struct rocketnet_server_transport_t * server_transport, int silence_milliseconds )
+void rocketnet_server_transport_set_parallel_for( struct rocketnet_server_transport_t * server_transport, rocketnet_parallel_for_function_t parallel_for, void * context )
 {
     if ( !rocketnet_api_null_guard( server_transport ) )
     {
         return;
     }
     server_transport->protocol.takeover_silence = ROCKETNET_TIME_MS( silence_milliseconds > 0 ? silence_milliseconds : 0 );
+    // the pass writes acknowledged ids into the deferred apply's segments, and the compact mode keeps its own idle rules
+    const bool can_pass = server_transport->protocol.acks && server_transport->protocol.acks->deferred && !server_transport->protocol.low_bandwidth;
+    server_transport->parallel_for = can_pass ? parallel_for : NULL;
+    server_transport->parallel_for_context = context;
+}
+
+bool rocketnet_server_transport_passes_clients( const struct rocketnet_server_transport_t * server_transport )
+{
+    return server_transport->parallel_for && server_transport->state == ROCKETNET_SERVER_TRANSPORT_RUNNING;
+}
+
+void rocketnet_server_transport_set_client_pass( struct rocketnet_server_transport_t * server_transport, rocketnet_server_client_pass_t * client_pass, void * context )
+{
+    server_transport->client_pass = client_pass;
+    server_transport->client_pass_context = context;
+}
+
+int rocketnet_server_transport_pass_result( const struct rocketnet_server_transport_t * server_transport, int client_index )
+{
+    return server_transport->pass_result[client_index];
+}
+
+void rocketnet_server_transport_accept_client_payload( struct rocketnet_server_transport_t * server_transport, int client_index, uint64_t sequence )
+{
+    rocketnet_server_protocol_accept_payload( &server_transport->protocol, client_index, rocketnet_server_protocol_connection_id( &server_transport->protocol, client_index ), sequence, true );
 }
 
 void rocketnet_server_transport_client_ack_stats( struct rocketnet_server_transport_t * server_transport, int client_index, struct rocketnet_ack_stats_t * stats )

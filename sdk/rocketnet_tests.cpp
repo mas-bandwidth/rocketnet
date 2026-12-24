@@ -8980,6 +8980,7 @@ static const char * rocketnet_test_exports[] = {
     "rocketnet_server_receipts",
     "rocketnet_server_set_send_kbps",
     "rocketnet_server_set_ack_of_ack",
+    "rocketnet_server_set_parallel_for",
     "rocketnet_server_client_ack_stats",
     "rocketnet_server_stats",
     "rocketnet_server_client_stats",
@@ -9058,6 +9059,7 @@ static const char * rocketnet_test_public_null_case_exports[] = {
     "rocketnet_server_receipts",
     "rocketnet_server_set_send_kbps",
     "rocketnet_server_set_ack_of_ack",
+    "rocketnet_server_set_parallel_for",
     "rocketnet_server_client_ack_stats",
     "rocketnet_server_stats",
     "rocketnet_server_client_stats",
@@ -9197,6 +9199,7 @@ static const char * rocketnet_test_layer_exports[] = {
     "rocketnet_server_transport_stats",
     "rocketnet_server_transport_client_stats",
     "rocketnet_server_transport_set_ack_of_ack",
+    "rocketnet_server_transport_set_parallel_for",
     "rocketnet_server_transport_client_ack_stats",
     "rocketnet_server_transport_acked_packets",
     "rocketnet_server_transport_acked_connection_ids",
@@ -9343,6 +9346,7 @@ static const char * rocketnet_test_layer_null_case_exports[] = {
     "rocketnet_server_transport_stats",
     "rocketnet_server_transport_client_stats",
     "rocketnet_server_transport_set_ack_of_ack",
+    "rocketnet_server_transport_set_parallel_for",
     "rocketnet_server_transport_client_ack_stats",
     "rocketnet_server_transport_acked_packets",
     "rocketnet_server_transport_acked_connection_ids",
@@ -9600,6 +9604,7 @@ void rocketnet_test_public_api_null()
     RN_TEST_ONE_MISUSE( rocketnet_check( rocketnet_server_receive_messages( NULL ) == NULL ) );
     RN_TEST_ONE_MISUSE( rocketnet_check( rocketnet_server_receipts( NULL, 0, receipts, 2 ) == 0 ) );
     RN_TEST_ONE_MISUSE( rocketnet_server_set_ack_of_ack( NULL, true ) );
+    RN_TEST_ONE_MISUSE( rocketnet_server_set_parallel_for( NULL, NULL, NULL ) );
     {
         struct rocketnet_ack_stats_t stats;
         RN_TEST_ONE_MISUSE( rocketnet_server_client_ack_stats( NULL, 0, NULL ) );
@@ -9998,6 +10003,10 @@ void rocketnet_test_public_api_null_is_a_counted_no_op()
 
     before = rocketnet_api_misuse_count();
     rocketnet_server_transport_set_ack_of_ack( NULL, true );
+    rocketnet_check( rocketnet_api_misuse_count() == before + 1 );
+
+    before = rocketnet_api_misuse_count();
+    rocketnet_server_transport_set_parallel_for( NULL, NULL, NULL );
     rocketnet_check( rocketnet_api_misuse_count() == before + 1 );
 
     before = rocketnet_api_misuse_count();

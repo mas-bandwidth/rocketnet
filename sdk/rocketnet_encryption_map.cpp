@@ -479,6 +479,23 @@ uint64_t rocketnet_encryption_map_owner_generation( const struct rocketnet_encry
     return map->generation[index];
 }
 
+uint64_t rocketnet_encryption_map_next_generation( const struct rocketnet_encryption_map_t * map )
+{
+    rocketnet_assert( map );
+    return map->next_generation;
+}
+
+bool rocketnet_encryption_map_find_holds( const struct rocketnet_encryption_map_t * map, int index, uint64_t owner_generation, uint64_t next_generation )
+{
+    rocketnet_assert( map );
+    if ( index < 0 )
+    {
+        return map->next_generation == next_generation;
+    }
+    rocketnet_assert( index < map->capacity );
+    return map->address[index].type != ROCKETNET_ADDRESS_NONE && map->generation[index] == owner_generation;
+}
+
 // proofs/tla/RNFreeStackLayout.tla Release: only a live, generation-matched slot is pushed
 static bool rocketnet_encryption_map_remove_generation( struct rocketnet_encryption_map_t * map,
                                                         uint64_t index_value, uint64_t owner_generation )
