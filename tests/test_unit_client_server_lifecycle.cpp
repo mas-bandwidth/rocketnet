@@ -5444,62 +5444,6 @@ static void test_message_client_clock_past_the_ceiling_reaches_its_transport()
     lifecycle_world_destroy( &world );
 }
 REGISTER_UNIT_TEST( test_message_client_clock_past_the_ceiling_reaches_its_transport );
-#endif // #if ROCKETNET_DEV
-
-#if !ROCKETNET_DEV
-// Production keeps the public default and range oracle without compiling the
-// caller-stepped lifecycle fixture or its environment hooks.
-
-static void test_config_packets_per_update_range()
-{
-    static const uint8_t packet_filter[ROCKETNET_PACKET_FILTER_BYTES] = { 0x31, 0x43, 0x59, 0x71 };
-    rocketnet_quiet( 1 );
-
-    rocketnet_client_config_t client_config;
-    check( rocketnet_client_default_config( &client_config ) == ROCKETNET_STATUS_OK );
-    memcpy( client_config.packet_filter, packet_filter, sizeof( client_config.packet_filter ) );
-    check( client_config.packets_per_update == 256 );
-
-    rocketnet_server_config_t server_config;
-    check( rocketnet_server_default_config( &server_config ) == ROCKETNET_STATUS_OK );
-    server_config.protocol_id = LIFECYCLE_PROTOCOL;
-    server_config.max_clients = 1;
-    memset( server_config.server_key, 0x52, sizeof( server_config.server_key ) );
-    memcpy( server_config.packet_filter, packet_filter, sizeof( server_config.packet_filter ) );
-    check( server_config.packets_per_update == 256 );
-
-    enum rocketnet_status_t create_status = ROCKETNET_TEST_STATUS_UNSET;
-    client_config.packets_per_update = 1024;
-
-    rocketnet_client_t * client = rocketnet_client_create( NULL, &client_config, &create_status );
-    check( client != NULL && create_status == ROCKETNET_STATUS_OK );
-    rn_test_client_stop_and_destroy( client );
-    client_config.packets_per_update = 1025;
-    create_status = ROCKETNET_TEST_STATUS_UNSET;
-    client = rocketnet_client_create( NULL, &client_config, &create_status );
-    check( client == NULL && create_status != ROCKETNET_STATUS_OK && create_status != ROCKETNET_TEST_STATUS_UNSET );
-    client_config.packets_per_update = 0;
-    create_status = ROCKETNET_TEST_STATUS_UNSET;
-    client = rocketnet_client_create( NULL, &client_config, &create_status );
-    check( client == NULL && create_status != ROCKETNET_STATUS_OK && create_status != ROCKETNET_TEST_STATUS_UNSET );
-
-    server_config.packets_per_update = 1024;
-    create_status = ROCKETNET_TEST_STATUS_UNSET;
-
-    rocketnet_server_t * server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &server_config, &create_status );
-    check( server != NULL && create_status == ROCKETNET_STATUS_OK );
-    rn_test_server_stop_and_destroy( server );
-    server_config.packets_per_update = 1025;
-    create_status = ROCKETNET_TEST_STATUS_UNSET;
-    server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &server_config, &create_status );
-    check( server == NULL && create_status != ROCKETNET_STATUS_OK && create_status != ROCKETNET_TEST_STATUS_UNSET );
-    server_config.packets_per_update = 0;
-    create_status = ROCKETNET_TEST_STATUS_UNSET;
-    server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &server_config, &create_status );
-    check( server == NULL && create_status != ROCKETNET_STATUS_OK && create_status != ROCKETNET_TEST_STATUS_UNSET );
-}
-REGISTER_UNIT_TEST( test_config_packets_per_update_range );
-
 // rocketnet_server_set_takeover through the public calls: a client whose
 // connection has died comes back on a full server with a fresh token for the same
 // client id. Without the setting it is refused until the old connection has timed
@@ -5559,6 +5503,7 @@ static void test_public_takeover()
     lifecycle_world_destroy( &world );
 }
 REGISTER_UNIT_TEST( test_public_takeover );
+
 // rocketnet_conditions_t's two newest fields: what the connection's own send
 // budget dropped, which is no loss of the path's, and the newest packet the
 // client has from the server. A caller built before them passes a smaller size,
@@ -5624,4 +5569,59 @@ static void test_public_conditions_drops_and_newest_packet()
 }
 REGISTER_UNIT_TEST( test_public_conditions_drops_and_newest_packet );
 
+#endif // #if ROCKETNET_DEV
+
+#if !ROCKETNET_DEV
+// Production keeps the public default and range oracle without compiling the
+// caller-stepped lifecycle fixture or its environment hooks.
+
+static void test_config_packets_per_update_range()
+{
+    static const uint8_t packet_filter[ROCKETNET_PACKET_FILTER_BYTES] = { 0x31, 0x43, 0x59, 0x71 };
+    rocketnet_quiet( 1 );
+
+    rocketnet_client_config_t client_config;
+    check( rocketnet_client_default_config( &client_config ) == ROCKETNET_STATUS_OK );
+    memcpy( client_config.packet_filter, packet_filter, sizeof( client_config.packet_filter ) );
+    check( client_config.packets_per_update == 256 );
+
+    rocketnet_server_config_t server_config;
+    check( rocketnet_server_default_config( &server_config ) == ROCKETNET_STATUS_OK );
+    server_config.protocol_id = LIFECYCLE_PROTOCOL;
+    server_config.max_clients = 1;
+    memset( server_config.server_key, 0x52, sizeof( server_config.server_key ) );
+    memcpy( server_config.packet_filter, packet_filter, sizeof( server_config.packet_filter ) );
+    check( server_config.packets_per_update == 256 );
+
+    enum rocketnet_status_t create_status = ROCKETNET_TEST_STATUS_UNSET;
+    client_config.packets_per_update = 1024;
+
+    rocketnet_client_t * client = rocketnet_client_create( NULL, &client_config, &create_status );
+    check( client != NULL && create_status == ROCKETNET_STATUS_OK );
+    rn_test_client_stop_and_destroy( client );
+    client_config.packets_per_update = 1025;
+    create_status = ROCKETNET_TEST_STATUS_UNSET;
+    client = rocketnet_client_create( NULL, &client_config, &create_status );
+    check( client == NULL && create_status != ROCKETNET_STATUS_OK && create_status != ROCKETNET_TEST_STATUS_UNSET );
+    client_config.packets_per_update = 0;
+    create_status = ROCKETNET_TEST_STATUS_UNSET;
+    client = rocketnet_client_create( NULL, &client_config, &create_status );
+    check( client == NULL && create_status != ROCKETNET_STATUS_OK && create_status != ROCKETNET_TEST_STATUS_UNSET );
+
+    server_config.packets_per_update = 1024;
+    create_status = ROCKETNET_TEST_STATUS_UNSET;
+
+    rocketnet_server_t * server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &server_config, &create_status );
+    check( server != NULL && create_status == ROCKETNET_STATUS_OK );
+    rn_test_server_stop_and_destroy( server );
+    server_config.packets_per_update = 1025;
+    create_status = ROCKETNET_TEST_STATUS_UNSET;
+    server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &server_config, &create_status );
+    check( server == NULL && create_status != ROCKETNET_STATUS_OK && create_status != ROCKETNET_TEST_STATUS_UNSET );
+    server_config.packets_per_update = 0;
+    create_status = ROCKETNET_TEST_STATUS_UNSET;
+    server = rocketnet_server_create( NULL, "127.0.0.1:0", NULL, &server_config, &create_status );
+    check( server == NULL && create_status != ROCKETNET_STATUS_OK && create_status != ROCKETNET_TEST_STATUS_UNSET );
+}
+REGISTER_UNIT_TEST( test_config_packets_per_update_range );
 #endif // #if !ROCKETNET_DEV
