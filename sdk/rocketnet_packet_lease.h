@@ -37,6 +37,10 @@ struct rocketnet_lease_attempts_t
 // lets more than limit through. What a line has left when the fill ends was
 // counted and not used.
 
+#if defined( _MSC_VER )
+#pragma warning( push )
+#pragma warning( disable : 4324 )     // the shares are cache-line aligned; the padding is the point
+#endif // #if defined( _MSC_VER )
 struct rocketnet_lease_attempts_by_line_t
 {
     std::atomic<uint64_t> used{ 0 };
@@ -76,6 +80,9 @@ struct rocketnet_lease_attempts_by_line_t
         }
     }
 };
+#if defined( _MSC_VER )
+#pragma warning( pop )
+#endif // #if defined( _MSC_VER )
 
 // Contexts remain convenient caller-owned views. This table owns the metadata
 // used by finish/abort. Slots are immutable during a fill; consuming a copied

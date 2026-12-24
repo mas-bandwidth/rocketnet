@@ -1171,10 +1171,17 @@ int rocketnet_term_internal()
 
 uint64_t rocketnet_next_packet_lease_id()
 {
+#if defined( _MSC_VER )
+#pragma warning( push )
+#pragma warning( disable : 4324 )     // a line of threads to a cache line: the padding is the point
+#endif // #if defined( _MSC_VER )
     struct alignas( 64 ) tickets_t
     {
         std::atomic<uint64_t> next{ 0 };
     };
+#if defined( _MSC_VER )
+#pragma warning( pop )
+#endif // #if defined( _MSC_VER )
 
     static constexpr uint64_t lines = ROCKETNET_FILL_PHASE_FILL_LINES;
     static tickets_t tickets[lines];

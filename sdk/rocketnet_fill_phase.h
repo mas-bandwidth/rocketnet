@@ -212,6 +212,10 @@ inline int rocketnet_fill_phase_line_of( uint64_t thread_id )
 
 #define ROCKETNET_FILL_SHARE                    32
 
+#if defined( _MSC_VER )
+#pragma warning( push )
+#pragma warning( disable : 4324 )     // structure was padded due to alignment specifier
+#endif // #if defined( _MSC_VER )
 struct alignas( 64 ) rocketnet_fill_share_t
 {
     std::atomic<uint64_t> word{ 0 };
@@ -267,6 +271,9 @@ struct alignas( 64 ) rocketnet_fill_share_t
         }
     }
 };
+#if defined( _MSC_VER )
+#pragma warning( pop )
+#endif // #if defined( _MSC_VER )
 
 // num_clients is the server's max_clients; clients is storage for that many
 // entries (constructed, any contents: init clears them); the counters may be NULL
