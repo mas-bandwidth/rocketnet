@@ -68,11 +68,12 @@ PlacesFor(c) == Slots - Cardinality(live) -
 Init == /\ now = 0 /\ asked = <<>> /\ live = {} /\ heard = <<>> /\ kept = <<>>
         /\ bound = {} /\ promised = <<>> /\ robbed = FALSE /\ thrown = {}
 
+\* one whose time was over before gives nothing up
 GiveWay(t, old, response, fresh) ==
     /\ heard' = [ x \in live |-> IF x \in old THEN now - Timeout ELSE heard[x] ]
     /\ kept' = IF KeepsPlace THEN With(kept, Id(t), now + Deadline) ELSE kept
     /\ promised' = With(promised, Id(t), now + Deadline)
-    /\ thrown' = thrown \cup { <<o, now - heard[o], response, fresh>> : o \in old }
+    /\ thrown' = thrown \cup { <<o, now - heard[o], response, fresh>> : o \in { x \in old : now - heard[x] < Timeout } }
 
 CanRequest(t) ==
     LET old == Holder(Id(t))

@@ -29,7 +29,8 @@
 // last_receive_time, bound from the used-token history, kept from the kept
 // places. promised is the history of what should be kept, so it is what the
 // server keeps, robbed is never true, and thrown is computed here from the
-// silence of the connection that gave way, before it did.
+// silence of the connection that gave way, before it did, unless its own
+// timeout was over.
 //
 // The plant (ROCKETNET_TAKEOVER_PLANT) keeps a place until now. Its effect is
 // a kept place that is over when it is given, which the clean code never has.
@@ -231,7 +232,7 @@ static int trace_takeover( uint64_t seed, int steps, const char * out )
                     continue;
                 }
                 planted = tk_seconds( server->kept_until[i] ) <= w->now;
-                if ( holder != -1 && fresh && silent >= TK_SILENCE )
+                if ( holder != -1 && fresh && silent >= TK_SILENCE && silent < TK_TIMEOUT )
                 {
                     const std::string entry = "<<" + tk_name( c, holder ) + ", " + tla_int( silent ) + ", TRUE, TRUE>>";
                     if ( std::find( w->thrown.begin(), w->thrown.end(), entry ) == w->thrown.end() )
