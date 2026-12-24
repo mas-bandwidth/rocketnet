@@ -21,3 +21,6 @@ sdk/rocketnet_server_transport.cpp pragma-warning-disable f7147679f94b0731:1	MSV
 sdk/rocketnet_message_object.h pragma-warning-disable f7147679f94b0731:1	MSVC C4324 on the message object, padded by its cache-line aligned per-thread open lines; push/pop scoped to that struct
 sdk/rocketnet_uring_queue_worker.h pragma-warning-disable f7147679f94b0731	MSVC C4324 on the cache-line aligned io_uring queue worker (the header compiles on every platform): the padding keeps the worker's lines apart; push/pop scoped to that struct
 sdk/rocketnet_uring_receive_queue.h pragma-warning-disable f7147679f94b0731	MSVC C4324 on the cache-line aligned io_uring receive queue (the header compiles on every platform): the padding keeps the queue's lines apart; push/pop scoped to that struct
+sdk/rocketnet.cpp pragma-warning-disable 1fdaa38b9ddefb58	MSVC C4324 on the cache-line aligned counters that number packet leases, one line for each line of threads; push/pop scoped to that struct
+sdk/rocketnet_fill_phase.h pragma-warning-disable 76f45f35e1f79c2d	MSVC C4324 on the cache-line aligned share of numbers a line of threads takes from: the padding keeps two lines of threads apart; push/pop scoped to that struct
+sdk/rocketnet_packet_lease.h pragma-warning-disable 9e0f8245e5f366d4	MSVC C4324 on the lease count whose shares are cache-line aligned; push/pop scoped to that struct

@@ -176,26 +176,29 @@ static randombytes_implementation fz_random_implementation = {
 #define FZ_HEAD_BYTES 64
 #define FZ_TAIL_BYTES 64
 
+#define FZ_MAX_FREE 1024
+
 struct fz_memory_t
 {
-    fz_memory_t * next;
     size_t bytes;
 };
 
-static fz_memory_t * fz_free_memory;
+static fz_memory_t * fz_free_memory[FZ_MAX_FREE];
+static int fz_num_free;
 
 static void * fz_malloc( void * context, size_t bytes )
 {
     (void) context;
-    fz_memory_t ** at = &fz_free_memory;
-    while ( *at != NULL && ( *at )->bytes != bytes )
+    int at = fz_num_free - 1;
+    while ( at >= 0 && fz_free_memory[at]->bytes != bytes )
     {
-        at = &( *at )->next;
+        at--;
     }
-    fz_memory_t * memory = *at;
-    if ( memory != NULL )
+    fz_memory_t * memory = NULL;
+    if ( at >= 0 )
     {
-        *at = memory->next;
+        memory = fz_free_memory[at];
+        fz_free_memory[at] = fz_free_memory[--fz_num_free];
     }
     else
     {
@@ -220,15 +223,14 @@ static void fz_free( void * context, void * p )
         return;
     }
     fz_memory_t * memory = (fz_memory_t *) (void *) ( (uint8_t *) p - FZ_HEAD_BYTES );
-    if ( memory->bytes < FZ_LARGE_BYTES )
+    if ( memory->bytes < FZ_LARGE_BYTES || fz_num_free == FZ_MAX_FREE )
     {
         FZ_UNPOISON( p, memory->bytes + FZ_TAIL_BYTES );
         free( memory );
         return;
     }
     FZ_POISON( p, memory->bytes );
-    memory->next = fz_free_memory;
-    fz_free_memory = memory;
+    fz_free_memory[fz_num_free++] = memory;
 }
 
 // -----------------------------------------------------------------------
