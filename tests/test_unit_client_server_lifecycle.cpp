@@ -5499,7 +5499,6 @@ static void test_config_packets_per_update_range()
     check( server == NULL && create_status != ROCKETNET_STATUS_OK && create_status != ROCKETNET_TEST_STATUS_UNSET );
 }
 REGISTER_UNIT_TEST( test_config_packets_per_update_range );
-#endif // #if !ROCKETNET_DEV
 
 // rocketnet_server_set_takeover through the public calls: a client whose
 // connection has died comes back on a full server with a fresh token for the same
@@ -5624,3 +5623,5 @@ static void test_public_conditions_drops_and_newest_packet()
     lifecycle_world_destroy( &world );
 }
 REGISTER_UNIT_TEST( test_public_conditions_drops_and_newest_packet );
+
+#endif // #if !ROCKETNET_DEV
