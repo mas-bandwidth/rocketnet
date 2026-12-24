@@ -79,6 +79,7 @@ int rocketnet_derive_connection_keys( struct rocketnet_connection_keys_t * keys,
     ROCKETNET_CRYPTO_TALLY( scalarmult );
     if ( crypto_scalarmult( shared_secret, own_ephemeral_secret_key, remote_ephemeral_public_key ) != 0 )
     {
+        sodium_memzero( shared_secret, sizeof( shared_secret ) );
         return 0;
     }
 
