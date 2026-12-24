@@ -70,7 +70,7 @@ v1.8.0 and v1.7.2 talk to each other in every direction.
 ## Measured
 
 1,000 clients on the in-memory transport, each sending one packet an update; a
-third of them sent 17 messages of 1,100 bytes. x86-64 with 64 processors, both
+third of them sent 17 messages of 1,100 bytes. AMD Ryzen Threadripper 2990WX (x86-64, 32 cores), both
 versions built the same way and run turn about, three runs each, median
 microseconds an update, with little else running on the machine.
 
@@ -83,4 +83,4 @@ microseconds an update, with little else running on the machine.
 
 The two versions differ on 8 and 14 threads because v1.8.0 has
 `rocketnet_server_set_parallel_for` set; v1.7.2 uses the split update there.
-Not yet measured on arm64.
+These are figures of that processor. Not measured on arm64.
