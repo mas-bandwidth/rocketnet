@@ -347,6 +347,24 @@ A Windows caller must select a library for its configuration and CRT. Packages
 built in this mode retain that external dependency. The default vendor is built
 with the same compiler and Debug/Release runtime as RocketNet.
 
+### A faster packet cipher on arm64
+
+The vendored libsodium has vector code for x86-64 only. On arm64 its ChaCha20 is
+portable C, and most of what a sealed packet costs. A build for arm64 Linux,
+Android or Apple can seal with AWS-LC's assembly instead. Give it an unpacked
+AWS-LC source tree (tested with v1.73.0):
+
+```sh
+cmake -B build -DROCKETNET_AWS_LC_DIR=/path/to/aws-lc
+```
+
+One assembly file and the headers it includes are compiled into the library.
+Nothing else of AWS-LC is used, and RocketNet neither holds nor downloads any of
+it: that file is Apache-2.0 OR ISC, and its notice goes with your binaries. The
+packets are the same bytes, so the two ends need not match. libsodium still opens
+packets of more than 128 bytes, because past that a forged packet would cost more
+to refuse. The option is off by default and refused on any other platform.
+
 ## Test binaries and their tiers
 
 After a full build, `./bin/test` runs deterministic unit tests and
