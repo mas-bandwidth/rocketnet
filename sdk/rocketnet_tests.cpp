@@ -9288,7 +9288,7 @@ void rocketnet_test_public_api_null()
         // conditions: a NULL struct or a NULL owner is one misuse, returns false and zeroes what it was given
 
         // every field starts nonzero, set field by field
-        const struct rocketnet_conditions_t garbage = { ROCKETNET_TIME_SECONDS( 7 ), ROCKETNET_TIME_SECONDS( 7 ), 7, 7 };
+        const struct rocketnet_conditions_t garbage = { ROCKETNET_TIME_SECONDS( 7 ), ROCKETNET_TIME_SECONDS( 7 ), 7, 7, 7, 7 };
         struct rocketnet_conditions_t conditions = garbage;
         RN_TEST_ONE_MISUSE( rocketnet_check( !rocketnet_client_conditions( NULL, NULL, (int) sizeof( conditions ) ) ) );
         RN_TEST_ONE_MISUSE( rocketnet_check( !rocketnet_client_conditions( NULL, &conditions, (int) sizeof( conditions ) ) ) );

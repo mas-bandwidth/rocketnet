@@ -206,6 +206,7 @@ bool rn_message_object_conditions( const struct rn_message_object_t * object, in
     const struct rn_ordered_t * ordered = &endpoint->ordered;
     conditions->reliable_in_flight = ordered->send.next >= ordered->send.U ? ordered->send.next - ordered->send.U : 0;
     conditions->send_refused = endpoint->send_refused;
+    conditions->unreliable_over_budget = endpoint->unreliable_over_budget;
     if ( conditions->reliable_in_flight > 0 && ordered->ack.has_oldest )
     {
         const rocketnet_time_t from = ordered->ack.last_progress > ordered->ack.oldest_first_send ? ordered->ack.last_progress : ordered->ack.oldest_first_send;
@@ -719,6 +720,10 @@ static void rn_message_flush_unreliable( rn_message_object_t * object, int index
         for ( int i = 0; i < records; ++i )
         {
             rn_message_count( object, failed_counter );
+        }
+        if ( failed_counter == ROCKETNET_COUNTER_MESSAGE_UNRELIABLE_OVER_BUDGET )
+        {
+            connection->unreliable_over_budget += (uint64_t) records;
         }
 
         for ( uint32_t i = 0; i < build->receipt_count; ++i )

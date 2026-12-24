@@ -5444,6 +5444,71 @@ static void test_message_client_clock_past_the_ceiling_reaches_its_transport()
     lifecycle_world_destroy( &world );
 }
 REGISTER_UNIT_TEST( test_message_client_clock_past_the_ceiling_reaches_its_transport );
+// rocketnet_conditions_t's two newest fields: what the connection's own send
+// budget dropped, which is no loss of the path's, and the newest packet the
+// client has from the server. A caller built before them passes a smaller size,
+// and nothing past it is written
+
+static void test_public_conditions_drops_and_newest_packet()
+{
+    lifecycle_world_t world;
+    lifecycle_world_create( &world, 2, 2 );
+    lifecycle_connect( &world, 0, 1 );
+    lifecycle_connect( &world, 1, 2 );
+    const int slot = rocketnet_client_index( world.clients[0] );
+    const int other = rocketnet_client_index( world.clients[1] );
+    check( rocketnet_server_set_send_kbps( world.server, slot, 64 ) == ROCKETNET_STATUS_OK );
+
+    rocketnet_conditions_t before, after, server, untouched;
+    check( rocketnet_client_conditions( world.clients[0], &before, (int) sizeof( before ) ) );
+    rocketnet_server_client_stats_t sent_before, sent_after;
+    rocketnet_server_client_stats( world.server, slot, &sent_before );
+
+    for ( int frame = 0; frame < 60; frame++ )
+    {
+        for ( int m = 0; m < 4; m++ )
+        {
+            uint8_t * p = rocketnet_server_start_message( world.server, (uint64_t) slot, 0, ROCKETNET_RELIABILITY_UNRELIABLE, 1000 );
+            if ( p )
+            {
+                memset( p, m, 1000 );
+                check( rocketnet_server_finish_message( world.server, 1000 ) != 0 );
+            }
+        }
+        lifecycle_pump( &world );
+        while ( rocketnet_client_receive_messages( world.clients[0] ) != NULL )
+        {
+        }
+    }
+    lifecycle_now = world.time;
+    rocketnet_client_update( world.clients[0], world.time );
+
+    check( rocketnet_server_client_conditions( world.server, slot, &server, (int) sizeof( server ) ) );
+    check( server.unreliable_over_budget > 100 && server.newest_received == 0 );
+    const rocketnet_counters_t * counters = rocketnet_message_server_counters( rocketnet_server_message_server( world.server ) );
+    check( server.unreliable_over_budget == counters->values[ROCKETNET_COUNTER_MESSAGE_UNRELIABLE_OVER_BUDGET] );
+    check( rocketnet_server_client_conditions( world.server, other, &untouched, (int) sizeof( untouched ) ) );
+    check( untouched.unreliable_over_budget == 0 );
+
+    // nothing is lost here: the newest packet moves as the server's count does
+
+    rocketnet_server_client_stats( world.server, slot, &sent_after );
+    check( rocketnet_client_conditions( world.clients[0], &after, (int) sizeof( after ) ) );
+    check( after.newest_received - before.newest_received == sent_after.packets_sent - sent_before.packets_sent );
+    check( after.newest_received > before.newest_received );
+
+    memset( &untouched, 0xAB, sizeof( untouched ) );
+    check( rocketnet_server_client_conditions( world.server, slot, &untouched, (int) offsetof( rocketnet_conditions_t, unreliable_over_budget ) ) );
+    check( untouched.send_refused == server.send_refused );
+    const uint8_t * bytes = (const uint8_t *) &untouched;
+    for ( size_t i = offsetof( rocketnet_conditions_t, unreliable_over_budget ); i < sizeof( untouched ); i++ )
+    {
+        check( bytes[i] == 0xAB );
+    }
+    lifecycle_world_destroy( &world );
+}
+REGISTER_UNIT_TEST( test_public_conditions_drops_and_newest_packet );
+
 #endif // #if ROCKETNET_DEV
 
 #if !ROCKETNET_DEV

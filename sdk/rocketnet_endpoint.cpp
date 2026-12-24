@@ -44,6 +44,10 @@ static void rn_endpoint_count( rn_endpoint_t * endpoint, int counter, uint64_t a
     {
         rocketnet_platform_atomic_add_u64( (volatile uint64_t *) &counters->values[counter], amount );
     }
+    if ( counter == ROCKETNET_COUNTER_MESSAGE_UNRELIABLE_OVER_BUDGET )
+    {
+        endpoint->unreliable_over_budget += amount;             // and this connection's own (rocketnet_conditions_t)
+    }
 }
 
 static bool rn_unreliable_member( const rn_send_descriptor_t * descriptor )
@@ -304,6 +308,7 @@ void rn_endpoint_init( struct rn_endpoint_t * endpoint, rn_region_t * region, co
     endpoint->packet_bytes = ROCKETNET_MAX_PACKET_BYTES;
     endpoint->send_error = ROCKETNET_DISCONNECT_REASON_NONE;
     endpoint->send_refused = 0;
+    endpoint->unreliable_over_budget = 0;
     endpoint->config_wait_start = -ROCKETNET_TIME_ONE;
     endpoint->config_error = ROCKETNET_DISCONNECT_REASON_NONE;
     endpoint->pending_type = -1;
@@ -358,6 +363,7 @@ void rn_endpoint_reset( struct rn_endpoint_t * endpoint, rocketnet_time_t now )
 
     endpoint->send_error = ROCKETNET_DISCONNECT_REASON_NONE;
     endpoint->send_refused = 0;
+    endpoint->unreliable_over_budget = 0;
     endpoint->config_wait_start = -ROCKETNET_TIME_ONE;
     endpoint->config_error = ROCKETNET_DISCONNECT_REASON_NONE;
     endpoint->serial = 0;
@@ -1719,6 +1725,7 @@ static int rn_endpoint_write_packet_taken( struct rn_endpoint_t * endpoint, uint
 
                 if ( endpoint->unreliable_builder.unreliable_dropped > 0 )
                 {
+                    endpoint->unreliable_over_budget += endpoint->unreliable_builder.unreliable_dropped;    // the builder counted these in the region only
                     rn_endpoint_unreliable_drop_all( endpoint, ROCKETNET_COUNTER_MESSAGE_UNRELIABLE_OVER_BUDGET, endpoint->unreliable_builder.unreliable_dropped );
                 }
 
