@@ -13580,12 +13580,12 @@ void rocketnet_test_server_payload_ring_packets()
     uint32_t kbps;
     rocketnet_check( rocketnet_server_config_resolve( &config, false, &transport, &message, &kbps ) );
     rocketnet_check( transport.payload_ring_packets == 16000 );
-    rocketnet_server_memory_plan_t small, large;
-    rocketnet_check( rocketnet_server_transport_memory_plan( &transport, "loopback", large ) );
+    rocketnet_server_memory_plan_t small_plan, large_plan;
+    rocketnet_check( rocketnet_server_transport_memory_plan( &transport, "loopback", large_plan ) );
     transport.payload_ring_packets = 0;
-    rocketnet_check( rocketnet_server_transport_memory_plan( &transport, "loopback", small ) );
-    rocketnet_check( large.transport_bytes - small.transport_bytes == expanded - normal );
-    rocketnet_check( large.total_bytes - small.total_bytes == expanded - normal );
+    rocketnet_check( rocketnet_server_transport_memory_plan( &transport, "loopback", small_plan ) );
+    rocketnet_check( large_plan.transport_bytes - small_plan.transport_bytes == expanded - normal );
+    rocketnet_check( large_plan.total_bytes - small_plan.total_bytes == expanded - normal );
 
     // The preceding revision stops before the new field, even if the
     // caller's storage has a nonzero value immediately after its prefix.
@@ -13615,7 +13615,7 @@ void rocketnet_test_server_payload_ring_packets()
         config.payload_ring_packets = invalid;
         rocketnet_check( rocketnet_server_required_memory( &config ) == 0 );
         transport.payload_ring_packets = invalid;
-        rocketnet_check( !rocketnet_server_transport_memory_plan( &transport, "loopback", large ) );
+        rocketnet_check( !rocketnet_server_transport_memory_plan( &transport, "loopback", large_plan ) );
     }
 #endif // #if ROCKETNET_FIXED_POINT
 }
@@ -16503,6 +16503,14 @@ void rocketnet_test_time_scale_and_ratios()
     rocketnet_check( rocketnet_muldiv_u64( (uint64_t) INT64_MAX, 1, 1 ) == (uint64_t) INT64_MAX );
     rocketnet_check( rocketnet_muldiv_u64( (uint64_t) 1 << 63, 4, 1 ) == (uint64_t) INT64_MAX );
     rocketnet_check( rocketnet_muldiv_u64( 0, UINT64_MAX, 1 ) == 0 );
+    // a product with a high word below d: the 128 by 64 divide itself (divq under clang-cl, _udiv128 under cl)
+    rocketnet_check( rocketnet_muldiv_add( ( (uint64_t) 1 << 63 ) + 1, ( (uint64_t) 1 << 63 ) - 1, 0x4000000000000002ull, ( (uint64_t) 1 << 63 ) + 5 ) == 9223372036854775803ull );
+    rocketnet_check( rocketnet_muldiv_add( 0x123456789ABCDEF1ull, 0xFEDCBA9876543211ull, 0x4000000000000000ull, 0x8000000000000001ull ) == 2611876770772346950ull );
+    // the rounding add carries into the high word
+    rocketnet_check( rocketnet_muldiv_add( 3, 0x5555555555555555ull, 1, 3 ) == 0x5555555555555555ull );
+    rocketnet_check( rocketnet_muldiv_add( UINT64_MAX, 0xFFFFFFFFull, (uint64_t) 1 << 39, (uint64_t) 1 << 40 ) == 72057594021150720ull );
+    // a high word of exactly d saturates before the divide (it would not fit in 64 bits)
+    rocketnet_check( rocketnet_muldiv_add( (uint64_t) 1 << 32, (uint64_t) 1 << 32, 0, 1 ) == (uint64_t) INT64_MAX );
 
     // t * num / den, half away from zero, saturating at +-INT64_MAX
     rocketnet_check( ROCKETNET_TIME_RAW( rocketnet_time_scale( ROCKETNET_TIME_ONE, 1, 3 ) ) == 1431655765 );
