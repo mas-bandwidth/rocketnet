@@ -24,6 +24,8 @@
 
 #define check rocketnet_unit_check
 
+#if ROCKETNET_DEV // rocketnet_test_packet_aead is the development library's
+
 // RFC 8439 section 2.8.2
 
 static void test_packet_aead_rfc_8439_vector()
@@ -114,3 +116,5 @@ static void test_packet_aead_equals_libsodium()
 }
 
 REGISTER_UNIT_TEST( test_packet_aead_equals_libsodium );
+
+#endif // #if ROCKETNET_DEV
