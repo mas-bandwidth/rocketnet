@@ -82,6 +82,8 @@ here, and on a row that matches no site. Its syntactic limits still apply.
 | sdk/rocketnet_allocator.cpp | rn_span_link | span_next | index links in the fixed array of Q descriptors (a descriptor index) |
 | sdk/rocketnet_ack.cpp | rocketnet_server_acks_apply_queued | next | index links in a fixed, bounded array (each client's received ack blocks chained by entry index through the one pending array, `rocketnet_server_ack_pending_t`; no pointers, no allocation) |
 | sdk/rocketnet_ack.cpp | rocketnet_server_acks_receive_block | next | index links in a fixed, bounded array (the append at a client's tail in the same pending array) |
+| sdk/rocketnet_message_server.cpp | rn_message_client_pass | next | index links in the fixed array of one batch's opened packets: a client's own, in the order they arrived |
+| sdk/rocketnet_server_protocol.cpp | rocketnet_server_protocol_pass_client | next | index links in the fixed array of one batch's opened packets: a client's own, in the order they arrived |
 | sdk/rocketnet_server_transport.cpp | rocketnet_server_pass_clients | next | index links in the fixed array of one batch's opened packets: a client's own, in the order they arrived |
 
 The audit sees a link written as `x.field = head` and a walk `d = ...field`; it does not see every write through an indexed tail (`descriptors[tail].queue_next = d`), so `rn_span_unlink` and the resend FIFO helpers are recorded here by hand, not enforced. `rn_channel_queue_append` and the soak's `rn_soak_queue_append` (tests/test_channels.cpp) were recorded the same way while their tail store sat in an unbraced `if` body, which the audit does not split from its condition; with every body braced the audit sees both, and they have rows above.

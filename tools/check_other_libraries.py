@@ -99,7 +99,7 @@ def violations_in_text(path, text):
         checked = line
         if path in ("proxy/go.mod", "proxy/go.sum", "proxy/gateway.go", "proxy/main.go"):
             checked = re.sub(r'github\.com/qu' + r'ic-go/(?:qu' + r'ic-go(?:/http3)?|webtransport-go|qpack|go-ossfuzz-seeds)(?=["\s]|$)', "", line)
-            # and the module's own identifiers in code: quic.Config, not a comment that names it
+            # and the module's own identifiers in code, never a comment that names it
             checked = re.sub(r'\bQU' + r'ICConfig: &qu' + r'ic\.Config\{|\*qu' + r'ic\.DatagramTooLargeError$', "", checked)
         for name, pattern in NAMES:
             if pattern.search(checked):

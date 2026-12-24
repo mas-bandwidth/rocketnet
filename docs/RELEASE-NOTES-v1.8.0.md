@@ -45,7 +45,7 @@ v1.8.0 and v1.7.2 talk to each other in every direction.
   choices of one grant share one place.
 - A datagram the browser refuses, or one too large for the path, is a lost packet
   and no longer ends the session. `edge.refused` counts them.
-- QUIC's first packets are 1,200 bytes. A path that loses larger ones never
+- WebTransport's first packets are 1,200 bytes. A path that loses larger ones never
   opened a connection before.
 
 ## Fixes
