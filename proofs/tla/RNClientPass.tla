@@ -32,13 +32,16 @@ EXTENDS Integers, Sequences
 CONSTANTS Clients,
           W,              \* ROCKETNET_REPLAY_WINDOW_BITS
           Wire,           \* sequences the wire field tells apart: 2^32
-          MaxSeq, MaxBatch,
+          Numbers,        \* sequences a packet may be sealed with, and 0
+          MaxBatch,
           StopsAtGoodbye, KeepsOrder, OwnWindow, FreesSlots, OnlyAuthentic
+
+ASSUME Numbers \subseteq Nat
 
 \* A packet: the low bits it shows, the sequence it was sealed with (0 for a
 \* forgery) and whether it says goodbye
-Packets == { p \in [wire : 0..Wire-1, sealed : 0..MaxSeq, bye : BOOLEAN] :
-                 p.sealed # 0 => p.wire = p.sealed % Wire }
+Packets == { [wire |-> s % Wire, sealed |-> s, bye |-> b] : s \in Numbers \ {0}, b \in BOOLEAN }
+           \cup { [wire |-> s % Wire, sealed |-> 0, bye |-> b] : s \in Numbers, b \in BOOLEAN }
 
 VARIABLES phase,          \* "fill", "pass" or "done"
           batch,          \* <<client, packet>> in arrival order

@@ -355,6 +355,26 @@ LAYERS = {
         # mint every token, fire the plant and stay in budget
         "steps": 100,
     },
+    "fill-share": {
+        "modules": ["RNFillShare.tla", "TraceRNFillShare.tla"],
+        "untraced": {"Done": "the model's end once every thread has made its calls, a stutter; the walk gives each thread as "
+                             "many calls as it has steps, so it never gets there"},
+        "reach": ["Refused", "LaterShare", "OthersShare"],
+        "header_only": True,
+    },
+    "takeover": {
+        "modules": ["RNTakeover.tla", "TraceRNTakeover.tla"],
+        "untraced": {},
+        "reach": ["GaveWay", "KeptFree", "FullAndAsked"],
+        "steps": 300,
+    },
+    "client-pass": {
+        "modules": ["RNClientPass.tla", "TraceRNClientPass.tla"],
+        "untraced": {},
+        "reach": ["BehindGoodbye", "WindowMoved", "Gathered"],
+        # a record carries the batch and every chain, so the log grows with the square of the walk
+        "steps": 120,
+    },
 }
 
 # The CI shards (ci.yml tla-trace, --shard I/10 with --seeds 1-4; 5, 7, 8 and 9
@@ -388,10 +408,10 @@ SHARDS = [
     ["msgx:3", "gso"],
     ["msgx:4", "msgxsendruns", "gather"],
     ["xdp-reply-macs:1", "example", "queue-worker", "connect-token"],
-    ["xdp-reply-macs:2", "xdp-reply-macs:3", "iocp-admit", "xdp-receive-ring", "fillphase"],
+    ["xdp-reply-macs:2", "xdp-reply-macs:3", "iocp-admit", "xdp-receive-ring", "fillphase", "fill-share"],
     ["xdp-reply-macs:4", "xdp-gateway-refresh", "path-probe", "path-probe-retry"],
-    ["ackapply", "bank", "receive", "receive-handoff-xdp", "msgxreceivefill", "client-receive-handoff"],
-    ["iocp-lanes", "queue-send", "rio-lane", "sendreserve", "writerfinish", "xdp-replay-marks", "receive-handoff"],
+    ["ackapply", "bank", "receive", "receive-handoff-xdp", "msgxreceivefill", "client-receive-handoff", "takeover"],
+    ["iocp-lanes", "queue-send", "rio-lane", "sendreserve", "writerfinish", "xdp-replay-marks", "receive-handoff", "client-pass"],
     ["msgx:reach"],
 ]
 

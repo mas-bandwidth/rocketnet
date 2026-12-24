@@ -19,4 +19,13 @@ break the invariant they name (`MCRNTakeoverBroken*.cfg`).
 The instance is three clients with two tokens each and two places, the clients
 taken as alike (`SYMMETRY`). The unit case
 `test_takeover_walk` takes the code through some hundred steps with three
-clients on a server for two; no trace check binds that walk to the model yet.
+clients on a server for two.
+
+## The trace check
+
+Layer `takeover` (`tests/tla_trace_takeover.cpp`, `TraceRNTakeover.tla`,
+README-TraceCheck.md) binds the code to the model: three clients with sixteen
+tokens each on a server of two places, every packet sealed and opened, and
+after each step the server's mappings, slots, kept places and used-token
+history must be the model's state. Its plant keeps a place until now, so nobody
+is kept out of it.

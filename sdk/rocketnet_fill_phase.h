@@ -245,7 +245,12 @@ struct alignas( 64 ) rocketnet_fill_share_t
         for ( ;; )
         {
             const uint32_t end = (uint32_t) ( held >> 32 );
+#if defined( ROCKETNET_FILL_SHARE_PLANT )
+            // the trace check's plant: a spent line takes a claim from before its share, so its end goes back
+            if ( first < end && (uint32_t) held < end )
+#else  // #if defined( ROCKETNET_FILL_SHARE_PLANT )
             if ( first < end )
+#endif // #if defined( ROCKETNET_FILL_SHARE_PLANT )
             {
                 return true;
             }

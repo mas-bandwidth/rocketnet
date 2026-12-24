@@ -1013,8 +1013,8 @@ static int rocketnet_server_process_opened_request( struct rocketnet_server_prot
 {
     uint64_t * counters = server->counters->values;
 
-    // proofs/tla/RNTakeover.tla Request: a token that no response has bound to an address yet. Only such a one
-    // takes a place over
+    // proofs/tla/RNTakeover.tla Request, and Refuse when it gets no challenge: a token that no response has bound
+    // to an address yet. Only such a one takes a place over
 
     struct rocketnet_address_t unbound;
     memset( &unbound, 0, sizeof( unbound ) );
@@ -1261,7 +1261,11 @@ static int rocketnet_server_process_connection_response( struct rocketnet_server
         rocketnet_debug( "client %d has come back: its silent connection gives way", old_index );
         struct rocketnet_encryption_mapping_control_t * old = rocketnet_server_connected_mapping( server, old_index )->control;
         old->last_receive_time = current_time - ROCKETNET_TIME_SECONDS( old->timeout_seconds );
+#if defined( ROCKETNET_TAKEOVER_PLANT )
+        rocketnet_server_keep_place( server, mapping->client_id, current_time );       // the trace check's plant: the kept place is over at once
+#else  // #if defined( ROCKETNET_TAKEOVER_PLANT )
         rocketnet_server_keep_place( server, mapping->client_id, current_time + server->handshake_deadline_seconds );
+#endif // #if defined( ROCKETNET_TAKEOVER_PLANT )
     }
 
     if ( rocketnet_client_slots_find( server->client_slots, mapping->client_id ) != -1 )
@@ -2083,8 +2087,15 @@ void rocketnet_server_protocol_pass_client( struct rocketnet_server_protocol_t *
     rocketnet_assert( opens );
     rocketnet_assert( pass );
 
-    for ( int i = first; i >= 0 && pass->ended == ROCKETNET_SERVER_PASS_GOES_ON; i = opens[i].next )
+    for ( int i = first; i >= 0; i = opens[i].next )
     {
+#if !defined( ROCKETNET_CLIENT_PASS_PLANT )     // the trace check's plant takes what is behind a goodbye
+        if ( pass->ended != ROCKETNET_SERVER_PASS_GOES_ON )
+        {
+            break;
+        }
+#endif // #if !defined( ROCKETNET_CLIENT_PASS_PLANT )
+
         struct rocketnet_server_open_t * open = &opens[i];
         int response_bytes = 0;                     // a session packet has no response
         int client_index = -1;

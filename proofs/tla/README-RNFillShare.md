@@ -36,3 +36,11 @@ A number left unused is a slot with no bytes, which the send worker passes over.
 Three threads of one line, three numbers each, ten slots, shares of three, one
 at a time from the fifth slot on. The reset between fills runs with the game
 threads joined and is not modelled. `proofs/tla/RUNS.tsv` has the measurements.
+
+## The trace check
+
+Layer `fill-share` (`tests/tla_trace_fill_share.cpp`, `TraceRNFillShare.tla`,
+README-TraceCheck.md) binds the word: three threads of one line, stepped in a
+random order, claim a bank of four shares with the code's `take` and `keep`,
+and after each step the word and the numbers given out must be the model's. Its
+plant is the `noend` rule. The shared counter is the walk's own.

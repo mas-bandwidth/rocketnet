@@ -9,8 +9,11 @@
 (* server's answers to a client, Heard is a packet of a live connection    *)
 (* and Sweep is the end of an update, and time. A client id's old          *)
 (* connection gives way only to a response, only of a token that was not   *)
-(* bound before its request, and only when it has been silent. The place   *)
-(* is then kept for that id until the handshake would have ended.          *)
+(* bound before its request, and only when it has been silent. It gives    *)
+(* way by being heard last a whole Timeout ago, so this update's sweep ends *)
+(* it unless a packet of its own comes first. The place is then kept for   *)
+(* that id until the handshake would have ended. Refuse is a request that  *)
+(* gets no challenge.                                                      *)
 (*                                                                         *)
 (* README-RNTakeover.md.                                                   *)
 (*                                                                         *)
@@ -36,6 +39,8 @@ CONSTANTS Clients,          \* client ids
           MaxTime,
           WaitForSilence, OnlyResponses, FreshOnly, KeepsPlace, CountsFreed
 
+ASSUME Silence <= Timeout
+
 Tokens == Clients \X (1 .. TokensEach)
 Id(t) == t[1]
 
@@ -43,32 +48,31 @@ VARIABLES now,
           asked,            \* of each token with a mapping but no slot: when it gives up, and whether it was fresh
           live,             \* tokens that hold a slot
           heard,            \* when each of them was last heard
-          leaving,          \* those that were made to time out in this update's sweep
           kept,             \* client ids that a place is kept for, and until when
           bound,            \* tokens whose response has come
           promised,         \* history: kept as it should be, whatever KeepsPlace says
           robbed,           \* history: somebody was let in to a place promised to another
           thrown            \* history: of each connection that gave way: token, silence, to a response, to a fresh token
 
-vars == <<now, asked, live, heard, leaving, kept, bound, promised, robbed, thrown>>
+vars == <<now, asked, live, heard, kept, bound, promised, robbed, thrown>>
 
 Holder(c) == { t \in live : Id(t) = c }
 Without(f, d) == [ x \in DOMAIN f \ d |-> f[x] ]
 With(f, x, v) == [ y \in DOMAIN f \cup {x} |-> IF y = x THEN v ELSE f[y] ]
-\* rocketnet_server_silent_holder. What was made to time out has been silent
-Silent(old) == \A t \in old : ~WaitForSilence \/ t \in leaving \/ now - heard[t] >= Silence
+\* rocketnet_server_silent_holder
+Silent(old) == \A t \in old : ~WaitForSilence \/ now - heard[t] >= Silence
 \* rocketnet_server_places_for
 PlacesFor(c) == Slots - Cardinality(live) -
     Cardinality({ k \in DOMAIN kept : k # c /\ kept[k] > now /\ (CountsFreed => Holder(k) = {}) })
 
-Init == /\ now = 0 /\ asked = <<>> /\ live = {} /\ heard = <<>> /\ leaving = {} /\ kept = <<>>
+Init == /\ now = 0 /\ asked = <<>> /\ live = {} /\ heard = <<>> /\ kept = <<>>
         /\ bound = {} /\ promised = <<>> /\ robbed = FALSE /\ thrown = {}
 
 GiveWay(t, old, response, fresh) ==
-    /\ leaving' = leaving \cup old
+    /\ heard' = [ x \in live |-> IF x \in old THEN now - Timeout ELSE heard[x] ]
     /\ kept' = IF KeepsPlace THEN With(kept, Id(t), now + Deadline) ELSE kept
     /\ promised' = With(promised, Id(t), now + Deadline)
-    /\ thrown' = thrown \cup { <<o, now - heard[o], response, fresh>> : o \in old \ leaving }
+    /\ thrown' = thrown \cup { <<o, now - heard[o], response, fresh>> : o \in old }
 
 CanRequest(t) ==
     LET old == Holder(Id(t))
@@ -79,8 +83,14 @@ Request(t) ==
     /\ CanRequest(t)
     /\ asked' = With(asked, t, [until |-> now + Deadline, fresh |-> t \notin bound])
     /\ LET old == Holder(Id(t)) IN
-       IF ~OnlyResponses /\ old # {} THEN GiveWay(t, old, FALSE, TRUE) ELSE UNCHANGED <<leaving, kept, promised, thrown>>
-    /\ UNCHANGED <<now, live, heard, bound, robbed>>
+       IF ~OnlyResponses /\ old # {} THEN GiveWay(t, old, FALSE, TRUE) ELSE UNCHANGED <<heard, kept, promised, thrown>>
+    /\ UNCHANGED <<now, live, bound, robbed>>
+
+\* the same request when it may not have a place: ignored, or denied
+Refuse(t) ==
+    /\ t \notin DOMAIN asked /\ t \notin live
+    /\ ~CanRequest(t)
+    /\ UNCHANGED vars
 
 Respond(t) ==
     /\ t \in DOMAIN asked
@@ -89,24 +99,23 @@ Respond(t) ==
        IF old # {}
        THEN /\ IF (FreshOnly => asked[t].fresh) /\ Silent(old)
                THEN GiveWay(t, old, TRUE, asked[t].fresh)
-               ELSE UNCHANGED <<leaving, kept, promised, thrown>>
-            /\ UNCHANGED <<asked, live, heard, robbed>>
+               ELSE UNCHANGED <<heard, kept, promised, thrown>>
+            /\ UNCHANGED <<asked, live, robbed>>
        ELSE IF PlacesFor(Id(t)) <= 0
-       THEN UNCHANGED <<asked, live, heard, leaving, kept, promised, robbed, thrown>>        \* denied
+       THEN UNCHANGED <<asked, live, heard, kept, promised, robbed, thrown>>        \* denied
        ELSE /\ live' = live \cup {t}
             /\ heard' = With(heard, t, now)
             /\ asked' = Without(asked, {t})
             /\ robbed' = (robbed \/ Slots - Cardinality(live) <= Cardinality({ k \in DOMAIN promised : k # Id(t) /\ promised[k] > now /\ Holder(k) = {} }))
             /\ promised' = Without(promised, {Id(t)})
             /\ kept' = Without(kept, {Id(t)})
-            /\ UNCHANGED <<leaving, thrown>>
+            /\ UNCHANGED thrown
     /\ UNCHANGED now
 
 \* a packet of a connection. It may come in the very update that would have ended it
 Heard(t) ==
     /\ t \in live
     /\ heard' = [heard EXCEPT ![t] = now]
-    /\ leaving' = leaving \ {t}
     /\ thrown' = { x \in thrown : x[1] # t }
     /\ UNCHANGED <<now, asked, live, kept, bound, promised, robbed>>
 
@@ -114,20 +123,19 @@ Heard(t) ==
 Sweep ==
     /\ now < MaxTime
     /\ now' = now + 1
-    /\ LET gone == leaving \cup { t \in live : now - heard[t] >= Timeout }
+    /\ LET gone == { t \in live : now - heard[t] >= Timeout }
            Over(f) == { c \in DOMAIN f : f[c] <= now \/ \E t \in live \ gone : Id(t) = c }
        IN /\ live' = live \ gone
           /\ heard' = Without(heard, gone)
           /\ kept' = Without(kept, Over(kept))
           /\ promised' = Without(promised, Over(promised))
-    /\ leaving' = {}
     /\ asked' = Without(asked, { t \in DOMAIN asked : asked[t].until <= now })
     /\ UNCHANGED <<bound, robbed, thrown>>
 
-Next == Sweep \/ \E t \in Tokens : Request(t) \/ Respond(t) \/ Heard(t)
+Next == Sweep \/ \E t \in Tokens : Request(t) \/ Refuse(t) \/ Respond(t) \/ Heard(t)
 Spec == Init /\ [][Next]_vars
 
-TypeOK == live \subseteq Tokens /\ DOMAIN heard = live /\ leaving \subseteq live
+TypeOK == live \subseteq Tokens /\ DOMAIN heard = live
 NeverTooMany == Cardinality(live) <= Slots
 OneEach == \A c \in Clients : Cardinality(Holder(c)) <= 1
 HeardKeeps == \A x \in thrown : x[2] >= Silence
