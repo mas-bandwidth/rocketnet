@@ -400,7 +400,7 @@ static void test_uring_send_queues_allocation_bytes_follows_the_size()
         const uint64_t frames = (uint64_t) 2 * (uint64_t) ROCKETNET_URING_SEND_BANKS * (uint64_t) slots;
         check( bytes > previous );
         check( bytes >= frames * (uint64_t) ROCKETNET_FRAME_STRIDE );
-        check( bytes <= frames * ( (uint64_t) ROCKETNET_FRAME_STRIDE + (uint64_t) sizeof( struct rocketnet_uring_send_slot_t ) ) + 4096 );
+        check( bytes <= frames * ( (uint64_t) ROCKETNET_FRAME_STRIDE + (uint64_t) sizeof( struct rocketnet_uring_send_slot_t ) ) + 2 * (uint64_t) sizeof( struct rocketnet_uring_send_queue_t ) + 4096 );
         previous = bytes;
     }
 
@@ -521,3 +521,91 @@ static void test_uring_send_queues_a_bank_past_the_base_size_fills_to_its_size()
 }
 
 REGISTER_UNIT_TEST( test_uring_send_queues_a_bank_past_the_base_size_fills_to_its_size );
+
+// bug: what a thread gets from its line's share could fall, so two packets one
+// thread staged for a client could leave in the wrong order. Two threads of one
+// line that claim together may give their claims to it in either order
+// (proofs/tla/RNFillShare.tla Keep, MCRNFillShareBrokenNoEnd.cfg and
+// MCRNFillShareBrokenOwn.cfg). The calls below are the two orders, by hand
+
+static void test_fill_share_only_rises()
+{
+    const uint32_t n = ROCKETNET_FILL_SHARE;
+
+    // the later claim first: the earlier one is used alone and its rest is left
+
+    struct rocketnet_fill_share_t share;
+    check( share.take() == -1 );
+    check( share.keep( n, n ) );
+    for ( uint32_t i = 1; i < n; i++ )
+    {
+        check( share.take() == (int64_t) ( n + i ) );
+    }
+    check( share.take() == -1 );
+    check( share.keep( 0, n ) );
+    check( share.take() == -1 );
+
+    // the earlier claim first: the thread with the later one takes from it
+
+    share.word.store( 0 );
+    check( share.keep( 0, n ) );
+    check( !share.keep( n, n ) );
+    check( share.take() == 1 );
+
+    // one number claimed alone closes the line up to it
+
+    share.word.store( 0 );
+    check( share.keep( 2 * n, 1 ) );
+    check( share.take() == -1 );
+    check( share.keep( n, n ) );
+    check( share.take() == -1 );
+}
+
+REGISTER_UNIT_TEST( test_fill_share_only_rises );
+
+// a transport's bank is claimed a share at a time: the counter every thread
+// writes moves once in ROCKETNET_FILL_SHARE packets, the id still finds the
+// queue, and a slot claimed and not used has no bytes, whatever an earlier fill
+// left in it
+
+static void test_uring_send_queues_claims_a_share_at_a_time()
+{
+    const int Q = 2;
+    struct rocketnet_uring_send_queues_t * queues = rocketnet_uring_send_queues_create( NULL, Q, ROCKETNET_URING_SEND_BANK_SLOTS );
+    check( queues != NULL );
+
+    struct rocketnet_uring_send_bank_t * bank = &queues->queue[1].bank[0];
+    for ( int i = 0; i < 2 * ROCKETNET_FILL_SHARE; i++ )
+    {
+        bank->slot[i].packet_bytes = 1000;
+    }
+
+    struct rocketnet_address_t client = uring_send_queue_client_on( 1, Q );
+    for ( int i = 0; i < ROCKETNET_FILL_SHARE; i++ )
+    {
+        uint64_t id = 0;
+        uint8_t * frame = rocketnet_uring_send_queues_start( queues, &client, &id );
+        check( frame == bank->data + i * ROCKETNET_FRAME_STRIDE );
+        check( rocketnet_send_queue_of_packet( id, Q ) == 1 );
+        check( bank->num_packets.load() == ROCKETNET_FILL_SHARE );
+    }
+    check( queues->packet_id.load() == 0 );
+
+    uint64_t id = 0;
+    check( rocketnet_uring_send_queues_start( queues, &client, &id ) != NULL );
+    check( rocketnet_uring_send_queues_staged( queues, 1 ) == 2 * ROCKETNET_FILL_SHARE );
+    for ( int i = 0; i < 2 * ROCKETNET_FILL_SHARE; i++ )
+    {
+        check( bank->slot[i].packet_bytes == 0 );
+    }
+
+    // the turn clears the line's share with the bank
+
+    check( rocketnet_uring_send_queues_turn( queues ) == 1 );
+    uint8_t * frame = rocketnet_uring_send_queues_start( queues, &client, &id );
+    check( frame == queues->queue[1].bank[1].data );
+
+    rocketnet_uring_send_queues_destroy( queues );
+}
+
+REGISTER_UNIT_TEST( test_uring_send_queues_claims_a_share_at_a_time );

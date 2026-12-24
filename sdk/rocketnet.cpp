@@ -1165,15 +1165,27 @@ int rocketnet_term_internal()
 
 // ---------------------------------------------------------------
 
+// A ticket is only ever compared for equality, so each line of threads counts
+// its own, and a packet writes no counter that every thread writes: line l's
+// turn t is t * lines + l + 1. A line that has used up its tickets answers 0.
+
 uint64_t rocketnet_next_packet_lease_id()
 {
-    static std::atomic<uint64_t> next{ 1 };
-    uint64_t ticket = next.load( std::memory_order_relaxed );
-    while ( ticket != UINT64_MAX )
+    struct alignas( 64 ) tickets_t
     {
-        if ( next.compare_exchange_weak( ticket, ticket + 1, std::memory_order_relaxed ) )
+        std::atomic<uint64_t> next{ 0 };
+    };
+
+    static constexpr uint64_t lines = ROCKETNET_FILL_PHASE_FILL_LINES;
+    static tickets_t tickets[lines];
+
+    const uint64_t line = (uint64_t) rocketnet_fill_phase_line_of( rocketnet_platform_thread_id() );
+    uint64_t turn = tickets[line].next.load( std::memory_order_relaxed );
+    while ( turn < UINT64_MAX / lines )
+    {
+        if ( tickets[line].next.compare_exchange_weak( turn, turn + 1, std::memory_order_relaxed ) )
         {
-            return ticket;
+            return turn * lines + line + 1;
         }
     }
 

@@ -196,6 +196,73 @@ inline int rocketnet_fill_phase_line_of( uint64_t thread_id )
     return (int) ( ( thread_id * 0x9E3779B97F4A7C15ULL ) >> 58 );
 }
 
+// A share of a counter that every game thread takes from. A line claims
+// ROCKETNET_FILL_SHARE at once with one add on the shared counter, and its
+// threads take them one by one on the line's own cache line, so most packets
+// write nothing that another line writes. The word is ( end << 32 ) | next:
+// next is the first left, and next == end is a spent share. The main thread
+// clears it with the game threads joined.
+//
+// What one thread gets from a line only rises, so a client's packets keep the
+// order they were staged in. That is why an end never goes back, and why a
+// thread that finds another's share unspent takes from it and leaves its own
+// claim unused.
+// proofs/tla/RNFillShare.tla is the model: Take, and when the share is Spent,
+// Look at the shared counter, Claim on it and Keep the rest for the line.
+
+#define ROCKETNET_FILL_SHARE                    32
+
+struct alignas( 64 ) rocketnet_fill_share_t
+{
+    std::atomic<uint64_t> word{ 0 };
+
+    // proofs/tla/RNFillShare.tla Take: the next of the line's share, or -1 when it is spent.
+    // The acquire pairs with keep's release: a taker sees what the claimer wrote for its number
+
+    int64_t take()
+    {
+        uint64_t held = word.load( std::memory_order_relaxed );
+        while ( (uint32_t) held < (uint32_t) ( held >> 32 ) )
+        {
+            if ( word.compare_exchange_weak( held, held + 1, std::memory_order_acquire, std::memory_order_relaxed ) )
+            {
+                return (int64_t) (uint32_t) held;
+            }
+        }
+
+        return -1;
+    }
+
+    // proofs/tla/RNFillShare.tla Keep: the caller has claimed [first, first + count) on the shared
+    // counter. True: it uses first, and the line has the rest, unless a later share is there already;
+    // then the rest is left unused. False: another thread's share is unspent, and all of the claim is
+    // left unused
+
+    bool keep( uint32_t first, uint32_t count )
+    {
+        const uint64_t mine = ( (uint64_t) ( first + count ) << 32 ) | ( first + 1 );
+        uint64_t held = word.load( std::memory_order_relaxed );
+        for ( ;; )
+        {
+            const uint32_t end = (uint32_t) ( held >> 32 );
+            if ( first < end )
+            {
+                return true;
+            }
+
+            if ( (uint32_t) held < end )
+            {
+                return false;
+            }
+
+            if ( word.compare_exchange_weak( held, mine, std::memory_order_release, std::memory_order_relaxed ) )
+            {
+                return true;
+            }
+        }
+    }
+};
+
 // num_clients is the server's max_clients; clients is storage for that many
 // entries (constructed, any contents: init clears them); the counters may be NULL
 void rocketnet_fill_phase_init( struct rocketnet_fill_phase_t * fill_phase, int num_clients,
