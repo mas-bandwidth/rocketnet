@@ -17,7 +17,11 @@ rocketnet_fuzz_config	Linux	623
 rocketnet_fuzz_connect_token	Linux	450
 rocketnet_fuzz_endpoint	Linux	3831
 rocketnet_fuzz_gateway_netlink	Linux	192
+# rocketnet_fuzz_hostile_client and rocketnet_fuzz_payloads, 2026-12-24: Linux (Ubuntu clang 21.1.8, XDP on) covered 16396 and
+# 4567, Darwin (Apple clang, arm64) 16325 and 4567. Nine tenths, rounded down.
+rocketnet_fuzz_hostile_client	Linux	14756
 rocketnet_fuzz_message	Linux	412
+rocketnet_fuzz_payloads	Linux	4110
 rocketnet_fuzz_receive_structured	Linux	3545
 rocketnet_fuzz_round_trip	Linux	552
 rocketnet_fuzz_server_transport	Linux	9301
@@ -36,7 +40,9 @@ rocketnet_fuzz_config	Darwin	623
 rocketnet_fuzz_connect_token	Darwin	450
 rocketnet_fuzz_endpoint	Darwin	3831
 rocketnet_fuzz_gateway_netlink	Darwin	off
+rocketnet_fuzz_hostile_client	Darwin	14692
 rocketnet_fuzz_message	Darwin	412
+rocketnet_fuzz_payloads	Darwin	4110
 rocketnet_fuzz_receive_structured	Darwin	3545
 rocketnet_fuzz_round_trip	Darwin	552
 rocketnet_fuzz_server_transport	Darwin	6846

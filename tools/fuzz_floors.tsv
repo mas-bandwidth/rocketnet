@@ -18,7 +18,13 @@ rocketnet_fuzz_connect_token	167	78.70
 # (final 1848), 91368 units in 900 s (101.52/s); min_units_per_second is a tenth of that rate.
 rocketnet_fuzz_endpoint	597	10.15
 rocketnet_fuzz_gateway_netlink	33	4386.71
+# rocketnet_fuzz_hostile_client and rocketnet_fuzz_payloads, 2026-12-24, one worker of the asan+ubsan build for 60 s
+# from the committed corpus on a machine at three times its cores in load: INITED cov 6141 and 1642, 114 and 2420 units
+# in 61 s. min_cov is half, min_units_per_second a tenth. PROVISIONAL: the MSan, macOS and Windows legs are not yet
+# measured; replace the figures from the first fuzz-nightly.
+rocketnet_fuzz_hostile_client	3070	0.18
 rocketnet_fuzz_message	125	1544.27
+rocketnet_fuzz_payloads	821	3.96
 rocketnet_fuzz_receive_structured	555	2.33
 rocketnet_fuzz_round_trip	163	1826.43
 rocketnet_fuzz_server_transport	1328	10.00

@@ -92,7 +92,7 @@ jobs:
           - '{"target":"rocketnet_fuzz_session","source":"tests/fuzz/rocketnet_fuzz_session.cpp","seeds":"tests/fuzz/corpus_session","dict":"tests/fuzz/dict/rocketnet_fuzz_session.dict","seconds":"9600"}'
           - '{"target":"rocketnet_fuzz_session_raw","source":"tests/fuzz/rocketnet_fuzz_session_raw.cpp","seeds":"tests/fuzz/corpus_session_raw","dict":"tests/fuzz/dict/rocketnet_fuzz_session.dict"}'
           - '{"target":"rocketnet_fuzz_payloads","source":"tests/fuzz/rocketnet_fuzz_payloads.cpp","seeds":"tests/fuzz/corpus_payloads","dict":"tests/fuzz/dict/rocketnet_fuzz_message.dict"}'
-          - '{"target":"rocketnet_fuzz_hostile_client","source":"tests/fuzz/rocketnet_fuzz_hostile_client.cpp","seeds":"tests/fuzz/corpus_hostile_client","dict":"tests/fuzz/dict/rocketnet_fuzz_message.dict"}'
+          - '{"target":"rocketnet_fuzz_hostile_client","source":"tests/fuzz/rocketnet_fuzz_hostile_client.cpp","seeds":"tests/fuzz/corpus_hostile_client","dict":"tests/fuzz/dict/rocketnet_fuzz_message.dict","seconds":"9600"}'
           - '{"target":"rocketnet_fuzz_endpoint","source":"tests/fuzz/rocketnet_fuzz_endpoint.cpp","seeds":"tests/fuzz/corpus_endpoint","dict":"tests/fuzz/dict/rocketnet_fuzz_endpoint.dict"}'
           - '{"target":"rocketnet_fuzz_xdp_filter","source":"tests/fuzz/rocketnet_fuzz_xdp_filter.cpp","seeds":"tests/fuzz/corpus_xdp_filter","dict":"tests/fuzz/dict/rocketnet_fuzz_xdp_filter.dict","xdp_host":"1"}'
     concurrency:
