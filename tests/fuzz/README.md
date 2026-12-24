@@ -26,6 +26,8 @@ connect tokens use only the published development keys from
 | `rocketnet_fuzz_session` | a scripted session (send, tick, drop, duplicate, reorder, corrupt, inject) checked against the DST invariants in `../dst_checks.h` | `corpus_session/` | `dict/rocketnet_fuzz_session.dict` |
 | `rocketnet_fuzz_session_raw` | the same scripted session with the client off its I/O-thread decrypt copy (a link simulator pattern set at create), so the client protocol's own replay check and open refusal see every session datagram | `corpus_session_raw/` | `dict/rocketnet_fuzz_session.dict` |
 | `rocketnet_fuzz_endpoint` | the message layer's receive after decrypt, direct (`rn_endpoint_on_payload`: record decode, reliable window, channel dispatch, block and sequenced fragment reassembly, CONFIG) beside a real sending endpoint, with a clean-stream oracle (only A's bytes, reliable at most once, no disconnect) | `corpus_endpoint/` | `dict/rocketnet_fuzz_endpoint.dict` |
+| `rocketnet_fuzz_payloads` | the same receive half with every reliable ordered message required to arrive in the end, records made up near the numbers the receiver expects next, and connections made again in the same memory | `corpus_payloads/` | `dict/rocketnet_fuzz_message.dict` |
+| `rocketnet_fuzz_hostile_client` | a whole server with two clients that seal whatever the input says and one honest client that must not notice: takeover, the pass over the clients on threads, the update in its three calls | `corpus_hostile_client/` | `dict/rocketnet_fuzz_message.dict` |
 | `rocketnet_fuzz_xdp_filter` | the XDP program `sdk/xdp/server_xdp.c` through the host shim (`tests/xdp_host/`), differential against `rocketnet_xdp_frame_parse` and the userspace prefilter rungs; fuzzed on Linux, a no-op where the filter is not built as host C | `corpus_xdp_filter/` | `dict/rocketnet_fuzz_xdp_filter.dict` |
 
 The input format of each target is described in the comment at the top of
@@ -72,11 +74,11 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang -DCMAKE_CX
     -DCMAKE_C_FLAGS="-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
     -DCMAKE_CXX_FLAGS="-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
 cmake --build build --target rocketnet_dev --parallel 4
-make -C tests/fuzz -j 4                 # the sixteen targets
-make -C tests/fuzz compile              # syntax check of all sixteen sources on any host
+make -C tests/fuzz -j 4                 # the eighteen targets
+make -C tests/fuzz compile              # syntax check of all eighteen sources on any host
 ```
 
-`tests/fuzz/Makefile` builds the sixteen targets with
+`tests/fuzz/Makefile` builds the eighteen targets with
 `-fsanitize=fuzzer,address,undefined`, the same flags and link set as the
 nightly job (`.github/workflows/fuzz-nightly.yml`), against the library built
 above. One target by hand, as the nightly builds it:
@@ -140,7 +142,7 @@ LeakSanitizer does not exist on Windows (AddressSanitizer there has no leak
 checker), so the Windows leg runs with `detect_leaks=0` and leaks are
 checked on Linux. The nightly `fuzz-windows` job in
 `.github/workflows/fuzz-nightly.yml` runs exactly these commands for
-thirteen of the targets in the table above: not `rocketnet_fuzz_uring_recvmsg`,
+fifteen of the targets in the table above: not `rocketnet_fuzz_uring_recvmsg`,
 `rocketnet_fuzz_gateway_netlink` or `rocketnet_fuzz_xdp_filter`, which read
 Linux kernel interfaces (the Makefile's `LINUX_ONLY_TARGETS`).
 
@@ -180,7 +182,7 @@ mkdir -p /tmp/corpus_session && cp tests/fuzz/corpus_session/* /tmp/corpus_sessi
 | NDEBUG smoke | `ci.yml` job `fuzz-smoke-ndebug` | Debug, asserts live | `-DNDEBUG` | corpus replay only |
 
 `tools/fuzz_ndebug.sh --seconds 30 --jobs 8` builds the Release library and
-all sixteen targets in `build-fuzz-ndebug/`, checks that every `sdk/` compile
+all eighteen targets in `build-fuzz-ndebug/`, checks that every `sdk/` compile
 line carries `-DNDEBUG` and that no library object references the assert
 callback, and fuzzes each target; `--target <name>` runs one. Reproducers
 land in `build-fuzz-ndebug/out/crashes/<target>/` and the script exits 1
@@ -268,7 +270,12 @@ two in the 64-bit Linux layout, held to the uapi headers by `static_assert`
 where those exist; off Linux those two write their seeds without replaying
 them. `rocketnet_fuzz_endpoint` writes one script per config, reliability
 and message size, each replayed with the stream kept clean, and requires
-every reliability to reach B under every config; `rocketnet_fuzz_xdp_filter`
+every reliability to reach B under every config; `rocketnet_fuzz_payloads`
+writes one script per kind of op and requires a delivery of every
+reliability, a block, and a connection ended and made again;
+`rocketnet_fuzz_hostile_client` writes one script per kind of op, with the
+server driven in three ways, and requires a hostile client's messages and
+blocks to reach the application; `rocketnet_fuzz_xdp_filter`
 writes three frames (structured, with a replay entry, raw) per
 server-facing packet type, size and family, each replayed to the verdict
 the userspace rungs name for its payload (where the filter is not built as
@@ -286,7 +293,7 @@ changed. Every generator but those three exits the process itself, from
 `LLVMFuzzerInitialize`, in the libFuzzer build and the replay driver alike:
 libFuzzer ignores that function's return value, and so does the replay
 driver. Those three return 0 from `LLVMFuzzerInitialize` once their seeds
-are written, and the binary goes on as usual. ci.yml's macOS checks leg, on the nightly tier, runs all fifteen
+are written, and the binary goes on as usual. ci.yml's macOS checks leg, on the nightly tier, runs all seventeen
 generators and requires each to exit 0, and requires
 `rocketnet_fuzz_connect_token` and `rocketnet_fuzz_receive_structured` to
 exit 1 with `INCOMPLETE` when a seed is withheld
@@ -343,7 +350,7 @@ commit the minimized input to its corpus as `regress_<name>`.
 
 ## In CI
 
-- `ci.yml` `fuzz-smoke` deterministically replays all sixteen committed corpora
+- `ci.yml` `fuzz-smoke` deterministically replays all eighteen committed corpora
   through the `fuzz_replay_*` drivers on every push. The time-boxed
   fixed-seed mutation pass moved to `fuzz-nightly.yml`.
 - `fuzz-nightly.yml` builds the libFuzzer targets on Linux, macOS and
@@ -352,7 +359,7 @@ commit the minimized input to its corpus as `regress_<name>`.
   default; the session target 9600 s on Linux and 2400 s in the NDEBUG
   campaign) and uploads any reproducer. The XDP filter target runs on the
   Linux legs only.
-- `fuzz-nightly.yml` also runs the same sixteen-target matrix under
+- `fuzz-nightly.yml` also runs the same eighteen-target matrix under
   MemorySanitizer on Linux (`fuzz-msan`): the development library, vendored
   sodium included, is built with the MSan flags and the instrumented libc++
   headers at `-O1`, exactly as `tools/run_msan.sh` does, and each target

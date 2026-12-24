@@ -46,7 +46,8 @@ seeds_for()
 for target in rocketnet_fuzz rocketnet_fuzz_message rocketnet_fuzz_connect_token rocketnet_fuzz_receive_structured \
               rocketnet_fuzz_server_transport rocketnet_fuzz_client_transport rocketnet_fuzz_session \
               rocketnet_fuzz_token_private rocketnet_fuzz_round_trip rocketnet_fuzz_config \
-              rocketnet_fuzz_xdp_frame rocketnet_fuzz_uring_recvmsg rocketnet_fuzz_gateway_netlink rocketnet_fuzz_endpoint; do
+              rocketnet_fuzz_xdp_frame rocketnet_fuzz_uring_recvmsg rocketnet_fuzz_gateway_netlink rocketnet_fuzz_endpoint \
+              rocketnet_fuzz_payloads rocketnet_fuzz_hostile_client; do
     [ -f "tests/fuzz/$target.cpp" ] || { echo "skipping $target: no tests/fuzz/$target.cpp"; continue; }
     $CXX $CXXFLAGS -ffp-contract=off -std=c++17 $DEFS $INCS -c "tests/fuzz/$target.cpp" -o "$OBJ/$target.o"
     $CXX $CXXFLAGS -ffp-contract=off "$OBJ/$target.o" "$OBJ/librocketnet_dev.a" $LIB_FUZZING_ENGINE -lbpf -lxdp -lpthread -o "$OUT/$target"

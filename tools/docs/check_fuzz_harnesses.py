@@ -41,7 +41,7 @@ ROOT = Path(__file__).resolve().parents[2]
 NUMBERS = {
     "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
     "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13,
-    "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
+    "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18,
 }
 COUNT = re.compile(r"\b(" + "|".join(NUMBERS) + r")\s+(?:replay binaries|harnesses|committed corpora)\b")
 HARNESS = re.compile(r"\brocketnet_fuzz(?:_[a-z_]+)?\b")
@@ -299,7 +299,7 @@ def self_test():
               "    rocketnet_fuzz_endpoint\n", "")
         plant("macOS loop loses a harness", "docs/MACOS.md",
               "rocketnet_fuzz_endpoint rocketnet_fuzz_xdp_filter; do", "rocketnet_fuzz_endpoint; do")
-        plant("guide count wrong", "docs/BUILD-REFERENCE.md", "the sixteen harnesses", "the fifteen harnesses")
+        plant("guide count wrong", "docs/BUILD-REFERENCE.md", "the eighteen harnesses", "the fifteen harnesses")
         plant("the XDP filter fuzzed on macOS, where it is a no-op", "tests/fuzz/Makefile",
               "                     rocketnet_fuzz_gateway_netlink \\\n                     rocketnet_fuzz_xdp_filter",
               "                     rocketnet_fuzz_gateway_netlink")

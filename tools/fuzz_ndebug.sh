@@ -17,7 +17,7 @@
 # Usage: tools/fuzz_ndebug.sh [--seconds N] [--target NAME] [--jobs N]
 #                             [--out DIR] [--build-jobs N] [--phase P]
 #   --seconds N     seconds to fuzz each target (default 60)
-#   --target NAME   run one target (repeatable); default all sixteen
+#   --target NAME   run one target (repeatable); default all eighteen
 #   --jobs N        targets fuzzed at once (default 1)
 #   --out DIR       reproducers, logs and scratch corpora (default
 #                   build-fuzz-ndebug/out, which .gitignore covers)
@@ -62,6 +62,8 @@ ALL_TARGETS=(
     rocketnet_fuzz_xdp_frame
     rocketnet_fuzz_uring_recvmsg
     rocketnet_fuzz_gateway_netlink
+    rocketnet_fuzz_payloads
+    rocketnet_fuzz_hostile_client
     rocketnet_fuzz_endpoint
     rocketnet_fuzz_xdp_filter
 )
