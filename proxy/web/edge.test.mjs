@@ -1213,3 +1213,76 @@ test("HTTP preserves a full ordinary queue and ten final packets in bounded POST
   const records = Array.from({length: 26}, (_, i) => [0, 1, i]);
   assert.deepEqual(sent, [[], records.slice(0, 16).flat(), records.slice(16).flat(), "DELETE"]);
 });
+
+// A transport whose streams fail as the standard says they do: a write that is refused takes its stream with it,
+// and what was queued behind it.
+function refusingTransport(t, refuse) {
+  const wrote = [], state = { closes: 0, streams: 0 };
+  let writes = 0;
+  replaceGlobal(t, "WebTransport", class {
+    ready = Promise.resolve();
+    closed = new Promise((resolve, reject) => { state.lose = reject; });
+    datagrams = {
+      maxDatagramSize: 1252,
+      readable: new ReadableStream({ start(c) { state.deliver = packet => c.enqueue(packet); } }),
+      createWritable: () => (state.streams++, new WritableStream({ write(packet) {
+        if (refuse(++writes, packet)) throw new Error("datagram refused");
+        wrote.push(packet);
+      } })),
+    };
+    close() { state.closes++; }
+  });
+  return Object.assign(state, { wrote });
+}
+
+test("a WebTransport that refuses every tenth datagram loses those and plays on", { timeout: 2000 }, async t => {
+  const wt = refusingTransport(t, n => n % 10 === 0), errors = [], got = [];
+  const edge = await openEdge(config, p => got.push(p), e => errors.push(e), { mode: "webtransport" });
+  for (let i = 0; i < 100; i++) {
+    assert.equal(edge.send(Uint8Array.of(i)), true);
+    await delay(0);
+  }
+  wt.deliver(Uint8Array.of(7));
+  await delay(0);
+  assert.deepEqual([wt.wrote.length, edge.refused, wt.closes, errors, got.length], [90, 10, 0, [], 1]);
+  // several under way when one is refused: those behind it are lost with it, and the next goes out
+  for (let i = 0; i < 32; i++) edge.send(Uint8Array.of(i));
+  await delay(5);
+  assert.equal(wt.wrote.length + edge.refused, 132);
+  assert.equal(edge.send(Uint8Array.of(1)), true);
+  await edge.close({ graceful: true });
+  assert.deepEqual([wt.closes, errors], [1, []]);
+});
+
+test("a WebTransport that refuses every large datagram carries the small ones", { timeout: 2000 }, async t => {
+  const wt = refusingTransport(t, (n, packet) => packet.byteLength > 1000), errors = [];
+  const edge = await openEdge(config, assert.fail, e => errors.push(e), { mode: "webtransport" });
+  for (let i = 0; i < 40; i++) {
+    assert.equal(edge.send(new Uint8Array(i % 2 ? 1200 : 100)), true);
+    await delay(0);
+  }
+  assert.deepEqual([wt.wrote.length, edge.refused, wt.closes, errors], [20, 20, 0, []]);
+  // the session's own word still ends it, once
+  wt.lose(new Error("Connection lost"));
+  await delay(0);
+  assert.deepEqual([wt.closes, errors.length], [1, 1]);
+  assert.equal(edge.send(Uint8Array.of(1)), false);
+});
+
+test("one failed WebTransport read is read again, and a reader that stays broken ends the session", { timeout: 2000 }, async t => {
+  const wt = refusingTransport(t, () => false), errors = [], got = [];
+  const answers = [Promise.reject(new Error("once")), Promise.resolve({ value: Uint8Array.of(5) }), Promise.reject(new Error("twice")), Promise.reject(new Error("broken"))];
+  for (const a of answers) a.catch(() => {});
+  let readers = 0;
+  const Refusing = WebTransport;
+  globalThis.WebTransport = class extends Refusing {
+    constructor(...a) {
+      super(...a);
+      this.datagrams.readable = { getReader: () => (readers++, { closed: new Promise(() => {}), read: () => answers.shift(), releaseLock() {} }) };
+    }
+  };
+  const edge = await openEdge(config, p => got.push(p), e => errors.push(e.message), { mode: "webtransport" });
+  await delay(5);
+  assert.deepEqual([got, errors, readers, wt.closes], [[Uint8Array.of(5)], ["broken"], 3, 1]);
+  edge.close();
+});

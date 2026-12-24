@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 	webtransport "github.com/quic-go/webtransport-go"
 )
@@ -152,6 +153,15 @@ func run() error {
 			TLSConfig: &tls.Config{
 				Certificates: []tls.Certificate{cert},
 				NextProtos:   []string{http3.NextProtoH3},
+			},
+			// Every path carries 1200 bytes, and QUIC asks no more of one.
+			// A larger first packet is lost on a narrow path, each time it is
+			// sent, and the connection never opens. quic-go looks for a larger
+			// size once it is open.
+			QUICConfig: &quic.Config{
+				InitialPacketSize:                1200,
+				EnableDatagrams:                  true,
+				EnableStreamResetPartialDelivery: true,
 			},
 		},
 		CheckOrigin: g.allowed,

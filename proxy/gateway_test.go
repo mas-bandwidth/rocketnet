@@ -259,7 +259,7 @@ func TestGatewayPlayerLimit(t *testing.T) {
 	if g.register([]byte("extra"), 64, now) || len(g.pending) != 4000 {
 		t.Fatal("pending admission limit")
 	}
-	if c, err := g.open(); err == nil || c != nil || err.Error() != "preview at capacity" {
+	if c, err := g.openLocked(new(admission)); err == nil || c != nil || err.Error() != "preview at capacity" {
 		t.Fatal("gateway did not refuse a full server")
 	}
 	if !g.register([]byte("next"), 64, now.Add(31*time.Second)) || len(g.pending) != 4 {
@@ -269,7 +269,7 @@ func TestGatewayPlayerLimit(t *testing.T) {
 
 func TestGroupReleaseOnce(t *testing.T) {
 	g := newGateway("https://example.org")
-	p := &group{udp: new(net.UDPConn), lanes: make([]*websocket.Conn, 1)}
+	p := &group{udp: new(net.UDPConn), admission: &admission{ways: 1}, way: 1, lanes: make([]*websocket.Conn, 1)}
 	g.groups["key"] = p
 	g.slots <- struct{}{}
 	done := make(chan struct{})
