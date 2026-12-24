@@ -61,7 +61,7 @@ func TestPrivateGrantRetry(t *testing.T) {
 		t.Fatal("retry changed remaining attempts")
 	}
 	// Exercise real group teardown without opening a socket.
-	striped := &group{udp: new(net.UDPConn)}
+	striped := &group{udp: new(net.UDPConn), admission: &admission{ways: 1}, way: 64}
 	g.groups[p.multi] = striped
 	g.slots <- struct{}{}
 	g.drop(p.multi, striped)

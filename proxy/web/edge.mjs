@@ -76,6 +76,51 @@ function gatewayURL(path, group) {
   return url;
 }
 
+// The two halves of a session's datagrams. A datagram that is refused is a lost
+// packet, not a dead connection: it is counted and dropped, and a stream that
+// failed with it is opened again. Only a half that cannot be opened again ends
+// the session.
+function datagramStreams(datagrams) {
+  const openWriter = () => (datagrams.createWritable?.() ?? datagrams.writable).getWriter();
+  let writer = openWriter();
+  let reader = datagrams.readable.getReader();
+  let refused = 0;
+  let failedReads = 0; // in a row
+  let released = false;
+  return {
+    get refused() { return refused; },
+    get readerClosed() { return reader.closed; },
+    write(packet) {
+      const used = writer;
+      return used.write(packet).catch(error => {
+        refused++;
+        if (released || writer !== used) return; // over, or a later one is open already
+        if (!datagrams.createWritable) throw error;
+        used.releaseLock();
+        writer = openWriter();
+      });
+    },
+    async read() {
+      for (;;) {
+        try {
+          const result = await reader.read();
+          failedReads = 0;
+          return result;
+        } catch (error) {
+          if (released || failedReads++) throw error;
+          reader.releaseLock();
+          reader = datagrams.readable.getReader();
+        }
+      }
+    },
+    release() {
+      released = true;
+      reader.releaseLock();
+      writer.releaseLock();
+    },
+  };
+}
+
 async function openWebTransport({ url, sha256, proofs }, onPacket, onClose, setup) {
   if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(sha256)) {
     throw new Error("WebTransport requires an exact SHA-256 certificate pin");
@@ -89,15 +134,13 @@ async function openWebTransport({ url, sha256, proofs }, onPacket, onClose, setu
   });
   const lost = new Error("WebTransport closed");
   const ended = transport.closed.then(() => { throw lost; });
-  let reader;
-  let writer;
+  let streams;
   let closed = false;
   function stop(error) {
     if (closed) return;
     closed = true;
     transport.close();
-    reader?.releaseLock();
-    writer?.releaseLock();
+    streams?.release();
     if (error) onClose(error);
   }
 
@@ -117,14 +160,13 @@ async function openWebTransport({ url, sha256, proofs }, onPacket, onClose, setu
     let inFlight = 0;
     let lastWrite;
     let gracefulClosePromise;
-    writer = (datagrams.createWritable?.() ?? datagrams.writable).getWriter();
-    reader = datagrams.readable.getReader();
+    streams = datagramStreams(datagrams);
     // Check for an already closed reader without waiting for its first packet.
-    if (await Promise.race([reader.closed, ended, true]) !== true) throw lost;
+    if (await Promise.race([streams.readerClosed, ended, true]) !== true) throw lost;
     void ended.catch(stop);
     void (async () => {
       while (!closed) {
-        const { done, value } = await reader.read();
+        const { done, value } = await streams.read();
         if (done) throw lost;
         if (!closed && validPacketSize(value.byteLength)) onPacket(value);
       }
@@ -132,6 +174,7 @@ async function openWebTransport({ url, sha256, proofs }, onPacket, onClose, setu
     const flush = () => withTimeout(lastWrite, "WebTransport flush timed out");
     return {
       kind: "webtransport",
+      get refused() { return streams.refused; }, // datagrams the browser would not send
       send(packet) {
         const limit = Math.min(MAX_PACKET_BYTES, datagrams.maxDatagramSize);
         if (closed || gracefulClosePromise || inFlight >= 32 || !validPacketSize(packet.byteLength, limit)) {
@@ -139,7 +182,7 @@ async function openWebTransport({ url, sha256, proofs }, onPacket, onClose, setu
         }
         ++inFlight;
         // Notify the owner immediately and preserve the rejection for flush().
-        lastWrite = writer.write(packet.slice()).finally(() => --inFlight);
+        lastWrite = streams.write(packet.slice()).finally(() => --inFlight);
         void lastWrite.catch(stop);
         return true;
       },

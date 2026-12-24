@@ -56,11 +56,11 @@ func TestGatewayUsesConfiguredGame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := g.open()
+	conn, err := g.dial()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer g.release(conn)
+	defer conn.Close()
 	if conn.RemoteAddr().String() != sink.LocalAddr().String() {
 		t.Fatalf("UDP socket %s, want %s", conn.RemoteAddr(), sink.LocalAddr())
 	}

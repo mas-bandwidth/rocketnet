@@ -14,15 +14,25 @@ var devIssuer func(time.Time) ([]byte, error)
 // copies have different IDs so a failed setup never hands a new attempt to a
 // partially opened group. Neither token bytes nor server keys enter this map.
 type grant struct {
-	bundle    *grantIDs
+	admission *admission
 	expires   time.Time
 	kind      string
 	count     int
 	remaining uint64
+	closed    bool // its group was open and is no longer
 }
 
 type grantIDs struct {
 	wt, multi, single, http string
+}
+
+// What the four transport choices of one grant share: one place in the
+// gateway. Guarded by gateway.mu.
+type admission struct {
+	grantIDs
+	ways  int       // groups open now
+	taken bool      // the game has its player, on one of them
+	until time.Time // when it must have, from the first way on: the token is no younger on the next
 }
 
 func proof(token []byte, kind string, count int) string {
@@ -68,7 +78,7 @@ func (g *gateway) installGrant(ids grantIDs, lanes int, now, expires time.Time) 
 	}
 	// A retry acknowledges the original installation without changing its
 	// deadline or any lane mask, even after all attempts have been spent.
-	if prior, ok := g.pending[ids.wt]; ok && *prior.bundle == ids && prior.expires.Equal(expires) {
+	if prior, ok := g.pending[ids.wt]; ok && prior.admission.grantIDs == ids && prior.expires.Equal(expires) {
 		return http.StatusNoContent
 	}
 	for _, id := range []string{ids.wt, ids.multi, ids.single, ids.http} {
@@ -86,8 +96,9 @@ func (g *gateway) installGrant(ids grantIDs, lanes int, now, expires time.Time) 
 	if g.earliest.IsZero() || expires.Before(g.earliest) {
 		g.earliest = expires
 	}
+	a := &admission{grantIDs: ids}
 	add := func(id, kind string, n int) {
-		g.pending[id] = grant{bundle: &ids, expires: expires, kind: kind, count: n, remaining: (uint64(1) << n) - 1}
+		g.pending[id] = grant{admission: a, expires: expires, kind: kind, count: n, remaining: (uint64(1) << n) - 1}
 	}
 	add(ids.wt, "wt", 1)
 	add(ids.multi, "ws", lanes)
@@ -101,7 +112,7 @@ func (g *gateway) installGrant(ids grantIDs, lanes int, now, expires time.Time) 
 // A closed group also spends any lanes that never connected.
 func (g *gateway) retireLocked(id string) {
 	if a, ok := g.pending[id]; ok {
-		a.remaining = 0
+		a.remaining, a.closed = 0, true
 		g.pending[id] = a
 	}
 }
@@ -113,7 +124,7 @@ func (g *gateway) admit(id, kind string, count, lane int) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if kind == "http" {
-		if p := g.groups[id]; p != nil && len(p.lanes) == 0 {
+		if p := g.groups[id]; p != nil && p.way == httpWay {
 			return true
 		}
 	}
