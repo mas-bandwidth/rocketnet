@@ -189,10 +189,15 @@ bool rocketnet_session_elicits_ack( uint8_t packet_type );
 // default; sdk/rocketnet_link_mtu.h), at most the block maximum. Returns the
 // block's length (rocketnet_ack_block_build).
 
+// C++ only: the CBMC proofs read this header as C (proofs/cbmc/proof_replay_advance.c),
+// which has no default arguments.
+
+#if defined( __cplusplus )
 struct rocketnet_replay_protection_t;
 
 int rocketnet_session_ack_block_build( uint8_t * output, int packet_bytes, int other_bytes, const struct rocketnet_replay_protection_t * accepted,
                                        uint64_t confirmed = 0, uint64_t * complete_through = nullptr, bool sparse = false );
+#endif // #if defined( __cplusplus )
 
 // The cookie: address validation before any asymmetric work. The MAC is a
 // 16-byte keyed generichash over the exact input encoding from the standard:
