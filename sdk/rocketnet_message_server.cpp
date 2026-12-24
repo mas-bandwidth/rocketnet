@@ -56,6 +56,7 @@
 #include "rocketnet_packet_builder.h"
 #include "rocketnet_platform.h"
 #include "rocketnet_send_budget.h"
+#include "rocketnet_server_protocol.h"
 #include "rocketnet_slots.h"
 
 // ---------------------------------------------------------------
@@ -1064,6 +1065,83 @@ int rn_message_object_update( struct rn_message_object_t * object, rocketnet_tim
 // test that wraps update keeps its wrapper whole
 static bool rn_message_link_splits_update( const struct rn_message_object_t * object );
 
+// One connection's update, begin to end: what the loops of rn_message_object_update_begin and _end do for a connection the
+// pass covers. Everything here is this connection's, except the message counters, which are atomic.
+// proofs/tla/RNClientPass.tla Pass
+
+static bool rn_message_object_passes( const struct rn_message_object_t * object )
+{
+    return object->is_server && rn_message_link_splits_update( object ) && rocketnet_server_transport_passes_clients( (const rocketnet_server_transport_t *) object->link.transport );
+}
+
+static void rn_message_connection_expire( struct rn_message_object_t * object, rn_message_connection_t * connection )
+{
+    // RNChannel EndUpdate: the last update's deliveries expire and their
+    // receive descriptors return to the region (RNSlots Release's charge)
+
+    const uint32_t delivered = rn_endpoint_begin_update( connection );
+    memset( connection->hot->views, 0, delivered < connection->region->delivery_entries ? delivered : connection->region->delivery_entries );
+    connection->hot->receive_cursor = 0;
+    connection->hot->held = 0;
+    if ( object->config.low_bandwidth )
+    {
+        connection->hot->delivered = false;
+    }
+}
+
+static int rn_message_client_pass( void * context, int index, bool ended, const uint64_t * acked_ids, int num_acked, const struct rocketnet_server_open_t * opens, int first )
+{
+    rn_message_object_t * object = (rn_message_object_t *) context;
+    rocketnet_server_transport_t * transport = (rocketnet_server_transport_t *) object->link.transport;
+
+    const bool bound = object->hot_connections[index].state == RN_MESSAGE_CONNECTION_CONNECTED;
+    rn_message_connection_t * connection = &object->connections[index];
+    const rocketnet_time_t time = object->time;
+    if ( bound )
+    {
+        rn_message_connection_expire( object, connection );
+    }
+
+    if ( !bound || ended )
+    {
+        // RNSlots Admit: no connection is there for what these packets brought, or none will be after this update
+        uint64_t stale = (uint64_t) num_acked;
+        for ( int k = first; k >= 0 && opens[k].done; k = opens[k].next )
+        {
+            stale += opens[k].payload ? 1 : 0;
+        }
+        if ( stale )
+        {
+            rn_message_count( object, ROCKETNET_COUNTER_MESSAGE_STALE_CONNECTION_ENTRY, stale );
+        }
+        return ROCKETNET_SERVER_NOT_PASSED;
+    }
+
+    if ( num_acked > 0 )
+    {
+        rn_endpoint_on_acked_ids( connection, acked_ids, (uint32_t) num_acked, time );      // RNEndpoint OnAcked
+    }
+    rn_window_ack_seed_rtt_from( &connection->ordered.ack, object->link.rtt, transport, index );
+    rn_endpoint_tick( connection, time );                                                   // RNEndpoint Tick
+
+    for ( int k = first; k >= 0 && opens[k].done; k = opens[k].next )
+    {
+        const struct rocketnet_server_open_t * open = &opens[k];
+        if ( open->payload && rn_endpoint_on_payload( connection, open->payload, open->payload_bytes, NULL, 0, NULL, time ) )
+        {
+            rocketnet_server_transport_accept_client_payload( transport, index, open->payload_sequence );
+        }
+    }
+
+    rn_endpoint_config_tick( connection, 1, time );
+    return rn_endpoint_error( connection );
+}
+
+static bool rn_message_connection_passed( const struct rn_message_object_t * object, bool passes, int index )
+{
+    return passes && rocketnet_server_transport_pass_result( (const rocketnet_server_transport_t *) object->link.transport, index ) != ROCKETNET_SERVER_NOT_PASSED;
+}
+
 void rn_message_object_update_begin( struct rn_message_object_t * object, rocketnet_time_t time )
 {
     // the main thread's call: checked here for the begin of the update (the
@@ -1193,6 +1271,12 @@ void rn_message_object_update_begin( struct rn_message_object_t * object, rocket
 #endif // #if ROCKETNET_FIXED_POINT
     }
 
+    const bool passes = rn_message_object_passes( object );
+    if ( passes )
+    {
+        rocketnet_server_transport_set_client_pass( (rocketnet_server_transport_t *) object->link.transport, rn_message_client_pass, object );
+    }
+
     for ( int i = 0; i < object->num_connections; i++ )
     {
         rn_message_connection_t * connection = &object->connections[i];
@@ -1207,17 +1291,12 @@ void rn_message_object_update_begin( struct rn_message_object_t * object, rocket
             continue;
         }
 
-        // RNChannel EndUpdate: the last update's deliveries expire and their
-        // receive descriptors return to the region (RNSlots Release's charge)
-
-        const uint32_t delivered = rn_endpoint_begin_update( connection );
-        memset( connection->hot->views, 0, delivered < connection->region->delivery_entries ? delivered : connection->region->delivery_entries );
-        connection->hot->receive_cursor = 0;
-        connection->hot->held = 0;
-        if ( object->config.low_bandwidth )
+        if ( passes && hot.state == RN_MESSAGE_CONNECTION_CONNECTED )
         {
-            connection->hot->delivered = false;
+            continue;                                   // rn_message_client_pass does it
         }
+
+        rn_message_connection_expire( object, connection );
 
         // proofs/tla/RNSlots.tla ResetFree: a kicked connection's region is cleared before the transport update can give the slot to another client
 
@@ -1477,9 +1556,10 @@ int rn_message_object_update_end( struct rn_message_object_t * object )
 
     // connections is carved with hot_connections, so it is set whenever there
     // are connections to walk; the test names that for the reads below
+    const bool passes = stage == RN_MESSAGE_UPDATE_SPLIT && rn_message_object_passes( object );
     for ( int i = 0; object->connections && i < object->num_connections; i++ )
     {
-        if ( object->hot_connections[i].state != RN_MESSAGE_CONNECTION_CONNECTED ||
+        if ( object->hot_connections[i].state != RN_MESSAGE_CONNECTION_CONNECTED || rn_message_connection_passed( object, passes, i ) ||
              ( object->config.low_bandwidth && object->hot_connections[i].dormant ) )
         {
             continue;
@@ -1530,6 +1610,16 @@ int rn_message_object_update_end( struct rn_message_object_t * object )
         if ( object->hot_connections[i].state != RN_MESSAGE_CONNECTION_CONNECTED ||
              ( object->config.low_bandwidth && object->hot_connections[i].dormant ) )
         {
+            continue;
+        }
+
+        if ( rn_message_connection_passed( object, passes, i ) )
+        {
+            const int passed = rocketnet_server_transport_pass_result( (const rocketnet_server_transport_t *) object->link.transport, i );
+            if ( passed != ROCKETNET_DISCONNECT_REASON_NONE )
+            {
+                rn_message_object_kick( object, i, passed );
+            }
             continue;
         }
 

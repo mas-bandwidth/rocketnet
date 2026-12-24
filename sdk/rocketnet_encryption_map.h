@@ -139,6 +139,12 @@ const struct rocketnet_address_t * rocketnet_encryption_map_address( const struc
 
 uint64_t rocketnet_encryption_map_owner_generation( const struct rocketnet_encryption_map_t * map, int index );
 
+// True while an answer of rocketnet_encryption_map_find still holds: index is the mapping it found, whose generation
+// was owner_generation, or it is -1 and nothing has been added since the map's next generation was next_generation
+
+uint64_t rocketnet_encryption_map_next_generation( const struct rocketnet_encryption_map_t * map );
+bool rocketnet_encryption_map_find_holds( const struct rocketnet_encryption_map_t * map, int index, uint64_t owner_generation, uint64_t next_generation );
+
 // Removes a mapping only when index and owner_generation still name the same
 // live mapping. A stale owner is a no-op and returns false.
 

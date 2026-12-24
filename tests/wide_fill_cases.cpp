@@ -41,6 +41,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -2581,6 +2582,230 @@ static void test_wide_fill_default_two_threads_one_client_in_turn()
     rocketnet_assert_function( NULL );
 }
 
+// ---------------------------------------------------------------------------
+// the pass over the clients (rocketnet_server_set_parallel_for)
+// ---------------------------------------------------------------------------
+
+// Three ways to do a job: in slot order in runs of five, one at a time from the
+// last, and on four threads that take the next item as they come. Each item is
+// done once, which is all rocketnet_server_set_parallel_for asks
+
+static int g_wide_pass_calls = 0;
+
+static void wide_pass_in_runs( void *, rocketnet_parallel_task_function_t task, void * data, int count )
+{
+    g_wide_pass_calls++;
+    for ( int i = 0; i < count; i += 5 )
+    {
+        task( data, i, i + 5 < count ? i + 5 : count );
+    }
+}
+
+static void wide_pass_backwards( void *, rocketnet_parallel_task_function_t task, void * data, int count )
+{
+    g_wide_pass_calls++;
+    for ( int i = count - 1; i >= 0; i-- )
+    {
+        task( data, i, i + 1 );
+    }
+}
+
+static void wide_pass_on_threads( void *, rocketnet_parallel_task_function_t task, void * data, int count )
+{
+    g_wide_pass_calls++;
+    std::atomic<int> next{ 0 };
+    std::vector<std::thread> threads;
+    for ( int t = 0; t < 4; t++ )
+    {
+        threads.emplace_back( [&]()
+                              {
+                                  for ( int i = next.fetch_add( 1 ); i < count; i = next.fetch_add( 1 ) )
+                                  {
+                                      task( data, i, i + 1 );
+                                  } } );
+    }
+    for ( std::thread & thread : threads )
+    {
+        thread.join();
+    }
+}
+
+static uint64_t wide_pass_mix( uint64_t h, uint64_t v )
+{
+    return ( h ^ v ) * 0x100000001B3ULL;
+}
+
+// The same clients play the same game. After every update one number holds what
+// the server gave each client's messages and receipts, in his own order, his
+// acknowledgements, statistics and connection, and every counter of the server
+
+static std::vector<uint64_t> wide_pass_play( rocketnet_parallel_for_function_t parallel_for )
+{
+    // two clients whose cookies fall in one bucket of the server's random hash
+    // connect an update apart, which is another game: start again
+
+    wide_fill_world_t world;
+    for ( int attempt = 0;; attempt++ )
+    {
+        check( attempt < 10 );
+        wide_fill_world_create( &world, WIDE_FILL_MAX_CLIENTS );
+        rocketnet_server_set_parallel_for( world.server, parallel_for, NULL );
+        g_wide_pass_calls = 0;
+        wide_fill_connect_all( &world );
+        if ( wide_fill_counter( world.server, ROCKETNET_COUNTER_CONNECTION_REQUEST_COOKIE_REPLY_WITHHELD ) == 0 )
+        {
+            break;
+        }
+        wide_fill_world_destroy( &world );
+    }
+
+    std::vector<uint64_t> seen;
+    uint64_t of_client[WIDE_FILL_MAX_CLIENTS] = {};
+    int received = 0;
+    for ( int frame = 0; frame < 240; frame++ )
+    {
+        g_wide_fill_now = world.time;
+        for ( int c = 0; c < world.num_clients; c++ )
+        {
+            // 3 and 7 say goodbye behind messages of the same update, 11's
+            // network dies, and 5 is heard only every fourth update
+
+            if ( c == 11 && frame > 60 )
+            {
+                continue;
+            }
+            rocketnet_client_update( world.clients[c], world.time );
+            while ( rocketnet_client_receive_messages( world.clients[c] ) != NULL )
+            {
+            }
+            if ( rocketnet_client_state( world.clients[c] ) == ROCKETNET_CLIENT_STATE_CONNECTED )
+            {
+                for ( int m = 0; m < 1 + ( c + frame ) % 4; m++ )
+                {
+                    const int bytes = 1 + ( c * 37 + frame * 11 + m * 301 ) % 1100;
+                    const enum rocketnet_reliability_t how = m == 0   ? ROCKETNET_RELIABILITY_RELIABLE_ORDERED
+                                                             : m == 1 ? ROCKETNET_RELIABILITY_UNRELIABLE
+                                                                      : ROCKETNET_RELIABILITY_UNRELIABLE_SEQUENCED;
+                    uint8_t * p = rocketnet_client_start_message( world.clients[c], 0, how, bytes );
+                    if ( p )
+                    {
+                        memset( p, c * 16 + frame + m, (size_t) bytes );
+                        rocketnet_client_finish_message( world.clients[c], bytes );
+                    }
+                }
+                if ( ( c == 3 && frame == 40 ) || ( c == 7 && frame == 90 ) )
+                {
+                    rocketnet_client_send_packets( world.clients[c] );
+                    rocketnet_client_disconnect( world.clients[c] );
+                }
+            }
+            if ( c != 5 || frame % 4 == 0 )
+            {
+                rocketnet_client_send_packets( world.clients[c] );
+            }
+        }
+
+        // the server stands still while they say goodbye, so one update has their
+        // last messages and the goodbye behind them
+
+        if ( ( frame >= 40 && frame < 43 ) || ( frame >= 90 && frame < 93 ) )
+        {
+            world.time += 1.0 / 60.0;
+            continue;
+        }
+
+        rocketnet_server_update( world.server, world.time );
+
+        const rocketnet_message_batch_t * batch = NULL;
+        while ( ( batch = rocketnet_server_receive_messages( world.server ) ) != NULL )
+        {
+            for ( int i = 0; i < batch->num_messages; i++ )
+            {
+                uint64_t & h = of_client[batch->client_index[i]];
+                h = wide_pass_mix( wide_pass_mix( h, (uint64_t) batch->bytes[i] ), batch->data[i][0] );
+                received++;
+            }
+        }
+
+        uint64_t h = 0xCBF29CE484222325ULL;
+        for ( int slot = 0; slot < WIDE_FILL_MAX_CLIENTS; slot++ )
+        {
+            rocketnet_receipt_t receipts[64];
+            const int num_receipts = rocketnet_server_receipts( world.server, slot, receipts, 64 );
+            for ( int i = 0; i < num_receipts; i++ )
+            {
+                of_client[slot] = wide_pass_mix( of_client[slot], receipts[i].serial );
+            }
+            rocketnet_ack_stats_t acks;
+            rocketnet_server_client_ack_stats( world.server, slot, &acks );
+            h = wide_pass_mix( h, of_client[slot] );
+            h = wide_pass_mix( h, rocketnet_server_client_connected( world.server, slot ) ? rocketnet_server_client_id( world.server, slot ) : 1 );
+            h = wide_pass_mix( wide_pass_mix( wide_pass_mix( h, acks.standalone_acks_sent ), acks.ack_block_bytes_sent ), acks.messages_resent );
+
+            rocketnet_server_client_stats_t stats;
+            rocketnet_server_client_stats( world.server, slot, &stats );
+            h = wide_pass_mix( wide_pass_mix( h, stats.packets_received ), stats.bytes_received );
+            h = wide_pass_mix( wide_pass_mix( h, stats.packets_sent ), stats.bytes_sent );
+
+            if ( rocketnet_server_client_connected( world.server, slot ) )
+            {
+                for ( int m = 0; m < 1 + frame % 2; m++ )
+                {
+                    const int bytes = 20 + ( slot * 53 + frame * 7 ) % 900;
+                    uint8_t * p = rocketnet_server_start_message( world.server, (uint64_t) slot, 0,
+                                                                  m ? ROCKETNET_RELIABILITY_UNRELIABLE_WITH_ACK_RECEIPT : ROCKETNET_RELIABILITY_RELIABLE_ORDERED_WITH_ACK_RECEIPT, bytes );
+                    if ( p )
+                    {
+                        memset( p, frame, (size_t) bytes );
+                        rocketnet_server_finish_message( world.server, bytes );
+                    }
+                }
+            }
+        }
+        const rocketnet_counters_t * of_messages = rocketnet_message_server_counters( rocketnet_server_message_server( world.server ) );
+        for ( int i = 0; i < ROCKETNET_NUM_COUNTERS; i++ )
+        {
+            h = wide_pass_mix( wide_pass_mix( h, wide_fill_counter( world.server, i ) ), of_messages->values[i] );
+        }
+        seen.push_back( h );
+
+        rocketnet_server_send_packets( world.server );
+        world.time += frame < 150 ? 1.0 / 60.0 : 4.0;               // the dead client times out at last
+    }
+
+    check( received > 2000 );
+    check( rocketnet_message_server_counters( rocketnet_server_message_server( world.server ) )->values[ROCKETNET_COUNTER_MESSAGE_STALE_CONNECTION_ENTRY] > 0 );
+    check( rocketnet_server_num_connected_clients( world.server ) == WIDE_FILL_MAX_CLIENTS - 3 );
+    check( parallel_for ? g_wide_pass_calls > 230 : g_wide_pass_calls == 0 );
+    wide_fill_world_destroy( &world );
+    return seen;
+}
+
+// The pass changes nothing: one thread or many, first client first or last,
+// every update leaves what an update without it leaves
+// (proofs/tla/RNClientPass.tla SameAsSerial)
+
+static void test_wide_pass_same_as_one_thread()
+{
+    const std::vector<uint64_t> alone = wide_pass_play( NULL );
+    check( alone == wide_pass_play( NULL ) );                       // the game itself repeats, or this would prove nothing
+    rocketnet_parallel_for_function_t const ways[] = { wide_pass_in_runs, wide_pass_backwards, wide_pass_on_threads };
+    for ( rocketnet_parallel_for_function_t way : ways )
+    {
+        const std::vector<uint64_t> passed = wide_pass_play( way );
+        check( passed.size() == alone.size() );
+        for ( size_t i = 0; i < alone.size(); i++ )
+        {
+            if ( passed[i] != alone[i] )
+            {
+                printf( "the pass differs after update %d\n", (int) i );
+            }
+            check( passed[i] == alone[i] );
+        }
+    }
+}
+
+REGISTER_UNIT_TEST( test_wide_pass_same_as_one_thread );
 REGISTER_UNIT_TEST( test_wide_fill_one_thread );
 REGISTER_UNIT_TEST( test_wide_fill_default_two_threads_one_client_in_turn );
 REGISTER_UNIT_TEST( test_wide_fill_default_start_on_one_thread_finish_on_another );

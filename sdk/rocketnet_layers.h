@@ -1635,6 +1635,20 @@ void rocketnet_server_transport_client_stats( struct rocketnet_server_transport_
 
 void rocketnet_server_transport_set_ack_of_ack( struct rocketnet_server_transport_t * server_transport, bool enabled );
 
+// rocketnet_server_set_parallel_for, for a running transport
+void rocketnet_server_transport_set_parallel_for( struct rocketnet_server_transport_t * server_transport, rocketnet_parallel_for_function_t parallel_for, void * context );
+
+// The message layer's part of the pass over the clients (proofs/tla/RNClientPass.tla). Called on any thread, once an update for
+// each connected client, whether he sent anything or not, after his packets are processed. ended: his connection is over, so
+// only the last update's state is put away. Returns why his connection is to end, 0 for not at all.
+struct rocketnet_server_open_t;
+typedef int( rocketnet_server_client_pass_t )( void * context, int client_index, bool ended, const uint64_t * acked_ids, int num_acked, const struct rocketnet_server_open_t * opens, int first );
+void rocketnet_server_transport_set_client_pass( struct rocketnet_server_transport_t * server_transport, rocketnet_server_client_pass_t * client_pass, void * context );
+bool rocketnet_server_transport_passes_clients( const struct rocketnet_server_transport_t * server_transport );
+#define ROCKETNET_SERVER_NOT_PASSED 1
+int rocketnet_server_transport_pass_result( const struct rocketnet_server_transport_t * server_transport, int client_index );
+void rocketnet_server_transport_accept_client_payload( struct rocketnet_server_transport_t * server_transport, int client_index, uint64_t sequence );
+
 void rocketnet_server_transport_client_ack_stats( struct rocketnet_server_transport_t * server_transport, int client_index, struct rocketnet_ack_stats_t * stats );
 
 // the delivery notification primitive: the batch of packet ids newly

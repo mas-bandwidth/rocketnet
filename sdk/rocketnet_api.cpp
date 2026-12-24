@@ -2625,6 +2625,8 @@ struct rocketnet_server_t
     struct rocketnet_message_config_t message;
     uint32_t kbps;
     bool ack_of_ack;                                    // retained between server runs
+    rocketnet_parallel_for_function_t parallel_for;            // retained between server runs
+    void * parallel_for_context;
     uint32_t one_thread_a_client;                           // 1: an earlier run's check was armed (main thread only); each start arms the new transport's check
     uint64_t memory_budget_bytes;                           // ROCKETNET_SERVER_MEMORY_BUDGET_BYTES as create read it; 0 is none
     int max_clients;
@@ -3286,6 +3288,8 @@ static struct rocketnet_server_t * rn_server_create_current( void * context, con
     server->message = message;
     server->kbps = kbps;
     server->ack_of_ack = true;
+    server->parallel_for = NULL;
+    server->parallel_for_context = NULL;
     server->memory_budget_bytes = memory_budget;
     server->max_clients = transport.max_clients;
     server->owns_block = memory ? 0 : 1;
@@ -3379,6 +3383,7 @@ enum rocketnet_status_t rocketnet_server_start( struct rocketnet_server_t * serv
     if ( server->running )
     {
         rocketnet_server_transport_set_ack_of_ack( rn_server_transport( server ), server->ack_of_ack );
+        rocketnet_server_transport_set_parallel_for( rn_server_transport( server ), server->parallel_for, server->parallel_for_context );
         if ( server->one_thread_a_client )
         {
             rn_server_arm_one_thread_a_client( rn_server( server ) );
@@ -4802,6 +4807,28 @@ void rocketnet_server_set_ack_of_ack( struct rocketnet_server_t * server, bool e
     if ( running )
     {
         rocketnet_server_transport_set_ack_of_ack( rocketnet_message_server_transport( running ), enabled );
+    }
+}
+
+void rocketnet_server_set_parallel_for( struct rocketnet_server_t * server, rocketnet_parallel_for_function_t parallel_for, void * context )
+{
+    if ( !rocketnet_api_null_guard( server ) )
+    {
+        return;
+    }
+
+    struct rocketnet_message_server_t * running = rn_server_sending( server );
+    rocketnet_fill_phase_main_scope_t phase( rn_server_fill_phase( running ) );
+    if ( !phase.entered || rn_server( server ) != running )
+    {
+        return;
+    }
+
+    server->parallel_for = parallel_for;
+    server->parallel_for_context = context;
+    if ( running )
+    {
+        rocketnet_server_transport_set_parallel_for( rocketnet_message_server_transport( running ), parallel_for, context );
     }
 }
 

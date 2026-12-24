@@ -78,6 +78,7 @@ export rocketnet_server_required_memory
 export rocketnet_server_running
 export rocketnet_server_send_packets
 export rocketnet_server_set_ack_of_ack
+export rocketnet_server_set_parallel_for
 export rocketnet_server_set_send_kbps
 export rocketnet_server_start
 export rocketnet_server_start_message
@@ -180,6 +181,7 @@ prototype rocketnet_server_required_memory size_t rocketnet_server_required_memo
 prototype rocketnet_server_running bool rocketnet_server_running(const struct rocketnet_server_t*)
 prototype rocketnet_server_send_packets void rocketnet_server_send_packets(struct rocketnet_server_t*)
 prototype rocketnet_server_set_ack_of_ack void rocketnet_server_set_ack_of_ack(struct rocketnet_server_t*, bool)
+prototype rocketnet_server_set_parallel_for void rocketnet_server_set_parallel_for(struct rocketnet_server_t*, rocketnet_parallel_for_function_t, void*)
 prototype rocketnet_server_set_send_kbps enum rocketnet_status_t rocketnet_server_set_send_kbps(struct rocketnet_server_t*, int, int)
 prototype rocketnet_server_start enum rocketnet_status_t rocketnet_server_start(struct rocketnet_server_t*)
 prototype rocketnet_server_start_message uint8_t*rocketnet_server_start_message(struct rocketnet_server_t*, uint64_t, int, enum rocketnet_reliability_t, int)
@@ -200,6 +202,8 @@ prototype rocketnet_verify_connect_token enum rocketnet_status_t rocketnet_verif
 prototype rocketnet_version uint32_t rocketnet_version(void)
 typedef rocketnet_assert_function_t typedef void(*rocketnet_assert_function_t)(const char*, const char*, const char*, int)
 typedef rocketnet_log_function_t typedef void(*rocketnet_log_function_t)(void*, enum rocketnet_log_level_t, const char*, size_t)
+typedef rocketnet_parallel_for_function_t typedef void(*rocketnet_parallel_for_function_t)(void*, rocketnet_parallel_task_function_t, void*, int)
+typedef rocketnet_parallel_task_function_t typedef void(*rocketnet_parallel_task_function_t)(void*, int, int)
 typedef rocketnet_time_t typedef double rocketnet_time_t
 fieldtype rocketnet_ack_stats_t messages_resent uint64_t
 fieldtype rocketnet_ack_stats_t standalone_acks_sent uint64_t
