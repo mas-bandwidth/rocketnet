@@ -75,12 +75,11 @@ MUTANTS = [
         "id": "aead-tag-ignored",
         "file": "sdk/rocketnet_protocol.cpp",
         "what": "a datagram whose AEAD tag fails is accepted, its sealed bytes taken as the plaintext",
-        "find": ("                                                    nonce, key ) != 0 )\n    {\n        return -1;\n    }\n\n"
-                 "    return (int) opened_bytes;"),
-        "replace": ("                                                    nonce, key ) != 0 )\n    {\n"
-                    "        opened_bytes = (unsigned long long) ( packet_bytes - header_bytes - ROCKETNET_PACKET_TAG_BYTES );\n"
-                    "        memmove( out_data, packet_data + header_bytes, (size_t) opened_bytes );\n    }\n\n"
-                    "    return (int) opened_bytes;"),
+        "find": ("(size_t) associated_data_bytes, nonce, key ) )\n    {\n        return -1;\n    }\n\n"
+                 "    return plaintext_bytes;"),
+        "replace": ("(size_t) associated_data_bytes, nonce, key ) )\n    {\n"
+                    "        memmove( out_data, packet_data + header_bytes, (size_t) plaintext_bytes );\n    }\n\n"
+                    "    return plaintext_bytes;"),
     },
     {
         "id": "open-zero-sequence",
