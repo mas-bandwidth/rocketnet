@@ -78,6 +78,7 @@ export rocketnet_server_required_memory
 export rocketnet_server_running
 export rocketnet_server_send_packets
 export rocketnet_server_set_ack_of_ack
+export rocketnet_server_set_datagram_hooks
 export rocketnet_server_set_send_kbps
 export rocketnet_server_start
 export rocketnet_server_start_message
@@ -180,6 +181,7 @@ prototype rocketnet_server_required_memory size_t rocketnet_server_required_memo
 prototype rocketnet_server_running bool rocketnet_server_running(const struct rocketnet_server_t*)
 prototype rocketnet_server_send_packets void rocketnet_server_send_packets(struct rocketnet_server_t*)
 prototype rocketnet_server_set_ack_of_ack void rocketnet_server_set_ack_of_ack(struct rocketnet_server_t*, bool)
+prototype rocketnet_server_set_datagram_hooks bool rocketnet_server_set_datagram_hooks(struct rocketnet_server_t*, const struct rocketnet_server_datagram_hooks_t*, int)
 prototype rocketnet_server_set_send_kbps enum rocketnet_status_t rocketnet_server_set_send_kbps(struct rocketnet_server_t*, int, int)
 prototype rocketnet_server_start enum rocketnet_status_t rocketnet_server_start(struct rocketnet_server_t*)
 prototype rocketnet_server_start_message uint8_t*rocketnet_server_start_message(struct rocketnet_server_t*, uint64_t, int, enum rocketnet_reliability_t, int)
@@ -199,6 +201,7 @@ prototype rocketnet_time double rocketnet_time(void)
 prototype rocketnet_verify_connect_token enum rocketnet_status_t rocketnet_verify_connect_token(const char*, const uint8_t[ROCKETNET_SERVER_KEY_BYTES], struct rocketnet_verified_connect_token_t*)
 prototype rocketnet_version uint32_t rocketnet_version(void)
 typedef rocketnet_assert_function_t typedef void(*rocketnet_assert_function_t)(const char*, const char*, const char*, int)
+typedef rocketnet_datagram_emit_function_t typedef void(*rocketnet_datagram_emit_function_t)(void*, uint32_t, uint16_t, const uint8_t*, int)
 typedef rocketnet_log_function_t typedef void(*rocketnet_log_function_t)(void*, enum rocketnet_log_level_t, const char*, size_t)
 typedef rocketnet_time_t typedef double rocketnet_time_t
 fieldtype rocketnet_ack_stats_t messages_resent uint64_t
@@ -361,6 +364,10 @@ fieldtype rocketnet_verified_connect_token_t user_data uint8_t[ROCKETNET_CONNECT
 fieldtype rocketnet_verified_connect_token_t address_flags uint8_t
 fieldtype rocketnet_verified_connect_token_t has_ipv4 uint8_t
 fieldtype rocketnet_verified_connect_token_t has_ipv6 uint8_t
+fieldtype rocketnet_server_datagram_hooks_t context void*
+fieldtype rocketnet_server_datagram_hooks_t send bool(*)(void*context, uint32_t ipv4, uint16_t port, const uint8_t*data, int bytes)
+fieldtype rocketnet_server_datagram_hooks_t flush void(*)(void*context)
+fieldtype rocketnet_server_datagram_hooks_t receive bool(*)(void*context, uint32_t ipv4, uint16_t port, const uint8_t*data, int bytes, rocketnet_datagram_emit_function_t emit, void*emit_context)
 fieldtype rocketnet_message_batch_t num_messages int
 fieldtype rocketnet_message_batch_t client_index int[ROCKETNET_RECEIVE_BATCH_MESSAGES]
 fieldtype rocketnet_message_batch_t channel int[ROCKETNET_RECEIVE_BATCH_MESSAGES]
@@ -539,6 +546,11 @@ field rocketnet_verified_connect_token_t user_data 48 64
 field rocketnet_verified_connect_token_t address_flags 112 1
 field rocketnet_verified_connect_token_t has_ipv4 113 1
 field rocketnet_verified_connect_token_t has_ipv6 114 1
+struct rocketnet_server_datagram_hooks_t 32
+field rocketnet_server_datagram_hooks_t context 0 8
+field rocketnet_server_datagram_hooks_t send 8 8
+field rocketnet_server_datagram_hooks_t flush 16 8
+field rocketnet_server_datagram_hooks_t receive 24 8
 struct rocketnet_message_batch_t 1572872
 field rocketnet_message_batch_t num_messages 0 4
 field rocketnet_message_batch_t client_index 4 262144

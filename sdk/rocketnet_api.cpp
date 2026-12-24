@@ -4765,6 +4765,21 @@ bool rocketnet_server_client_conditions( const struct rocketnet_server_t * serve
     return rn_conditions_out( &full, ok, conditions, conditions_bytes );
 }
 
+bool rocketnet_server_set_datagram_hooks( struct rocketnet_server_t * server, const struct rocketnet_server_datagram_hooks_t * hooks, int hooks_bytes )
+{
+    if ( !rocketnet_api_null_guard( server ) || !rocketnet_api_null_guard( hooks ) )
+    {
+        return false;
+    }
+
+    if ( hooks_bytes < (int) sizeof( *hooks ) || !hooks->send || !hooks->flush || !hooks->receive )
+    {
+        return false;
+    }
+
+    return server->running && rocketnet_server_transport_set_datagram_hooks( rocketnet_message_server_transport( server->running ), hooks );
+}
+
 bool rocketnet_client_conditions( const struct rocketnet_client_t * client, struct rocketnet_conditions_t * conditions, int conditions_bytes )
 {
     if ( !rocketnet_api_null_guard( conditions ) || conditions_bytes <= 0 )

@@ -524,6 +524,10 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // DEV ON).
 // The xdp transport's server-wide packet id counter and two put-off counts left
 // the queue sockets (per-queue packet ids): the pin below is main's less 8 (actual=5610449451, bench, gcc Debug, DEV ON).
+// The io_uring transport's copy of rocketnet_server_set_datagram_hooks and a pointer
+// to it in each receive queue: 168 more to the server, nothing to the client:
+// actual=2147014298 with the slack (gcc, Release, DEV ON), measured; arm64 the same,
+// computed. Windows and macOS have no io_uring.
 #if defined( __aarch64__ )
 // Linux arm64 adds 56 bytes to the server: glibc's pthread_mutex_t is 48
 // bytes on aarch64 and 40 on x86-64, so the thread record each worker
@@ -588,9 +592,9 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // arm64 the same 128 fewer than its c7g reading (2146872194 - 128 =
 // 2146872066), computed, then read: actual=2146872066 (AWS c7g.8xlarge and
 // c7g.4xlarge, Ubuntu 26.04, gcc 15, Debug, DEV ON, 2026-12-04), measured.
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145965570ULL )
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145965738ULL )
 #else // #if defined( __aarch64__ )
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145965554ULL )
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145965722ULL )
 #endif // #if defined( __aarch64__ )
 // The appended counters RECEIVE_DROPPED_STOPPED and RIO_PIN_REFUSALS add 64
 // to the client (16 bytes a counter block across a 64-byte rounding) and

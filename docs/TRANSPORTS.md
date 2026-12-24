@@ -190,6 +190,18 @@ See [the implementation reference](TRANSPORT-INTERNALS.md#windows-connection-res
 
 See [the implementation reference](TRANSPORT-INTERNALS.md#the-io_uring-server-transport).
 
+### Carrying many clients' packets in one datagram
+
+A relay on the server's own machine costs the kernel one receive and one send
+for each packet over loopback. `rocketnet_server_set_datagram_hooks` lets the
+game carry those packets its own way, several to a datagram. Its `send` function
+sees each finished datagram and may take it, `flush` sends what was taken, and
+`receive` sees each datagram that arrives and hands back the packets inside it.
+Every packet stays sealed, and one that comes back from `receive` is checked
+like any other from that address. `receive` runs on a network thread, on bytes
+that anybody may have sent: accept a bundle only from your relay's own address
+and port, and check every length in it.
+
 ## The XDP receive filter
 
 See [the implementation reference](TRANSPORT-INTERNALS.md#the-xdp-receive-filter).

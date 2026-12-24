@@ -92,6 +92,10 @@ uint8_t * rocketnet_uring_send_queues_start( struct rocketnet_uring_send_queues_
 
 bool rocketnet_uring_send_queues_finish( struct rocketnet_uring_send_queues_t * queues, uint64_t packet_id, uint8_t * packet_data, int packet_bytes );
 
+// the destination of a started packet, under finish's rules; NULL when the pointer names no slot
+
+struct rocketnet_address_t * rocketnet_uring_send_queues_to( struct rocketnet_uring_send_queues_t * queues, uint64_t packet_id, const uint8_t * packet_data );
+
 bool rocketnet_uring_send_queues_abort( struct rocketnet_uring_send_queues_t * queues, uint64_t packet_id, uint8_t * packet_data );
 
 // the slots of a queue's producer bank the game threads have claimed:

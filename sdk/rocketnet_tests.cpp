@@ -8624,6 +8624,7 @@ static const char * rocketnet_test_exports[] = {
     "rocketnet_server_stats",
     "rocketnet_server_client_stats",
     "rocketnet_server_client_conditions",
+    "rocketnet_server_set_datagram_hooks",
 };
 
 static const char * rocketnet_test_public_null_case_exports[] = {
@@ -8702,6 +8703,7 @@ static const char * rocketnet_test_public_null_case_exports[] = {
     "rocketnet_server_stats",
     "rocketnet_server_client_stats",
     "rocketnet_server_client_conditions",
+    "rocketnet_server_set_datagram_hooks",
 };
 
 static const char * rocketnet_test_public_null_exempt_exports[] = {
@@ -9300,6 +9302,7 @@ void rocketnet_test_public_api_null()
         RN_TEST_ONE_MISUSE( rocketnet_check( !rocketnet_server_client_conditions( NULL, 0, NULL, (int) sizeof( conditions ) ) ) );
         conditions = garbage;
         RN_TEST_ONE_MISUSE( rocketnet_check( !rocketnet_server_client_conditions( NULL, 0, &conditions, (int) sizeof( conditions ) ) ) );
+        RN_TEST_ONE_MISUSE( rocketnet_check( !rocketnet_server_set_datagram_hooks( NULL, NULL, 0 ) ) );
 #if ROCKETNET_FIXED_POINT
         rocketnet_check( conditions.since_heard == 0 && conditions.since_progress == 0 && conditions.reliable_in_flight == 0 && conditions.send_refused == 0 );
 #else // #if ROCKETNET_FIXED_POINT

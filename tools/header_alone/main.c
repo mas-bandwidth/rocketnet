@@ -548,6 +548,11 @@ int main( void )
 
     rocketnet_client_set_ack_of_ack( client, false );
     rocketnet_server_set_ack_of_ack( server, false );
+    {
+        struct rocketnet_server_datagram_hooks_t hooks;
+        memset( &hooks, 0, sizeof( hooks ) );
+        CHECK( !rocketnet_server_set_datagram_hooks( server, &hooks, (int) sizeof( hooks ) ) );
+    }
 
     // ---- api misuse is a stats field: two deliberate NULL calls count two
     // (a debug library also calls the installed assert function for each)

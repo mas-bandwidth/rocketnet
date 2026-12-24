@@ -4406,6 +4406,61 @@ ROCKETNET_EXPORT void rocketnet_server_client_stats( const struct rocketnet_serv
 
 ROCKETNET_EXPORT bool rocketnet_server_client_conditions( const struct rocketnet_server_t * server, int client_index, struct rocketnet_conditions_t * conditions, int conditions_bytes );
 
+/// Takes one packet out of a datagram that carries several. The address and
+/// port are in host order, and data stays the caller's.
+
+typedef void ( *rocketnet_datagram_emit_function_t )( void * emit_context, uint32_t ipv4, uint16_t port, const uint8_t * data, int bytes );
+
+/// The game's own carrier for some of a server's datagrams: for example one
+/// loopback datagram that holds the packets of many clients, to and from a
+/// relay on the same machine. Only the carrying changes. What the functions see
+/// is sealed, and what receive hands back is checked as any datagram from that
+/// address is. For the io_uring transport, and for IPv4 addresses.
+///
+/// Fields are only ever appended: pass sizeof your struct to
+/// rocketnet_server_set_datagram_hooks.
+
+struct rocketnet_server_datagram_hooks_t
+{
+    /// Passed to each function.
+
+    void * context;
+
+    /// Called for each datagram as it is finished, on any thread that sends,
+    /// several at once. True when the function has copied the datagram and will
+    /// send it itself, false to have the transport send it.
+
+    bool ( *send )( void * context, uint32_t ipv4, uint16_t port, const uint8_t * data, int bytes );
+
+    /// Called on the main thread in each rocketnet_server_send_packets, while
+    /// no thread sends: whatever send has taken is to leave now.
+
+    void ( *flush )( void * context );
+
+    /// Called on a network thread for each datagram that arrives. True when it
+    /// was one of the game's own, whose packets the function has given to emit
+    /// before it returned. False to have the server take it as it is.
+
+    bool ( *receive )( void * context, uint32_t ipv4, uint16_t port, const uint8_t * data, int bytes, rocketnet_datagram_emit_function_t emit, void * emit_context );
+};
+
+/// Installs the hooks on a running server, which keeps a copy of the struct.
+/// The context must outlive the server's stop. Ends with the server's run: call
+/// it again after a restart.
+///
+/// Thread: a main thread call, after rocketnet_server_start and before the
+/// first rocketnet_server_update.
+///
+/// @param server The server. NULL counts as API misuse and returns false.
+/// @param hooks The hooks, with every function set. NULL counts as API misuse
+/// and returns false.
+/// @param hooks_bytes sizeof( struct rocketnet_server_datagram_hooks_t ) as the
+/// caller was built. Too small to hold the four fields above returns false.
+/// @return True when installed. False, with nothing installed, when the server
+/// is not running, its transport is not io_uring, or it has hooks already.
+
+ROCKETNET_EXPORT bool rocketnet_server_set_datagram_hooks( struct rocketnet_server_t * server, const struct rocketnet_server_datagram_hooks_t * hooks, int hooks_bytes );
+
 /// Receiving messages
 
 /// The most messages one receive call fills.

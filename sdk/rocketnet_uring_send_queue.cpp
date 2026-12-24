@@ -201,6 +201,13 @@ bool rocketnet_uring_send_queues_finish( struct rocketnet_uring_send_queues_t * 
     return true;
 }
 
+struct rocketnet_address_t * rocketnet_uring_send_queues_to( struct rocketnet_uring_send_queues_t * queues, uint64_t packet_id, const uint8_t * packet_data )
+{
+    rocketnet_assert( queues );
+    struct rocketnet_uring_send_slot_t * slot = rocketnet_uring_send_queues_slot( queues, packet_id, packet_data );
+    return slot ? &slot->to : NULL;
+}
+
 bool rocketnet_uring_send_queues_abort( struct rocketnet_uring_send_queues_t * queues, uint64_t packet_id, uint8_t * packet_data )
 {
     rocketnet_assert( queues );
