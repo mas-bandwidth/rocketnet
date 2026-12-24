@@ -6992,13 +6992,20 @@ void rocketnet_server_transport_set_ack_of_ack( struct rocketnet_server_transpor
 }
 
 void rocketnet_server_transport_set_takeover( struct rocketnet_server_transport_t * server_transport, int silence_milliseconds )
-void rocketnet_server_transport_set_parallel_for( struct rocketnet_server_transport_t * server_transport, rocketnet_parallel_for_function_t parallel_for, void * context )
 {
     if ( !rocketnet_api_null_guard( server_transport ) )
     {
         return;
     }
     server_transport->protocol.takeover_silence = ROCKETNET_TIME_MS( silence_milliseconds > 0 ? silence_milliseconds : 0 );
+}
+
+void rocketnet_server_transport_set_parallel_for( struct rocketnet_server_transport_t * server_transport, rocketnet_parallel_for_function_t parallel_for, void * context )
+{
+    if ( !rocketnet_api_null_guard( server_transport ) )
+    {
+        return;
+    }
     // the pass writes acknowledged ids into the deferred apply's segments, and the compact mode keeps its own idle rules
     const bool can_pass = server_transport->protocol.acks && server_transport->protocol.acks->deferred && !server_transport->protocol.low_bandwidth;
     server_transport->parallel_for = can_pass ? parallel_for : NULL;

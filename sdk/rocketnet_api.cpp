@@ -4830,7 +4830,6 @@ void rocketnet_server_set_ack_of_ack( struct rocketnet_server_t * server, bool e
 }
 
 void rocketnet_server_set_takeover( struct rocketnet_server_t * server, int silence_milliseconds )
-void rocketnet_server_set_parallel_for( struct rocketnet_server_t * server, rocketnet_parallel_for_function_t parallel_for, void * context )
 {
     if ( !rocketnet_api_null_guard( server ) )
     {
@@ -4848,6 +4847,23 @@ void rocketnet_server_set_parallel_for( struct rocketnet_server_t * server, rock
     if ( running )
     {
         rocketnet_server_transport_set_takeover( rocketnet_message_server_transport( running ), server->takeover_milliseconds );
+    }
+}
+
+void rocketnet_server_set_parallel_for( struct rocketnet_server_t * server, rocketnet_parallel_for_function_t parallel_for, void * context )
+{
+    if ( !rocketnet_api_null_guard( server ) )
+    {
+        return;
+    }
+
+    struct rocketnet_message_server_t * running = rn_server_sending( server );
+    rocketnet_fill_phase_main_scope_t phase( rn_server_fill_phase( running ) );
+    if ( !phase.entered || rn_server( server ) != running )
+    {
+        return;
+    }
+
     server->parallel_for = parallel_for;
     server->parallel_for_context = context;
     if ( running )
