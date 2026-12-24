@@ -4780,6 +4780,7 @@ bool rocketnet_client_conditions( const struct rocketnet_client_t * client, stru
 #else // #if ROCKETNET_FIXED_POINT
         full.seconds_since_heard = rocketnet_client_transport_heard_age( rocketnet_message_client_transport( client->connection ) );
 #endif // #if ROCKETNET_FIXED_POINT
+        full.newest_received = rocketnet_client_transport_newest_received( rocketnet_message_client_transport( client->connection ) );
     }
     return rn_conditions_out( &full, ok, conditions, conditions_bytes );
 }
