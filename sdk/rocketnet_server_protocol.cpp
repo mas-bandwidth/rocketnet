@@ -937,6 +937,62 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
     return result;
 }
 
+// Takeover (proofs/tla/RNTakeover.tla). The slot this client id holds, if its connection has been silent long
+// enough to give way to the same client coming back, or -1. A client that is heard keeps its place: a second
+// window of the same player is refused
+
+static struct rocketnet_encryption_mapping_t * rocketnet_server_connected_mapping( struct rocketnet_server_protocol_t * server,
+                                                                                   int client_index );
+
+static int rocketnet_server_silent_holder( struct rocketnet_server_protocol_t * server, uint64_t client_id, rocketnet_time_t current_time )
+{
+    const int client_index = server->takeover_silence > 0 ? rocketnet_client_slots_find( server->client_slots, client_id ) : -1;
+    const struct rocketnet_encryption_mapping_t * mapping = client_index != -1 ? rocketnet_server_connected_mapping( server, client_index ) : NULL;
+    if ( !mapping || mapping->control->timeout_seconds <= 0 || current_time - mapping->control->last_receive_time < server->takeover_silence )
+    {
+        return -1;
+    }
+    return client_index;
+}
+
+static void rocketnet_server_drop_kept_place( struct rocketnet_server_protocol_t * server, uint64_t client_id )
+{
+    for ( int i = 0; i < server->num_kept_places; i++ )
+    {
+        if ( server->kept_client_ids[i] == client_id )
+        {
+            const int last = --server->num_kept_places;
+            server->kept_client_ids[i] = server->kept_client_ids[last];
+            server->kept_until[i] = server->kept_until[last];
+            server->kept_is_free[i] = server->kept_is_free[last];
+            return;
+        }
+    }
+}
+
+static void rocketnet_server_keep_place( struct rocketnet_server_protocol_t * server, uint64_t client_id, rocketnet_time_t until )
+{
+    rocketnet_server_drop_kept_place( server, client_id );
+    if ( server->num_kept_places < ROCKETNET_SERVER_KEPT_PLACES_MAX )
+    {
+        server->kept_client_ids[server->num_kept_places] = client_id;
+        server->kept_is_free[server->num_kept_places] = false;
+        server->kept_until[server->num_kept_places++] = until;
+    }
+}
+
+// the free slots that this client may have: not those kept for others
+
+static int rocketnet_server_places_for( const struct rocketnet_server_protocol_t * server, uint64_t client_id, rocketnet_time_t current_time )
+{
+    int places = rocketnet_client_slots_num_free( server->client_slots );
+    for ( int i = 0; i < server->num_kept_places; i++ )
+    {
+        places -= server->kept_is_free[i] && server->kept_client_ids[i] != client_id && server->kept_until[i] > current_time;
+    }
+    return places;
+}
+
 // proofs/tla/RNSecurityTables.tla Request
 // proofs/tla/ReceiveOrder.tla AcceptStep: past the last rung the request's address
 // gets its mapping (rocketnet_encryption_map_add).
@@ -957,7 +1013,15 @@ static int rocketnet_server_process_opened_request( struct rocketnet_server_prot
 {
     uint64_t * counters = server->counters->values;
 
-    if ( rocketnet_client_slots_find( server->client_slots, private_data->client_id ) != -1 )
+    // proofs/tla/RNTakeover.tla Request: a token that no response has bound to an address yet. Only such a one
+    // takes a place over
+
+    struct rocketnet_address_t unbound;
+    memset( &unbound, 0, sizeof( unbound ) );
+    const bool fresh = rocketnet_used_token_history_check( server->used_token_history, token_identifier, &unbound, current_timestamp ) != 0;
+    const bool takes_over = fresh && rocketnet_server_silent_holder( server, private_data->client_id, current_time ) != -1;
+
+    if ( !takes_over && rocketnet_client_slots_find( server->client_slots, private_data->client_id ) != -1 )
     {
         rocketnet_server_record_repeat( server, token_identifier, ROCKETNET_SERVER_REPEAT_CLIENT_ID_CONNECTED );
         rocketnet_debug( "server ignored connection request. a client with this id is already connected" );
@@ -995,7 +1059,7 @@ static int rocketnet_server_process_opened_request( struct rocketnet_server_prot
                                          connection_salt,
                                          session_nonce );
 
-        if ( rocketnet_client_slots_num_free( server->client_slots ) <= 0 )
+        if ( !takes_over && rocketnet_server_places_for( server, private_data->client_id, current_time ) <= 0 )
         {
             int denied_bytes = 0;
             if ( !fail_denied_writer )
@@ -1093,6 +1157,7 @@ static int rocketnet_server_process_opened_request( struct rocketnet_server_prot
         memcpy( mapping->user_data, private_data->user_data, ROCKETNET_USER_DATA_BYTES );
         memcpy( mapping->token_identifier, token_identifier, ROCKETNET_TOKEN_IDENTIFIER_BYTES );
         mapping->token_expire_timestamp = token_expire_timestamp;
+        mapping->token_was_fresh = fresh;
         mapping->control->timeout_seconds = timeout_seconds;
         mapping->control->last_receive_time = current_time;
         mapping->last_send_time = current_time;
@@ -1185,6 +1250,20 @@ static int rocketnet_server_process_connection_response( struct rocketnet_server
     // set: once the connection closes, its slot is free and the token may
     // connect again inside its expiry.
 
+    // the exception is takeover (proofs/tla/RNTakeover.tla Respond): this client holds a fresh token's keys and its
+    // old connection is silent. The old one times out in this update's sweep, unless a packet of its own still
+    // comes first, and the client's next response takes the place kept for it. A token that was bound before this
+    // handshake, by a connection or an answer of its own, never does this
+
+    const int old_index = mapping->token_was_fresh ? rocketnet_server_silent_holder( server, mapping->client_id, current_time ) : -1;
+    if ( old_index != -1 )
+    {
+        rocketnet_debug( "client %d has come back: its silent connection gives way", old_index );
+        struct rocketnet_encryption_mapping_control_t * old = rocketnet_server_connected_mapping( server, old_index )->control;
+        old->last_receive_time = current_time - ROCKETNET_TIME_SECONDS( old->timeout_seconds );
+        rocketnet_server_keep_place( server, mapping->client_id, current_time + server->handshake_deadline_seconds );
+    }
+
     if ( rocketnet_client_slots_find( server->client_slots, mapping->client_id ) != -1 )
     {
         rocketnet_debug( "server ignored connection response. a client with this id is already connected" );
@@ -1195,7 +1274,7 @@ static int rocketnet_server_process_connection_response( struct rocketnet_server
     // the server denies a response only when it is full: a client denied has
     // not connected, and its token stays usable for the retry
 
-    if ( rocketnet_client_slots_num_free( server->client_slots ) <= 0 )
+    if ( rocketnet_server_places_for( server, mapping->client_id, current_time ) <= 0 )
     {
         int denied_bytes = 0;
         if ( !fail_denied_writer )
@@ -1243,6 +1322,7 @@ static int rocketnet_server_process_connection_response( struct rocketnet_server
     }
 
     rocketnet_server_connection_id_assigned( server, client_index );
+    rocketnet_server_drop_kept_place( server, mapping->client_id );
 
     mapping->control->client_index = client_index;
     mapping->control->established = 1;
@@ -2250,6 +2330,20 @@ void rocketnet_server_protocol_update( struct rocketnet_server_protocol_t * serv
     // (rocketnet_server_disconnect_reason).
 
     rocketnet_client_slots_publish( server->client_slots );
+
+    // proofs/tla/RNTakeover.tla Sweep: a place is kept no longer than the handshake it is kept for, nor when its old holder was heard after all
+
+    for ( int i = server->num_kept_places - 1; i >= 0; i-- )
+    {
+        if ( server->kept_until[i] <= current_time || rocketnet_client_slots_find( server->client_slots, server->kept_client_ids[i] ) != -1 )
+        {
+            rocketnet_server_drop_kept_place( server, server->kept_client_ids[i] );
+        }
+        else
+        {
+            server->kept_is_free[i] = true;
+        }
+    }
 }
 
 void rocketnet_server_protocol_note_missing_mapping( struct rocketnet_server_protocol_t * server )
