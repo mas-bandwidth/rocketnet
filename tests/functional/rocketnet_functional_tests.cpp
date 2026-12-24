@@ -17424,6 +17424,8 @@ extern void rocketnet_test_server_msgx_dual_stack_both_families_connect();
 #if ROCKETNET_PLATFORM == ROCKETNET_PLATFORM_LINUX
 extern void rocketnet_test_server_bind_refused_gso();
 extern void rocketnet_test_server_bind_refused_io_uring();
+extern void rocketnet_test_server_datagram_hooks_io_uring();
+extern void rocketnet_test_server_datagram_hooks_refused_portable();
 extern void rocketnet_test_server_bind_refused_default_transports();
 #endif // #if ROCKETNET_PLATFORM == ROCKETNET_PLATFORM_LINUX
 #if ROCKETNET_PLATFORM == ROCKETNET_PLATFORM_WINDOWS
@@ -18228,6 +18230,8 @@ static const struct rocketnet_functional_test_t rocketnet_functional_tests[] = {
     { "test_server_bind_address_not_reached_on_another_address", rocketnet_test_server_bind_address_not_reached_on_another_address, rocketnet_test_server_pin_allows_portable },
     { "test_server_bind_refused_gso", rocketnet_test_server_bind_refused_gso, rocketnet_test_server_pin_is_not_loopback },
     { "test_server_bind_refused_io_uring", rocketnet_test_server_bind_refused_io_uring, rocketnet_test_uring_available_and_server_pin_is_not_loopback },
+    { "test_server_datagram_hooks_io_uring", rocketnet_test_server_datagram_hooks_io_uring, rocketnet_test_uring_available_and_server_pin_is_not_loopback },
+    { "test_server_datagram_hooks_refused_portable", rocketnet_test_server_datagram_hooks_refused_portable, rocketnet_test_server_pin_allows_portable },
     { "test_server_bind_refused_default_transports", rocketnet_test_server_bind_refused_default_transports, rocketnet_test_uring_available_and_server_pin_is_not_loopback },
     { "test_session_reconnect_isolation_gso", rocketnet_test_session_reconnect_isolation_gso, NULL },
     { "test_session_reconnect_isolation_io_uring", rocketnet_test_session_reconnect_isolation_io_uring, rocketnet_server_uring_available },

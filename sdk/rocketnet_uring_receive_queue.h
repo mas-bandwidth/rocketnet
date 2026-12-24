@@ -177,6 +177,7 @@ struct rocketnet_uring_receive_queue_t
     bool stopping;                          // never arm again
     bool logged_refused;                    // an ERRORS completion is logged once
     uint32_t socket_drops_seen;             // the last SO_RXQ_OVFL count
+    std::atomic<const struct rocketnet_server_datagram_hooks_t *> hooks;    // the game's own datagrams, or NULL: main stores, the worker loads
     std::atomic<uint64_t> counters[ROCKETNET_URING_RECEIVE_NUM_COUNTERS];      // one writer: relaxed load and store
     struct rocketnet_receive_drop_tally_t tally;   // the prefilter's drops and BANK_FULL
 

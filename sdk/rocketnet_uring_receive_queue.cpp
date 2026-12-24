@@ -596,6 +596,46 @@ static bool rocketnet_uring_receive_socket_drops( const uint8_t * control, int c
     return false;
 }
 
+// one datagram's bytes, or one packet the game's receive hook found in one:
+// banked, or counted by name
+
+static bool rocketnet_uring_receive_queue_take( struct rocketnet_uring_receive_queue_t * queue, const struct rocketnet_address_t * from, const uint8_t * data, int bytes )
+{
+    if ( bytes < ROCKETNET_WIRE_SERVER_MIN_PACKET_BYTES || bytes > ROCKETNET_RECEIVE_CEILING )
+    {
+        rocketnet_uring_receive_queue_count( queue, bytes > ROCKETNET_RECEIVE_CEILING ? ROCKETNET_URING_RECEIVE_COUNTER_DROPPED_TOO_LARGE
+                                                                                      : ROCKETNET_URING_RECEIVE_COUNTER_DROPPED_TOO_SHORT );
+        return false;
+    }
+
+    const enum rocketnet_receive_drop_t drop = queue->has_filter ? rocketnet_receive_prefilter( data, bytes, queue->packet_filter ) : ROCKETNET_RECEIVE_ACCEPT;
+    if ( drop != ROCKETNET_RECEIVE_ACCEPT )
+    {
+#if ROCKETNET_DEV
+        rocketnet_receive_drop_sample_record( (int) drop, from, data, bytes );
+#endif // #if ROCKETNET_DEV
+        rocketnet_receive_drop_tally_count( &queue->tally, drop );
+        return false;
+    }
+
+    return rocketnet_uring_receive_queue_bank( queue, from, data, bytes );
+}
+
+struct rocketnet_uring_receive_emit_t
+{
+    struct rocketnet_uring_receive_queue_t * queue;
+    int banked;
+};
+
+static void rocketnet_uring_receive_queue_emit( void * context, uint32_t ipv4, uint16_t port, const uint8_t * data, int bytes )
+{
+    rocketnet_uring_receive_emit_t * emit = (rocketnet_uring_receive_emit_t *) context;
+    struct rocketnet_address_t from;
+    memset( &from, 0, sizeof( from ) );
+    rocketnet_address_load_ipv4( &from, htonl( ipv4 ), htons( port ) );
+    emit->banked += rocketnet_uring_receive_queue_take( emit->queue, &from, data, bytes ) ? 1 : 0;
+}
+
 // the datagrams of one provided buffer, each banked or counted by name:
 // the transport's refusals in the queue's counters, the prefilter's and the
 // full bank's in its tally. Returns the datagrams banked.
@@ -688,32 +728,21 @@ static int rocketnet_uring_receive_queue_buffer( struct rocketnet_uring_receive_
     }
 
     int banked = 0;
+    const struct rocketnet_server_datagram_hooks_t * hooks = from.type == ROCKETNET_ADDRESS_IPV4 ? queue->hooks.load( std::memory_order_acquire ) : NULL;
     for ( int i = 0; i < segments; i++ )
     {
         const uint8_t * data = payload + offsets[i];
         const int bytes = lengths[i];
-
-        if ( bytes < ROCKETNET_WIRE_SERVER_MIN_PACKET_BYTES || bytes > ROCKETNET_RECEIVE_CEILING )
+        if ( hooks )
         {
-            rocketnet_uring_receive_queue_count( queue, bytes > ROCKETNET_RECEIVE_CEILING ? ROCKETNET_URING_RECEIVE_COUNTER_DROPPED_TOO_LARGE
-                                                                                          : ROCKETNET_URING_RECEIVE_COUNTER_DROPPED_TOO_SHORT );
-            continue;
+            rocketnet_uring_receive_emit_t emit = { queue, 0 };
+            if ( hooks->receive( hooks->context, ntohl( rocketnet_address_ipv4( &from ) ), from.port, data, bytes, rocketnet_uring_receive_queue_emit, &emit ) )
+            {
+                banked += emit.banked;
+                continue;
+            }
         }
-
-        const enum rocketnet_receive_drop_t drop = queue->has_filter ? rocketnet_receive_prefilter( data, bytes, queue->packet_filter ) : ROCKETNET_RECEIVE_ACCEPT;
-        if ( drop != ROCKETNET_RECEIVE_ACCEPT )
-        {
-#if ROCKETNET_DEV
-            rocketnet_receive_drop_sample_record( (int) drop, &from, data, bytes );
-#endif // #if ROCKETNET_DEV
-            rocketnet_receive_drop_tally_count( &queue->tally, drop );
-            continue;
-        }
-
-        if ( rocketnet_uring_receive_queue_bank( queue, &from, data, bytes ) )
-        {
-            banked++;
-        }
+        banked += rocketnet_uring_receive_queue_take( queue, &from, data, bytes ) ? 1 : 0;
     }
 
     return banked;

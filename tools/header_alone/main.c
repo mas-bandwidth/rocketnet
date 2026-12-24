@@ -551,6 +551,11 @@ int main( void )
     rocketnet_server_set_takeover( server, 500 );
     rocketnet_server_set_takeover( server, 0 );
     rocketnet_server_set_parallel_for( server, NULL, NULL );
+    {
+        struct rocketnet_server_datagram_hooks_t hooks;
+        memset( &hooks, 0, sizeof( hooks ) );
+        CHECK( !rocketnet_server_set_datagram_hooks( server, &hooks, (int) sizeof( hooks ) ) );
+    }
 
     // ---- api misuse is a stats field: two deliberate NULL calls count two
     // (a debug library also calls the installed assert function for each)

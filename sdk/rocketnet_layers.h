@@ -1651,6 +1651,9 @@ bool rocketnet_server_transport_passes_clients( const struct rocketnet_server_tr
 #define ROCKETNET_SERVER_NOT_PASSED 1
 int rocketnet_server_transport_pass_result( const struct rocketnet_server_transport_t * server_transport, int client_index );
 void rocketnet_server_transport_accept_client_payload( struct rocketnet_server_transport_t * server_transport, int client_index, uint64_t sequence );
+// rocketnet_server_set_datagram_hooks, for a running transport: false when it is not io_uring
+
+bool rocketnet_server_transport_set_datagram_hooks( struct rocketnet_server_transport_t * server_transport, const struct rocketnet_server_datagram_hooks_t * hooks );
 
 void rocketnet_server_transport_client_ack_stats( struct rocketnet_server_transport_t * server_transport, int client_index, struct rocketnet_ack_stats_t * stats );
 

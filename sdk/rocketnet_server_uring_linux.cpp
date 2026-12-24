@@ -170,6 +170,8 @@ struct rocketnet_server_uring_t
     uint64_t receive_dropped_stopped = 0;       // main's: banked datagrams main never took, counted once at stopped
     int receive_start_queue = 0;                // main's: the queue the next drain starts at
 
+    struct rocketnet_server_datagram_hooks_t hooks = {};            // the game's own datagrams, all NULL for none
+    bool hooked = false;                                            // hooks are set, once in the transport's life
     struct rocketnet_uring_send_queues_t * banks = NULL;
     struct rocketnet_uring_queue_send_t * send = NULL;
     struct rocketnet_server_uring_queue_t * queues = NULL;
@@ -1545,12 +1547,46 @@ uint8_t * rocketnet_server_uring_start_packet( struct rocketnet_server_uring_t *
     return frame;
 }
 
+// the game's own datagrams (rocketnet_server_set_datagram_hooks): the workers
+// see the hooks from their next datagram on
+
+bool rocketnet_server_uring_set_datagram_hooks( struct rocketnet_server_uring_t * uring, const struct rocketnet_server_datagram_hooks_t * hooks )
+{
+    rocketnet_assert( uring );
+
+    if ( uring->hooked )
+    {
+        return false;
+    }
+
+    uring->hooks = *hooks;
+    uring->hooked = true;
+    for ( int i = 0; i < uring->num_queues; i++ )
+    {
+        uring->queues[i].receive->hooks.store( &uring->hooks, std::memory_order_release );
+    }
+
+    return true;
+}
+
 void rocketnet_server_uring_finish_packet( struct rocketnet_server_uring_t * uring, uint64_t packet_id, uint8_t * packet_data, int packet_bytes )
 {
     rocketnet_assert( uring );
     rocketnet_assert( packet_data );
     rocketnet_assert( packet_bytes > 0 );
     rocketnet_assert( packet_bytes <= ROCKETNET_RECEIVE_CEILING );
+
+    if ( uring->hooked )
+    {
+        // taken by the game's hook: the slot leaves empty, as an aborted one
+        struct rocketnet_address_t * to = rocketnet_uring_send_queues_to( uring->banks, packet_id, packet_data );
+        if ( to && to->type == ROCKETNET_ADDRESS_IPV4 &&
+             uring->hooks.send( uring->hooks.context, ntohl( rocketnet_address_ipv4( to ) ), to->port, packet_data + ROCKETNET_FRAME_WIRE_OFFSET, packet_bytes ) )
+        {
+            rocketnet_uring_send_queues_abort( uring->banks, packet_id, packet_data );
+            return;
+        }
+    }
 
     // a pointer that names no slot of the id's producer bank is refused and
     // counted (refused_pointer); nothing is written
@@ -1580,6 +1616,11 @@ void rocketnet_server_uring_abort_packet( struct rocketnet_server_uring_t * urin
 void rocketnet_server_uring_send_packets( struct rocketnet_server_uring_t * uring )
 {
     rocketnet_assert( uring );
+
+    if ( uring->hooked )
+    {
+        uring->hooks.flush( uring->hooks.context );
+    }
 
     for ( int i = 0; i < uring->num_queues; i++ )
     {
@@ -1973,6 +2014,13 @@ void rocketnet_server_uring_test_stall_destroy( struct rocketnet_server_uring_t 
     (void) uring;
 }
 #endif // #if ROCKETNET_DEV
+
+bool rocketnet_server_uring_set_datagram_hooks( struct rocketnet_server_uring_t * uring, const struct rocketnet_server_datagram_hooks_t * hooks )
+{
+    (void) uring;
+    (void) hooks;
+    return false;
+}
 
 int rocketnet_server_uring_num_queues( struct rocketnet_server_uring_t * uring )
 {

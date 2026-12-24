@@ -41,6 +41,8 @@ static_assert( ROCKETNET_DEFAULT_COOKIE_ROTATION_SECONDS > ROCKETNET_DEFAULT_COO
 
 static void rocketnet_server_transport_abort_create( struct rocketnet_server_transport_t * transport, struct rocketnet_server_transport_t ** retained );
 
+bool rocketnet_server_transport_io_set_datagram_hooks( const struct rocketnet_server_transport_io_operations_t * operations, void * transport,
+                                                       const struct rocketnet_server_datagram_hooks_t * hooks );
 bool rocketnet_server_transport_io_receive_drops( const struct rocketnet_server_transport_io_operations_t * operations,
                                                   void * transport, uint64_t * too_short, uint64_t * too_large );
 bool rocketnet_server_transport_io_receive_frames_dropped( const struct rocketnet_server_transport_io_operations_t * operations,
@@ -6000,6 +6002,12 @@ int rocketnet_server_transport_finish_packet( rocketnet_server_transport_t * ser
     context->sequence = trusted.sequence;
 
     return result;
+}
+
+bool rocketnet_server_transport_set_datagram_hooks( struct rocketnet_server_transport_t * server_transport, const struct rocketnet_server_datagram_hooks_t * hooks )
+{
+    return server_transport && server_transport->state == ROCKETNET_SERVER_TRANSPORT_RUNNING &&
+           rocketnet_server_transport_io_set_datagram_hooks( server_transport->io.operations, server_transport->io.instance, hooks );
 }
 
 struct rocketnet_fill_phase_t * rocketnet_server_transport_fill_phase( struct rocketnet_server_transport_t * server_transport )

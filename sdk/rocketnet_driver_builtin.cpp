@@ -2751,6 +2751,7 @@ extern const rocketnet_transport_backend_t rocketnet_gso_transport = { &gso_oper
 
 #include "rocketnet_server_uring.h"
 
+bool rocketnet_server_uring_set_datagram_hooks( struct rocketnet_server_uring_t * uring, const struct rocketnet_server_datagram_hooks_t * hooks );
 void rocketnet_server_uring_receive_drops( struct rocketnet_server_uring_t * uring, uint64_t * too_short, uint64_t * too_large ); // rocketnet_server_uring_receive_drops in sdk/rocketnet_server_uring_linux.cpp
 // io_uring runs num_io_uring_workers workers (the config table has refused a
 // value outside 1 .. ROCKETNET_IO_URING_MAX_WORKERS; zero is the default)
@@ -3412,6 +3413,22 @@ bool rocketnet_builtin_server_memory_plan( const rocketnet_server_transport_conf
 
     // a transport that opens sockets plans their bytes; loopback opens none
     return plan.sockets == 0 || plan.transport_io_bytes != 0;
+}
+
+// the game's own datagrams (rocketnet_server_set_datagram_hooks), io_uring only
+bool rocketnet_server_transport_io_set_datagram_hooks( const rocketnet_server_transport_io_operations_t * operations, void * transport,
+                                                       const rocketnet_server_datagram_hooks_t * hooks )
+{
+#if ROCKETNET_PLATFORM == ROCKETNET_PLATFORM_LINUX
+    if ( operations == &io_uring_operations )
+    {
+        return rocketnet_server_uring_set_datagram_hooks( (rocketnet_server_uring_t *) transport, hooks );
+    }
+#endif // #if ROCKETNET_PLATFORM == ROCKETNET_PLATFORM_LINUX
+    (void) operations;
+    (void) transport;
+    (void) hooks;
+    return false;
 }
 
 bool rocketnet_server_transport_io_receive_drops( const rocketnet_server_transport_io_operations_t * operations,
