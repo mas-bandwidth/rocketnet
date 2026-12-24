@@ -250,7 +250,7 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // Windows matrix; 256 fewer to the client, measured, the 64-byte rounding
 // of the client's token storage landing one line higher than on Linux, as on
 // macOS: actual=15398956 (test matrix, windows Release unit, MSVC).
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1577963231 )
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1577963167 )
 // Low-bandwidth configuration and ACK state add 128 bytes to the normal
 // client on MSVC, as on macOS. Measured 15399084 including the caller's
 // 1 MiB slack (Windows x64 Release, DEV=ON, CI job 154452222339).
@@ -534,7 +534,7 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // for the pass over the clients (rocketnet_server_set_parallel_for), 8000 for the
 // send budget's drops, and with io_uring 168 for the datagram hooks:
 // actual=2148120474 on Linux x86-64 and 1666029307 on macOS arm64 (DEV ON, with the
-// slack), measured; the other platforms computed.
+// slack) and 1579011743 on Windows x64, measured; the other platforms computed.
 #if defined( __aarch64__ )
 // Linux arm64 adds 56 bytes to the server: glibc's pthread_mutex_t is 48
 // bytes on aarch64 and 40 on x86-64, so the thread record each worker
