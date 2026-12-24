@@ -4353,6 +4353,24 @@ ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_server_set_send_kbps( struct 
 
 ROCKETNET_EXPORT void rocketnet_server_set_ack_of_ack( struct rocketnet_server_t * server, bool enabled );
 
+/// Lets a client that lost its connection come back at once. Without this a
+/// client id is refused until its old connection has timed out, and on a full
+/// server so is everybody. With it, a client that proves a fresh token for the
+/// same client id takes the place of its old connection, if nothing was heard
+/// on that for silence_milliseconds. The old connection ends as TIMED_OUT, and
+/// the freed slot goes to nobody else while the handshake lasts. A connection
+/// that is heard keeps its place, and a token that has connected before cannot
+/// take one.
+///
+/// Off by default. Holds for the running server and after a restart. Thread:
+/// the caller owns the server one thread at a time.
+///
+/// @param server The server. NULL counts as API misuse.
+/// @param silence_milliseconds How long the old connection must have been
+/// silent. Zero or less turns takeover off.
+
+ROCKETNET_EXPORT void rocketnet_server_set_takeover( struct rocketnet_server_t * server, int silence_milliseconds );
+
 /// Copies the server's outgoing ACK and resend counts for this client slot.
 /// The counts are zero while stopped or for a slot without a connected client.
 /// Thread: the caller owns the server one thread at a time.

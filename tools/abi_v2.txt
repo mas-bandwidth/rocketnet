@@ -79,6 +79,7 @@ export rocketnet_server_running
 export rocketnet_server_send_packets
 export rocketnet_server_set_ack_of_ack
 export rocketnet_server_set_send_kbps
+export rocketnet_server_set_takeover
 export rocketnet_server_start
 export rocketnet_server_start_message
 export rocketnet_server_stats
@@ -181,6 +182,7 @@ prototype rocketnet_server_running bool rocketnet_server_running(const struct ro
 prototype rocketnet_server_send_packets void rocketnet_server_send_packets(struct rocketnet_server_t*)
 prototype rocketnet_server_set_ack_of_ack void rocketnet_server_set_ack_of_ack(struct rocketnet_server_t*, bool)
 prototype rocketnet_server_set_send_kbps enum rocketnet_status_t rocketnet_server_set_send_kbps(struct rocketnet_server_t*, int, int)
+prototype rocketnet_server_set_takeover void rocketnet_server_set_takeover(struct rocketnet_server_t*, int)
 prototype rocketnet_server_start enum rocketnet_status_t rocketnet_server_start(struct rocketnet_server_t*)
 prototype rocketnet_server_start_message uint8_t*rocketnet_server_start_message(struct rocketnet_server_t*, uint64_t, int, enum rocketnet_reliability_t, int)
 prototype rocketnet_server_stats void rocketnet_server_stats(const struct rocketnet_server_t*, struct rocketnet_server_stats_t*)

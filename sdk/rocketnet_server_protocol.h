@@ -101,6 +101,7 @@ static inline int rocketnet_server_cookie_reply_source_words( int max_clients )
 #define ROCKETNET_SERVER_REPEAT_TOKENS_MAX              1024
 #define ROCKETNET_SERVER_REPEAT_CLIENT_ID_CONNECTED     0
 #define ROCKETNET_SERVER_REPEAT_NO_SLOTS                1
+#define ROCKETNET_SERVER_KEPT_PLACES_MAX                1024
 
 struct rocketnet_server_protocol_t
 {
@@ -170,6 +171,17 @@ struct rocketnet_server_protocol_t
     uint8_t repeat_tokens[ROCKETNET_SERVER_REPEAT_TOKENS_MAX][ROCKETNET_TOKEN_IDENTIFIER_BYTES];
     uint8_t repeat_reasons[ROCKETNET_SERVER_REPEAT_TOKENS_MAX];    // ROCKETNET_SERVER_REPEAT_*
     int num_repeat_tokens;
+
+    // Takeover (rocketnet_server_set_takeover; proofs/tla/RNTakeover.tla). A client that returns with a fresh token
+    // while its last connection still holds a slot gets that place once the old connection has been silent for
+    // takeover_silence, 0 for never. Its response, which proves the token's keys, makes the old connection time out
+    // in this update's sweep and keeps the place for its client id: nobody else is let in to it before kept_until.
+    // Past the last entry a returning client competes for the place like anybody
+    rocketnet_time_t takeover_silence;
+    uint64_t kept_client_ids[ROCKETNET_SERVER_KEPT_PLACES_MAX];
+    rocketnet_time_t kept_until[ROCKETNET_SERVER_KEPT_PLACES_MAX];
+    bool kept_is_free[ROCKETNET_SERVER_KEPT_PLACES_MAX];           // the old connection has left it: only then is it one of the free slots
+    int num_kept_places;
 
     // the connection ids (standard/MESSAGES.md m1.4 rule 5). connection_ids holds one
     // per client slot: nonzero and unique over the server's life while the

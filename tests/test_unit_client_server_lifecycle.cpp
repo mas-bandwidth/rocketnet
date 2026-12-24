@@ -5499,4 +5499,65 @@ static void test_config_packets_per_update_range()
     check( server == NULL && create_status != ROCKETNET_STATUS_OK && create_status != ROCKETNET_TEST_STATUS_UNSET );
 }
 REGISTER_UNIT_TEST( test_config_packets_per_update_range );
+
+// rocketnet_server_set_takeover through the public calls: a client whose
+// connection has died comes back on a full server with a fresh token for the same
+// client id. Without the setting it is refused until the old connection has timed
+// out. The setting holds after a server restart (proofs/tla/RNTakeover.tla)
+
+static void test_public_takeover()
+{
+    lifecycle_world_t world;
+    lifecycle_world_create( &world, 1, 2 );
+    lifecycle_connect( &world, 0, 77 );
+    const int slot = rocketnet_client_index( world.clients[0] );
+
+    // the first client's network dies: it is no longer pumped, and says nothing
+
+    rocketnet_client_t * lost = world.clients[0];
+    world.clients[0] = NULL;
+
+    // off, which is the default: a second later the same player is not let in
+
+    char token[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
+    lifecycle_token( world.server, rocketnet_server_port( world.server ), &world.identity, 77, 300, token );
+    check( rn_test_client_connect_after_completion( world.clients[1], token ) == ROCKETNET_STATUS_OK );
+    for ( int i = 0; i < 100; i++ )
+    {
+        lifecycle_pump( &world );
+    }
+    check( rocketnet_client_state( world.clients[1] ) != ROCKETNET_CLIENT_STATE_CONNECTED );
+    check( rocketnet_server_num_connected_clients( world.server ) == 1 );
+    rocketnet_client_disconnect( world.clients[1] );
+    for ( int i = 0; i < 100; i++ )
+    {
+        lifecycle_pump( &world );
+    }
+
+    // on: it takes its own place, and the old connection ends as timed out
+
+    rocketnet_server_set_takeover( world.server, 500 );
+    lifecycle_connect( &world, 1, 77 );
+    check( rocketnet_client_index( world.clients[1] ) == slot );
+    check( rocketnet_server_num_connected_clients( world.server ) == 1 );
+
+    // a client that is heard keeps its place
+
+    rn_test_client_stop_and_destroy( lost );
+    rocketnet_client_config_t config;
+    lifecycle_client_config( &config );
+    world.clients[0] = rocketnet_client_create( NULL, &config, NULL );
+    check( world.clients[0] != NULL );
+    lifecycle_token( world.server, rocketnet_server_port( world.server ), &world.identity, 77, 300, token );
+    check( rn_test_client_connect_after_completion( world.clients[0], token ) == ROCKETNET_STATUS_OK );
+    for ( int i = 0; i < 300; i++ )
+    {
+        lifecycle_pump( &world );
+        check( rocketnet_client_state( world.clients[1] ) == ROCKETNET_CLIENT_STATE_CONNECTED );
+    }
+    check( rocketnet_client_state( world.clients[0] ) != ROCKETNET_CLIENT_STATE_CONNECTED );
+    lifecycle_world_destroy( &world );
+}
+REGISTER_UNIT_TEST( test_public_takeover );
+
 #endif // #if !ROCKETNET_DEV

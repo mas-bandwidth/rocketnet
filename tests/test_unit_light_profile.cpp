@@ -250,7 +250,7 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // Windows matrix; 256 fewer to the client, measured, the 64-byte rounding
 // of the client's token storage landing one line higher than on Linux, as on
 // macOS: actual=15398956 (test matrix, windows Release unit, MSVC).
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1576865311 )
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1576898783 )
 // Low-bandwidth configuration and ACK state add 128 bytes to the normal
 // client on MSVC, as on macOS. Measured 15399084 including the caller's
 // 1 MiB slack (Windows x64 Release, DEV=ON, CI job 154452222339).
@@ -414,7 +414,7 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // Separate acknowledgement history storage and configurable event windows.
 // Apple clang arm64 Debug, DEV ON, measured with the 1 MiB slack included:
 // 1664931451 on the server and 15046602 on the client.
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1663882875 )
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 1663916347 )
 #define LIGHT_CLIENT_MAX_BYTES ( (size_t) 13998026 )
 #else
 // Linux x86-64 with io_uring and XDP built (vision), gcc, Release (a Debug build reports the same figure).
@@ -524,6 +524,10 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // DEV ON).
 // The xdp transport's server-wide packet id counter and two put-off counts left
 // the queue sockets (per-queue packet ids): the pin below is main's less 8 (actual=5610449451, bench, gcc Debug, DEV ON).
+// The places kept for returning clients (rocketnet_server_set_takeover) and one flag
+// in each of the encryption map's entries: 33472 more to the server, nothing to the
+// client: actual=2147047602 with the slack (gcc, Release, DEV ON), measured; the
+// other platforms the same, computed.
 #if defined( __aarch64__ )
 // Linux arm64 adds 56 bytes to the server: glibc's pthread_mutex_t is 48
 // bytes on aarch64 and 40 on x86-64, so the thread record each worker
@@ -588,9 +592,9 @@ static void light_client_filter( struct rocketnet_client_config_t * config )
 // arm64 the same 128 fewer than its c7g reading (2146872194 - 128 =
 // 2146872066), computed, then read: actual=2146872066 (AWS c7g.8xlarge and
 // c7g.4xlarge, Ubuntu 26.04, gcc 15, Debug, DEV ON, 2026-12-04), measured.
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145965570ULL )
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145999042ULL )
 #else // #if defined( __aarch64__ )
-#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145965554ULL )
+#define LIGHT_SERVER_1000_MAX_BYTES ( (size_t) 2145999026ULL )
 #endif // #if defined( __aarch64__ )
 // The appended counters RECEIVE_DROPPED_STOPPED and RIO_PIN_REFUSALS add 64
 // to the client (16 bytes a counter block across a 64-byte rounding) and

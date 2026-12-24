@@ -6744,6 +6744,15 @@ void rocketnet_server_transport_set_ack_of_ack( struct rocketnet_server_transpor
     server_transport->protocol.ack_of_ack = enabled;
 }
 
+void rocketnet_server_transport_set_takeover( struct rocketnet_server_transport_t * server_transport, int silence_milliseconds )
+{
+    if ( !rocketnet_api_null_guard( server_transport ) )
+    {
+        return;
+    }
+    server_transport->protocol.takeover_silence = ROCKETNET_TIME_MS( silence_milliseconds > 0 ? silence_milliseconds : 0 );
+}
+
 void rocketnet_server_transport_client_ack_stats( struct rocketnet_server_transport_t * server_transport, int client_index, struct rocketnet_ack_stats_t * stats )
 {
     if ( !rocketnet_api_null_guard( server_transport ) || !rocketnet_api_null_guard( stats ) )
