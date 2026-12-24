@@ -4,7 +4,7 @@
 # out of the release library, so they must link the development archive
 # and see ROCKETNET_DEV=1. ci.yml's fuzz-smoke covers
 # rocketnet_fuzz against the release library; fuzz-nightly.yml drives the
-# sixteen targets in TARGETS below, with the same flags and link set.
+# eighteen targets in TARGETS below, with the same flags and link set.
 #
 # The bpf/xdp link deps are Linux only; darwin links the same library without
 # them and adds the CoreFoundation and SystemConfiguration frameworks the
@@ -47,6 +47,8 @@ TARGETS = rocketnet_fuzz \
           rocketnet_fuzz_xdp_frame \
           rocketnet_fuzz_uring_recvmsg \
           rocketnet_fuzz_gateway_netlink \
+          rocketnet_fuzz_payloads \
+          rocketnet_fuzz_hostile_client \
           rocketnet_fuzz_endpoint \
           rocketnet_fuzz_xdp_filter
 
@@ -101,6 +103,8 @@ rocketnet_fuzz_server_transport rocketnet_fuzz_client_transport rocketnet_fuzz_s
 # the harnesses that silence the library's log install their assert handler
 # from rocketnet_fuzz_quiet.h, so they rebuild when it changes.
 $(TARGETS): rocketnet_fuzz_quiet.h
+
+rocketnet_fuzz_payloads rocketnet_fuzz_hostile_client: rocketnet_fuzz_input.h
 
 $(PLAIN_TARGETS): %: %.cpp $(LIB)
 	$(CXX) $(FLAGS) $(SANITIZE) $< $(LIB) $(LINKS) -o $@
