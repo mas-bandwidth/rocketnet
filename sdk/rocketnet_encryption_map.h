@@ -80,6 +80,7 @@ static_assert( sizeof( struct rocketnet_encryption_mapping_control_t ) == 32, "t
     X( user_data, uint8_t user_data[ROCKETNET_USER_DATA_BYTES] )                                                                                                   \
     X( token_identifier, uint8_t token_identifier[ROCKETNET_TOKEN_IDENTIFIER_BYTES] )                                                                              \
     X( token_expire_timestamp, uint64_t token_expire_timestamp )                                                                                                   \
+    X( token_was_fresh, bool token_was_fresh )                                                                                                                    \
     X( last_send_time, rocketnet_time_t last_send_time ) /* refreshed by every send; suppresses keep-alives once one has been acknowledged */                                \
     X( last_keep_alive_send_time, rocketnet_time_t last_keep_alive_send_time ) /* refreshed by keep-alives alone; paces them until one has been acknowledged */              \
     X( send_sequence_handshake, uint64_t send_sequence_handshake ) /* next handshake-phase sequence to send */                                                     \

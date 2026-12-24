@@ -1635,6 +1635,10 @@ void rocketnet_server_transport_client_stats( struct rocketnet_server_transport_
 
 void rocketnet_server_transport_set_ack_of_ack( struct rocketnet_server_transport_t * server_transport, bool enabled );
 
+// rocketnet_server_set_takeover, for a running transport
+
+void rocketnet_server_transport_set_takeover( struct rocketnet_server_transport_t * server_transport, int silence_milliseconds );
+
 void rocketnet_server_transport_client_ack_stats( struct rocketnet_server_transport_t * server_transport, int client_index, struct rocketnet_ack_stats_t * stats );
 
 // the delivery notification primitive: the batch of packet ids newly

@@ -3612,6 +3612,366 @@ void rocketnet_test_request_path_state_refusals()
     rocketnet_test_server_teardown( &test );
 }
 
+// Takeover on a full server (proofs/tla/RNTakeover.tla): who lost his connection comes back into his own place, a
+// stranger does not, nor does a second window while the first is heard, nor a token that has connected before.
+
+static int rocketnet_test_process_from( struct rocketnet_test_server_t * test, const struct rocketnet_address_t * from,
+                                        const uint8_t * request, int request_bytes, uint64_t current_timestamp, rocketnet_time_t current_time,
+                                        uint8_t * response, int * response_bytes );
+
+void rocketnet_test_takeover()
+{
+    struct rocketnet_test_server_t test;
+    rocketnet_test_server_setup( &test );
+    const rocketnet_time_t second = ROCKETNET_TIME_SECONDS( 1 );
+    test.server.takeover_silence = second / 2;
+
+    const uint64_t Player = 0xAAAA0001, Stranger = 0xBBBB0002;
+    struct rocketnet_address_t old_address, new_address, other_address;
+    rocketnet_check( rocketnet_address_parse( &old_address, "198.51.100.60:1000" ) );
+    rocketnet_check( rocketnet_address_parse( &new_address, "198.51.100.60:2000" ) );
+    rocketnet_check( rocketnet_address_parse( &other_address, "198.51.100.61:3000" ) );
+
+    uint8_t response[ROCKETNET_RECEIVE_CEILING], payload[ROCKETNET_RECEIVE_CEILING];
+    int response_bytes = 0, payload_bytes = 0, payload_client_index = -1;
+
+    const auto ask = [&]( const struct rocketnet_address_t & from, uint8_t * request, rocketnet_time_t time )
+    {
+        rocketnet_server_protocol_update( &test.server, time );
+        memset( request + ROCKETNET_PREFILTER_BYTES, 0, ROCKETNET_COOKIE_FIELD_BYTES );
+        rocketnet_check( rocketnet_test_process_from( &test, &from, request, ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES, ROCKETNET_TEST_CREATE_TS, time,
+                                                      response, &response_bytes ) == ROCKETNET_SERVER_PROCESS_SEND_COOKIE );
+        memcpy( request + ROCKETNET_PREFILTER_BYTES, response + ROCKETNET_PREFILTER_BYTES + ROCKETNET_CONNECTION_SALT_BYTES, ROCKETNET_COOKIE_FIELD_BYTES );
+        return rocketnet_test_process_from( &test, &from, request, ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES, ROCKETNET_TEST_CREATE_TS, time, response, &response_bytes );
+    };
+    const auto answer = [&]( uint8_t * client_response )
+    {
+        struct rocketnet_connection_keys_t keys;
+        rocketnet_test_client_derive_from_challenge( response, response_bytes, &keys );
+        rocketnet_test_client_build_response( client_response, &keys );
+    };
+    const auto respond = [&]( const struct rocketnet_address_t & from, const uint8_t * client_response, rocketnet_time_t time )
+    {
+        return rocketnet_server_protocol_process_packet( &test.server, &from, client_response, ROCKETNET_CONNECTION_RESPONSE_WIRE_BYTES, ROCKETNET_TEST_CREATE_TS, time,
+                                                         response, &response_bytes, payload, &payload_bytes, &payload_client_index );
+    };
+
+    // the player, and three others in the other places
+
+    const rocketnet_time_t start = ROCKETNET_TIME_SECONDS( 100 );
+    uint8_t first_request[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES], first_response[ROCKETNET_CONNECTION_RESPONSE_WIRE_BYTES];
+    rocketnet_test_build_request( first_request, Player, rocketnet_test_salt );
+    rocketnet_check( ask( old_address, first_request, start ) == ROCKETNET_SERVER_PROCESS_SEND_CHALLENGE );
+    answer( first_response );
+    rocketnet_check( respond( old_address, first_response, start ) == ROCKETNET_SERVER_PROCESS_SEND_KEEP_ALIVE );
+    struct rocketnet_encryption_mapping_t * old = rocketnet_encryption_map_entry( test.server.encryption_map, rocketnet_encryption_map_find( test.server.encryption_map, &old_address ) );
+    old->control->timeout_seconds = 10;
+    uint8_t nothing[ROCKETNET_USER_DATA_BYTES] = {};
+    for ( uint64_t i = 0; i < 3; i++ )
+    {
+        rocketnet_check( rocketnet_client_slots_assign( test.server.client_slots, 0xD000 + i, -1, 0xD000 + i, nothing ) != -1 );
+    }
+
+    // a second window, with a fresh token, while the first is heard
+
+    uint8_t again[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES], again_response[ROCKETNET_CONNECTION_RESPONSE_WIRE_BYTES];
+    rocketnet_test_build_request( again, Player, rocketnet_test_salt );
+    rocketnet_check( ask( new_address, again, start + second * 4 / 10 ) == ROCKETNET_SERVER_PROCESS_IGNORED );
+
+    // silent for long enough: it is asked to prove itself, and the stranger is not let in
+
+    const rocketnet_time_t back = start + second * 6 / 10;
+    uint8_t stranger[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
+    rocketnet_test_build_request( stranger, Stranger, rocketnet_test_salt );
+    rocketnet_check( ask( other_address, stranger, back ) == ROCKETNET_SERVER_PROCESS_SEND_DENIED );
+    rocketnet_check( ask( new_address, again, back ) == ROCKETNET_SERVER_PROCESS_SEND_CHALLENGE );
+    answer( again_response );
+    rocketnet_check( rocketnet_client_slots_num_connected( test.server.client_slots ) == 4 );         // a request alone moves nobody
+
+    // the old connection is heard after all, before the answer comes: it stays
+
+    old->control->last_receive_time = back;
+    rocketnet_check( respond( new_address, again_response, back ) == ROCKETNET_SERVER_PROCESS_IGNORED );
+    rocketnet_server_protocol_update( &test.server, back );
+    rocketnet_check( rocketnet_client_slots_num_connected( test.server.client_slots ) == 4 && test.server.num_kept_places == 0 );
+
+    // silent again. The answer makes the old one time out, and the place is kept from the stranger
+
+    const rocketnet_time_t later = back + second * 6 / 10;
+    rocketnet_check( respond( new_address, again_response, later ) == ROCKETNET_SERVER_PROCESS_IGNORED );
+    rocketnet_check( respond( new_address, again_response, later ) == ROCKETNET_SERVER_PROCESS_IGNORED && test.server.num_kept_places == 1 );
+    const uint64_t timed_out = test.counters.values[ROCKETNET_COUNTER_CLIENT_TIMED_OUT];
+    rocketnet_check( ask( other_address, stranger, later ) == ROCKETNET_SERVER_PROCESS_SEND_DENIED );
+    rocketnet_check( rocketnet_client_slots_num_connected( test.server.client_slots ) == 3 && test.counters.values[ROCKETNET_COUNTER_CLIENT_TIMED_OUT] == timed_out + 1 );
+    rocketnet_check( respond( new_address, again_response, later ) == ROCKETNET_SERVER_PROCESS_SEND_KEEP_ALIVE );
+    rocketnet_check( rocketnet_client_slots_num_connected( test.server.client_slots ) == 4 && test.server.num_kept_places == 0 );
+    rocketnet_check( ask( other_address, stranger, later ) == ROCKETNET_SERVER_PROCESS_SEND_DENIED );
+
+    // the token that connected first gets nowhere from another address, however silent the player is
+
+    const rocketnet_time_t long_after = later + second * 2;
+    rocketnet_check( ask( other_address, first_request, long_after ) == ROCKETNET_SERVER_PROCESS_IGNORED );
+    rocketnet_check( rocketnet_client_slots_find( test.server.client_slots, Player ) != -1 && rocketnet_client_slots_num_connected( test.server.client_slots ) == 4 );
+
+    // nor from its own, the player's old network: its time is over
+
+    rocketnet_check( ask( old_address, first_request, long_after ) == ROCKETNET_SERVER_PROCESS_IGNORED );
+
+    // a place is not kept for ever
+
+    uint8_t third[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES], third_response[ROCKETNET_CONNECTION_RESPONSE_WIRE_BYTES];
+    rocketnet_encryption_map_entry( test.server.encryption_map, rocketnet_encryption_map_find( test.server.encryption_map, &new_address ) )->control->timeout_seconds = 10;
+    rocketnet_test_build_request( third, Player, rocketnet_test_salt );
+    rocketnet_check( ask( old_address, third, long_after ) == ROCKETNET_SERVER_PROCESS_SEND_CHALLENGE );
+    answer( third_response );
+    rocketnet_check( respond( old_address, third_response, long_after ) == ROCKETNET_SERVER_PROCESS_IGNORED );
+    rocketnet_check( ask( other_address, stranger, long_after + second * 4 ) == ROCKETNET_SERVER_PROCESS_SEND_DENIED );
+    rocketnet_check( ask( other_address, stranger, long_after + second * 6 ) == ROCKETNET_SERVER_PROCESS_SEND_CHALLENGE );
+
+    rocketnet_test_server_teardown( &test );
+}
+
+// All of a full server's players come back at once, each with his answer in the same updates as the others'
+
+void rocketnet_test_takeover_everybody()
+{
+    struct rocketnet_test_server_t test;
+    rocketnet_test_server_setup( &test );
+    test.server.takeover_silence = ROCKETNET_TIME_SECONDS( 1 ) / 2;
+
+    uint8_t response[ROCKETNET_RECEIVE_CEILING], payload[ROCKETNET_RECEIVE_CEILING];
+    int response_bytes = 0, payload_bytes = 0, payload_client_index = -1;
+    struct rocketnet_address_t address[2][4];
+    uint8_t answer[2][4][ROCKETNET_CONNECTION_RESPONSE_WIRE_BYTES];
+
+    const auto respond = [&]( int life, int i, rocketnet_time_t time )
+    {
+        return rocketnet_server_protocol_process_packet( &test.server, &address[life][i], answer[life][i], ROCKETNET_CONNECTION_RESPONSE_WIRE_BYTES, ROCKETNET_TEST_CREATE_TS, time,
+                                                         response, &response_bytes, payload, &payload_bytes, &payload_client_index );
+    };
+    const auto ask = [&]( int life, int i, rocketnet_time_t time )
+    {
+        char text[64];
+        snprintf( text, sizeof( text ), "198.51.100.%d:%d", 60 + i, 1000 + life );
+        rocketnet_check( rocketnet_address_parse( &address[life][i], text ) );
+        uint8_t request[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
+        rocketnet_test_build_request( request, 0xAAAA0000 + (uint64_t) i, rocketnet_test_salt );
+        rocketnet_server_protocol_update( &test.server, time );
+        rocketnet_check( rocketnet_test_process_from( &test, &address[life][i], request, sizeof( request ), ROCKETNET_TEST_CREATE_TS, time, response, &response_bytes ) == ROCKETNET_SERVER_PROCESS_SEND_COOKIE );
+        memcpy( request + ROCKETNET_PREFILTER_BYTES, response + ROCKETNET_PREFILTER_BYTES + ROCKETNET_CONNECTION_SALT_BYTES, ROCKETNET_COOKIE_FIELD_BYTES );
+        rocketnet_check( rocketnet_test_process_from( &test, &address[life][i], request, sizeof( request ), ROCKETNET_TEST_CREATE_TS, time, response, &response_bytes ) == ROCKETNET_SERVER_PROCESS_SEND_CHALLENGE );
+        struct rocketnet_connection_keys_t keys;
+        rocketnet_test_client_derive_from_challenge( response, response_bytes, &keys );
+        rocketnet_test_client_build_response( answer[life][i], &keys );
+    };
+
+    const rocketnet_time_t start = ROCKETNET_TIME_SECONDS( 100 ), back = start + ROCKETNET_TIME_SECONDS( 1 );
+    for ( int i = 0; i < 4; i++ )
+    {
+        ask( 0, i, start );
+        rocketnet_check( respond( 0, i, start ) == ROCKETNET_SERVER_PROCESS_SEND_KEEP_ALIVE );
+        rocketnet_encryption_map_entry( test.server.encryption_map, rocketnet_encryption_map_find( test.server.encryption_map, &address[0][i] ) )->control->timeout_seconds = 10;
+    }
+    for ( int i = 0; i < 4; i++ )
+    {
+        ask( 1, i, back );
+    }
+
+    // one starts an update before the other: the first one's place is free while the second's is still held
+
+    for ( int i = 0; i < 4; i++ )
+    {
+        rocketnet_check( respond( 1, i, back ) == ROCKETNET_SERVER_PROCESS_IGNORED );
+        if ( i > 0 )
+        {
+            rocketnet_check( respond( 1, i - 1, back ) == ROCKETNET_SERVER_PROCESS_SEND_KEEP_ALIVE );
+        }
+        rocketnet_server_protocol_update( &test.server, back );
+    }
+    rocketnet_check( respond( 1, 3, back ) == ROCKETNET_SERVER_PROCESS_SEND_KEEP_ALIVE );
+    rocketnet_check( rocketnet_client_slots_num_connected( test.server.client_slots ) == 4 && test.server.num_kept_places == 0 );
+
+    rocketnet_test_server_teardown( &test );
+}
+
+// Some hundred steps of three clients on a server for two, one second an update, with every token also tried from
+// another address: never more connections than places, a stolen token never gets anywhere, and takeovers, refusals and
+// denials all happen
+
+static int rocketnet_test_write_session_packet_salted( uint8_t * packet, uint8_t packet_type, uint64_t sequence, const uint8_t * type_data, int type_data_bytes,
+                                                       const uint8_t * salt, const uint8_t * key );
+
+void rocketnet_test_takeover_walk()
+{
+    struct Token
+    {
+        struct rocketnet_address_t address;
+        uint8_t request[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
+        uint8_t answer[ROCKETNET_CONNECTION_RESPONSE_WIRE_BYTES];
+        struct rocketnet_connection_keys_t keys;
+        uint64_t sequence;
+        bool cookie, bound;
+    };
+    const int Clients = 3, Each = 14, Slots = 2, Timeout = 4;
+    static Token tokens[Clients][Each];
+    memset( tokens, 0, sizeof( tokens ) );
+
+    struct rocketnet_test_server_t test;
+    rocketnet_test_server_setup( &test );
+    struct rocketnet_server_protocol_t * server = &test.server;
+    server->takeover_silence = ROCKETNET_TIME_SECONDS( 1 );
+    server->handshake_deadline_seconds = ROCKETNET_TIME_SECONDS( 2 );
+    uint8_t nothing[ROCKETNET_USER_DATA_BYTES] = {};
+    for ( uint64_t i = 0; i < 4 - (uint64_t) Slots; i++ )
+    {
+        rocketnet_check( rocketnet_client_slots_assign( server->client_slots, 0xD000 + i, -1, 0xD000 + i, nothing ) != -1 );
+    }
+
+    const rocketnet_time_t start = ROCKETNET_TIME_SECONDS( 100 );
+    int tick = 0;
+    const auto now = [&]()
+    { return start + ROCKETNET_TIME_SECONDS( 1 ) * tick; };
+    const auto client_id = []( int c )
+    { return 0xAAAA0000 + (uint64_t) c; };
+    const auto mapping_of = [&]( const Token & t ) -> struct rocketnet_encryption_mapping_t *
+    {
+        const int index = rocketnet_encryption_map_find( server->encryption_map, &t.address );
+        return index == -1 ? NULL : rocketnet_encryption_map_entry( server->encryption_map, index );
+    };
+
+    for ( int c = 0; c < Clients; c++ )
+    {
+        for ( int k = 0; k < Each; k++ )
+        {
+            char text[64];
+            snprintf( text, sizeof( text ), "198.51.100.%d:%d", 60 + c, 1000 + k );
+            rocketnet_check( rocketnet_address_parse( &tokens[c][k].address, text ) );
+            rocketnet_test_build_request( tokens[c][k].request, client_id( c ), rocketnet_test_salt );
+        }
+    }
+
+    uint8_t response[ROCKETNET_RECEIVE_CEILING], payload[ROCKETNET_RECEIVE_CEILING];
+    int response_bytes = 0, payload_bytes = 0, payload_client_index = -1;
+    const auto process = [&]( const struct rocketnet_address_t & from, const uint8_t * packet, int bytes )
+    {
+        return rocketnet_server_protocol_process_packet( server, &from, packet, bytes, ROCKETNET_TEST_CREATE_TS, now(), response, &response_bytes, payload, &payload_bytes, &payload_client_index );
+    };
+
+    int rows = 0;
+    uint32_t random = 12345;
+    const auto below = [&]( int n )
+    {
+        random = random * 1664525u + 1013904223u;
+        return (int) ( ( random >> 8 ) % (uint32_t) n );
+    };
+
+    int took_over = 0, refused = 0, denied = 0;
+    for ( int step = 0; step < 900; step++ )
+    {
+        const int c = below( Clients );
+        // the clients' tokens come into use one after the other
+        const int k = std::max( 0, std::min( Each - 1, step * Each / 900 - below( 3 ) ) );
+        Token & t = tokens[c][k];
+        struct rocketnet_encryption_mapping_t * mapping = mapping_of( t );
+        const bool live = mapping && mapping->control->client_index != -1;
+
+        switch ( below( 9 ) )
+        {
+            case 0:
+            case 1:
+            case 2:     // the token is presented
+            {
+                if ( mapping )
+                {
+                    break;
+                }
+                if ( !t.cookie )
+                {
+                    t.cookie = process( t.address, t.request, sizeof( t.request ) ) == ROCKETNET_SERVER_PROCESS_SEND_COOKIE;
+                    if ( !t.cookie )
+                    {
+                        break;
+                    }
+                    memcpy( t.request + ROCKETNET_PREFILTER_BYTES, response + ROCKETNET_PREFILTER_BYTES + ROCKETNET_CONNECTION_SALT_BYTES, ROCKETNET_COOKIE_FIELD_BYTES );
+                }
+                const int result = process( t.address, t.request, sizeof( t.request ) );
+                if ( result == ROCKETNET_SERVER_PROCESS_SEND_CHALLENGE )
+                {
+                    rocketnet_test_client_derive_from_challenge( response, response_bytes, &t.keys );
+                    rocketnet_test_client_build_response( t.answer, &t.keys );
+                    mapping_of( t )->control->timeout_seconds = Timeout;
+                }
+                denied += result == ROCKETNET_SERVER_PROCESS_SEND_DENIED;
+                refused += result == ROCKETNET_SERVER_PROCESS_IGNORED;
+                rows++;
+                break;
+            }
+            case 3:
+            case 4:
+            case 5:     // its client answers the challenge, perhaps again
+            {
+                if ( !mapping || live )
+                {
+                    break;
+                }
+                const int kept = server->num_kept_places;
+                (void) process( t.address, t.answer, sizeof( t.answer ) );
+                t.bound = true;
+                t.sequence = 0;
+                took_over += server->num_kept_places > kept;
+                rows++;
+                break;
+            }
+            case 6:     // somebody else has the token. Until a response binds it, it is claimed only while its handshake lasts
+            {
+                if ( !t.cookie || ( !t.bound && ( !mapping || mapping->control->handshake_deadline <= now() ) ) )
+                {
+                    break;
+                }
+                struct rocketnet_address_t thief;
+                rocketnet_check( rocketnet_address_parse( &thief, "198.51.100.99:9999" ) );
+                uint8_t request[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
+                memcpy( request, t.request, sizeof( request ) );
+                memset( request + ROCKETNET_PREFILTER_BYTES, 0, ROCKETNET_COOKIE_FIELD_BYTES );
+                if ( process( thief, request, sizeof( request ) ) != ROCKETNET_SERVER_PROCESS_SEND_COOKIE )
+                {
+                    break;      // one cookie an update for an address
+                }
+                memcpy( request + ROCKETNET_PREFILTER_BYTES, response + ROCKETNET_PREFILTER_BYTES + ROCKETNET_CONNECTION_SALT_BYTES, ROCKETNET_COOKIE_FIELD_BYTES );
+                const int result = process( thief, request, sizeof( request ) );
+                rocketnet_check( result == ROCKETNET_SERVER_PROCESS_IGNORED );
+                rows++;
+                break;
+            }
+            case 7:     // a packet of a connection
+            {
+                if ( !live )
+                {
+                    break;
+                }
+                uint8_t keep_alive[8], packet[ROCKETNET_RECEIVE_CEILING];
+                uint8_t * w = keep_alive;
+                rocketnet_write_uint32( &w, 0 );
+                rocketnet_write_uint32( &w, 4 );
+                const int bytes = rocketnet_test_write_session_packet_salted( packet, ROCKETNET_CONNECTION_KEEP_ALIVE_PACKET, ++t.sequence, keep_alive, sizeof( keep_alive ),
+                                                                              mapping->connection_salt, t.keys.session_client_to_server );
+                const int result = process( t.address, packet, bytes );
+                rocketnet_check( result == ROCKETNET_SERVER_PROCESS_ACCEPTED );
+                rows++;
+                break;
+            }
+            default:    // the update ends, and time goes on
+                rocketnet_server_protocol_update( server, now() );
+                tick++;
+                rows++;
+                break;
+        }
+        rocketnet_check( rocketnet_client_slots_num_connected( server->client_slots ) <= 4 );
+    }
+    rocketnet_check( rows > 300 && took_over > 5 && refused > 5 && denied > 5 );
+    rocketnet_test_server_teardown( &test );
+}
+
 void rocketnet_test_request_path_slots_and_denial()
 {
     struct rocketnet_test_server_t test;
@@ -16812,6 +17172,9 @@ static const struct rocketnet_unit_test_t rocketnet_unit_tests[] = {
     { "test_request_path_state_refusals", rocketnet_test_request_path_state_refusals },
     { "test_token_bound_at_response_open", rocketnet_test_token_bound_at_response_open },
     { "test_request_path_slots_and_denial", rocketnet_test_request_path_slots_and_denial },
+    { "test_takeover", rocketnet_test_takeover },
+    { "test_takeover_everybody", rocketnet_test_takeover_everybody },
+    { "test_takeover_walk", rocketnet_test_takeover_walk },
     { "test_one_token_many_addresses_refused_cheaply", rocketnet_test_one_token_many_addresses_refused_cheaply },
     { "test_full_server_refuses_before_keypair", rocketnet_test_full_server_refuses_before_keypair },
     { "test_request_path_cheap_refusals_spend_no_crypto", rocketnet_test_request_path_cheap_refusals_spend_no_crypto },
