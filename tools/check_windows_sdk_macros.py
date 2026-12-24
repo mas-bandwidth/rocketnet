@@ -109,7 +109,7 @@ def self_test():
         def database(files):
             path = work / "compile_commands.json"
             path.write_text(json.dumps([{"directory": str(work), "file": str(sdk / f),
-                                         "arguments": [compiler, "-c", str(sdk / f)]} for f in files]))
+                                         "arguments": [compiler, "-ffp-contract=off", "-c", str(sdk / f)]} for f in files]))
             return path
 
         count, problems = check(database(["clean.cpp"]))

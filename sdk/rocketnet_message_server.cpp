@@ -1109,7 +1109,7 @@ static int rn_message_client_pass( void * context, int index, bool ended, const 
 
     if ( !bound || ended )
     {
-        // RNSlots Admit: no connection is there for what these packets brought, or none will be after this update
+        // RNSlots Admit: no connection is there for what arrived, or none will be after this update
         uint64_t stale = (uint64_t) num_acked;
         for ( int k = first; k >= 0 && opens[k].done; k = opens[k].next )
         {

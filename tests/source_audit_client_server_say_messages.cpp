@@ -176,12 +176,23 @@ static const allowlist_row_t allowlist[] = {
     { "sdk/rocketnet_message.h", "message-to-packet", "FRAGMENT PACKING" },
     { F_S, "in the packet", "FRAGMENT PACKING" },
 
+    // DATAGRAM HOOKS: the game carries whole datagrams of the transport's.
+    { F_H, "Takes one packet out of a datagram that carries several", "DATAGRAM HOOKS" },
+    { F_H, "loopback datagram that holds the packets of many clients", "DATAGRAM HOOKS" },
+    { F_H, "whose packets the function has given to emit", "DATAGRAM HOOKS" },
+
+    // CLIENT PASS: what the transport received, opened on the game's threads.
+    { F_H, "its packets are decrypted and processed, acknowledgements applied", "CLIENT PASS" },
+    { F_H, "One client's packets keep their order", "CLIENT PASS" },
+
     // HANDSHAKE: the handshake's own packet.
     { F_H, "before the first packet was sent", "HANDSHAKE" },
 
     // TRANSPORT COUNTERS AND STATS: datagrams on the wire.
     { F_H, "packets_sent", "TRANSPORT COUNTERS AND STATS" },
     { F_H, "packets_received", "TRANSPORT COUNTERS AND STATS" },
+    { F_H, "The sequence of the newest packet from the", "TRANSPORT COUNTERS AND STATS" },
+    { F_H, "one number a packet, so", "TRANSPORT COUNTERS AND STATS" },
     { F_H, "packet_loss", "TRANSPORT COUNTERS AND STATS" },
     { F_H, "of sent packets", "TRANSPORT COUNTERS AND STATS" },
     // These fields describe the held transport connection's packet and byte
