@@ -548,6 +548,8 @@ int main( void )
 
     rocketnet_client_set_ack_of_ack( client, false );
     rocketnet_server_set_ack_of_ack( server, false );
+    rocketnet_server_set_takeover( server, 500 );
+    rocketnet_server_set_takeover( server, 0 );
 
     // ---- api misuse is a stats field: two deliberate NULL calls count two
     // (a debug library also calls the installed assert function for each)
