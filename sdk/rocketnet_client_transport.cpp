@@ -4563,6 +4563,15 @@ rocketnet_time_t rocketnet_client_transport_heard_age( const struct rocketnet_cl
     return client_transport->time - protocol->last_receive_time;
 }
 
+// the newest sequence received on the held connection; 0 when not connected
+
+uint64_t rocketnet_client_transport_newest_received( const struct rocketnet_client_transport_t * client_transport )
+{
+    return client_transport && client_transport->protocol.state == ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECTED
+               ? client_transport->protocol.ack.highest_received_sequence
+               : 0;
+}
+
 #if ROCKETNET_DEV
 // the transport's own clamped clock, for the test that the message client's
 // clock reaches it (tests/test_unit_client_server_lifecycle.cpp)

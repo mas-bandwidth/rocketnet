@@ -67,6 +67,7 @@ struct rn_endpoint_config_t
     X( max_payload_bytes, int max_payload_bytes ) /* the transport's payload cap (rn_endpoint_send) */                                                \
     X( packet_bytes, int packet_bytes ) /* the connection's packet size P (rn_endpoint_set_packet_bytes): its payload capacity and block stride */     \
     X( send_error, int send_error ) /* ROCKETNET_DISCONNECT_REASON_MESSAGE_MEMORY_EXHAUSTED once a send found the region exhausted by the receive side (R5), else NONE */ /* CONFIG (10.3): the wait for the remote endpoint's CONFIG */                                                                                               \
+    X( unreliable_over_budget, uint64_t unreliable_over_budget ) /* unreliable messages this connection's budget dropped (rocketnet_conditions_t) */ \
     X( send_refused, uint64_t send_refused ) /* starts refused for no room on this connection (m1.7; rocketnet_conditions_t) */ \
     X( config_wait_start, rocketnet_time_t config_wait_start ) /* when this end began waiting for the remote endpoint's CONFIG, or -1 before its transport is connected */ \
     X( config_error, int config_error ) /* ROCKETNET_DISCONNECT_REASON_RELIABLE_TIMED_OUT once the remote endpoint's CONFIG is past reliable_timeout, else NONE */     \
