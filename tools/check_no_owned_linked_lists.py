@@ -54,7 +54,8 @@ ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "docs" / "SEQUENCE-BUFFERS.md"
 SUFFIXES = (".c", ".h", ".cpp", ".cc", ".hpp", ".inc")
 # the vendored libsodium tree, and enkiTS (tests/load/enkiTS/README.md), the job system the load test runs on
-VENDORED = ("sodium/", "tests/load/enkiTS/")
+# and, of the browser gateway, its vendored allocator and the fuzz target's look into another library's own lists
+VENDORED = ("sodium/", "tests/load/enkiTS/", "gateway/deps/tlsf/", "gateway/test/fuzz_seal.c")
 LINK_STORE_WINDOW = 4
 
 TOKEN = re.compile(r"""

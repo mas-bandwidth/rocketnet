@@ -1,0 +1,47 @@
+# The browser gateway, nightly: its core, door, page half and models (gateway/README.md).
+#
+# It is a component of its own: nothing in sdk/ knows of it, and no other job
+# builds it. gateway/test/run.sh is the whole of the check, and what a person
+# runs at home. It does not fit the per-commit budget: the libraries the core is
+# built from are built first, and TLC follows the code at the end.
+
+name: nightly-gateway
+
+on:
+  schedule:
+    - cron: "10 10 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -euo pipefail {0}
+
+jobs:
+  gateway:
+    name: gateway / Linux
+    runs-on: [self-hosted, Linux, X64, fleet, long]
+    timeout-minutes: 7200
+    concurrency:
+      group: nightly-gateway-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Build the gateway's libraries
+        run: JOBS=16 bash gateway/deps/build.sh "$RUNNER_TEMP/gateway-deps"
+
+      - name: Build the core with RocketNet's own build
+        run: |
+          cmake -B build -DROCKETNET_BUILD_GATEWAY=ON -DGATEWAY_DEPS="$RUNNER_TEMP/gateway-deps" -DROCKETNET_BUILD_TESTS=OFF -DROCKETNET_BUILD_EXAMPLES=OFF
+          cmake --build build --target rocketnet_gateway_core --parallel 16
+
+      - name: Run every test of the gateway
+        run: JOBS=16 bash gateway/test/run.sh "$RUNNER_TEMP/gateway-deps" /opt/tla/tla2tools.jar
+
+      - name: Fuzz what a hostile client can send
+        run: bash gateway/test/fuzz.sh "$RUNNER_TEMP/gateway-fuzz" 1200 8

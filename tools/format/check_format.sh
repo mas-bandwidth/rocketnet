@@ -2,7 +2,7 @@
 # check_format.sh: run clang-format 18 (--dry-run -Werror) over rocketnet
 # sources and report unformatted files. With file arguments it checks only
 # those files; with none it checks every tracked C/C++ source except the
-# vendored trees (sodium/, tests/xdp_host/linux/, tests/xdp_host/bpf/), the
+# vendored trees (sodium/, gateway/deps/tlsf/, tests/xdp_host/linux/, tests/xdp_host/bpf/), the
 # checker's own fixtures (tools/format/testdata/, whose dirty.c is unformatted
 # on purpose) and the generated files named in GENERATED below.
 #
@@ -36,7 +36,7 @@ if [ $# -eq 0 ]; then
         exit 1
     fi
     list="$(printf '%s\n' "$tracked" \
-        | grep -vE '^(sodium|tests/load/enkiTS|tests/xdp_host/linux|tests/xdp_host/bpf|tools/format/testdata)/')" || [ $? -eq 1 ]
+        | grep -vE '^(sodium|gateway/deps/tlsf|tests/load/enkiTS|tests/xdp_host/linux|tests/xdp_host/bpf|tools/format/testdata)/')" || [ $? -eq 1 ]
     unlisted=""
     IFS='
 '

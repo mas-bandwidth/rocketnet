@@ -60,6 +60,10 @@ RECORDS_ALLOWED = (
     (re.compile(r"^docs/runs/"), "dated run records, kept as written"),
     (re.compile(r"^docs/QUALIFICATION-[^/]*\.md$"), "dated qualification records, kept as written"),
     (re.compile(r"^docs/RELEASE-NOTES-[^/]*\.md$"), "published release notes, kept as written"),
+    # The gateway speaks WebTransport to browsers, over libraries of others that it names with their
+    # versions and licences. It is built only when asked for, and nothing in sdk/ knows of it.
+    (re.compile(r"^gateway/"), "the gateway, over the libraries it names"),
+    (re.compile(r"^proofs/tla/(README-)?(GatewaySessions|GatewayPlaces|QuicConnections)(\.tla|\.md)$"), "models of the gateway"),
 )
 
 NOTES = re.compile(r"^docs/RELEASE-NOTES-v(\d+)\.(\d+)\.(\d+)(?:-([A-Za-z0-9.-]+))?\.md$")

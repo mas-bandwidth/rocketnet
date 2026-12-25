@@ -971,4 +971,24 @@
    :title "Real load over the LAN rebuilt as coordinated runner jobs, no ssh"
    :text "nightly-real-load.yml drives every machine of a cell by ssh from one runner (scripts/lan-proof), and the fleet's ssh trust is control node only, so no runner can carry a cell: 30 of 30 runs (2026-10-28 to 2026-12-04) failed every cell OWED with no inventory, and its schedule was removed on 2026-12-04 (on demand only; the proof runs from the control node). Rebuild it as coordinated runner jobs of one workflow: a server job on a hulk runner (10 GbE X540, ixgbe) that starts the cell's server pinned to its transport and publishes its LAN address and run id, client jobs on amd-1, amd-2 and amd-3 runners (shards of at most 250 clients) that wait for that address, connect and run for the duration, and a report job that merges the collected logs with tools/check_split_load.py --load proof and tools/real_load_report.py, blocking. No job opens an ssh connection. gso and io_uring first; xdp needs a test port that is not the server's only uplink, iocp and rio a Windows server job that keeps other CI off captain for the cell. Scheduled only once shown green on a dispatch and red when a violation is planted (a client shard that never connects, a server that refuses its transport)."
    :date "2026-12-04" :origin "realload fix, green/real-load: nightly-real-load OWED every night since 2026-10-28")
+
+  (item "planted-violations-own-host" :group "quiet-host" :area "tests"
+   :title "The planted violations run must not share a host with two-minute jobs"
+   :text "The planted violations workflow (.github/workflows/planted-violations.yml) builds and runs whole suites under each plant. On 2026-12-24 it had run for more than 7 hours on a 16-thread runner host, with a load of 34 to 52, when it was cancelled; the four per-commit runners of that host ran jobs past their two-minute limit in the same hours. Give it a host, or hours, that no per-commit job uses."
+   :date "2026-12-24" :origin "v1.8.0 release run")
+
+  (item "gateway-lanes-behind-one-address" :group "decisions" :area "gateway"
+   :title "WebSockets of a whole class behind one address"
+   :text "A page without WebTransport opens up to 64 WebSockets behind the game (gateway/web/edge.mjs), and the door takes 200 new connections a second from one address (gateway/door/limit.go). Thirty pages behind one school's address that all fall back in the same second use that up, and a neighbour's first request may be closed unread; the page then tries again. Open the first few at once and the rest a few milliseconds apart, and measure it with real browsers."
+   :date "2026-12-24" :origin "v1.9.0 gateway review")
+
+  (item "gateway-http-polling" :group "decisions" :area "gateway"
+   :title "A way for browsers behind proxies that break WebSockets"
+   :text "The gateway has WebTransport and WebSockets. A grant already names a third handle (Grant.HTTP in gateway/door/grant.go), which no way uses. Decide whether HTTP polling is worth its cost, or take the handle out in a major version."
+   :date "2026-12-24" :origin "v1.9.0 gateway")
+
+  (item "gateway-connection-flood" :group "decisions" :area "gateway"
+   :title "Five addresses can use up the gateway's new connections"
+   :text "The door lets 1,000 new connections in a second and 200 from one address (gateway/door/limit.go), and holds 256 questions, 32 from one address (gateway/door/socket.go). A few addresses that take all they may leave little for anybody else, so hardly anybody new joins while they go on; who plays is not touched. When the turns run short, refuse first the addresses that already had some in this second, with a test in which five addresses flood and a sixth comes in."
+   :date "2026-12-24" :origin "v1.9.0 gateway review")
  ))

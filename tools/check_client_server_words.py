@@ -65,6 +65,7 @@ SPANS_ALLOWED = (
      "iproute2 syntax: `ip link add A type veth " + WORD + " name B`"),
     (re.compile(r"\b(?:Argument)?TypeError\b"),
      ("proxy/web/stripe.mjs", "proxy/web/stripe.test.mjs",
+      "gateway/test/tlc_trace.sh", "gateway/web/edge.test.mjs", "gateway/web/stripe.mjs", "gateway/web/stripe.test.mjs",
       "scripts/live-xdp-fleet-merge", "tools/check_client_server_words.py", "tools/plan_tlc_nightly.py",
       "tools/profile_1000_load.py", "tools/real_load_report.py", "tools/replay_ci_steps.py",
       "tools/run_backend_examples.py", "tools/test_check_client_server_words.py",
@@ -74,6 +75,12 @@ SPANS_ALLOWED = (
      ("tools/check_hardening.py",),
      "tools/check_hardening.py's Windows PE image parse error class: 'PE' "
      "then 'Error' holds the letters, not the word"),
+    (re.compile(r"\bSSL_get_" + WORD + r"_(?:quic_transport_params|certificate|full_cert_chain)\b"),
+     ("gateway/test/quic_server_test.cpp", "gateway/test/quic_test_client.h"),
+     "names of the TLS library's functions"),
+    (re.compile(r"remembered of a " + WORD + r" that no longer answers"),
+     ("gateway/deps/ngtcp2-fixed-window.patch",),
+     "a patch to another library, in that library's words"),
 )
 
 # The same, for the second banned word.

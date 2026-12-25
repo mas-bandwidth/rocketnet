@@ -21,7 +21,8 @@ running a client and server in separate processes over UDP.
 | Task | Documentation |
 | --- | --- |
 | Build, install, or embed the SDK | [Building](docs/BUILDING.md) |
-| Build a browser game and run the Go gateway | [WebAssembly and browser transport](proxy/README.md) |
+| Build a browser game and try it on one machine | [WebAssembly and browser transport](proxy/README.md) |
+| Let browsers play on your servers | [The gateway](gateway/README.md) |
 | Measure and reduce ACK traffic | [ACK confirmation and statistics](docs/ACKS.md) |
 | Send small, infrequent game events | [Low bandwidth mode](docs/RELEASE-NOTES-v1.7.1.md) |
 | Opt into fixed-point time | [Clock formats](docs/RELEASE-NOTES-v1.5.0.md#choose-one-clock-per-game) |
