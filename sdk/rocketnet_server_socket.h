@@ -434,6 +434,10 @@ void rocketnet_server_socket_begin_shutdown( struct rocketnet_server_socket_t * 
 
 void rocketnet_server_socket_receive_packets( struct rocketnet_server_socket_t * server_socket );
 
+// the driver's receive_drop_totals: the datagrams the stop left behind, counted
+// once every worker has exited. Main thread.
+void rocketnet_server_socket_receive_drop_totals( struct rocketnet_server_socket_t * server_socket, uint64_t * values );
+
 #if ROCKETNET_DEV
 // test_xdp's cases: they run the staging entry points without kernel resources
 bool rocketnet_server_socket_test_buffer_exchange();
@@ -467,6 +471,7 @@ bool rocketnet_server_socket_test_worker_stack();
 // (sdk/rocketnet_receive_handoff.h): the receive delivery check, and the
 // steps the trace check's walk takes (tests/tla_trace_receive_handoff_xdp.cpp)
 bool rocketnet_server_socket_test_receive_delivery();
+bool rocketnet_server_socket_test_stop_counts( const struct rocketnet_server_transport_io_operations_t * xdp );
 bool rocketnet_server_socket_test_receive_budget_spent();
 bool rocketnet_server_socket_test_receive_budget_exact();
 struct rocketnet_server_socket_test_receive_t;

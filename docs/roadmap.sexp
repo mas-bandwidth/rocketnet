@@ -508,10 +508,6 @@
    :text "sdk/xdp/server_xdp.c has no source check, and userspace refuses only IPv4-mapped IPv6 (sdk/rocketnet_xdp_frame.h about 675, sdk/rocketnet_address.h about 65): 0.0.0.0/8, 127/8, 224/4, 255.255.255.255, the server's own address, ::, ::1, ff00::/8 and source port 0 reach the main thread and get replies. IPv4 header and UDP checksums are not verified on receive (rocketnet_xdp_frame_parse_vlan about 420-537). (The version nibble half is closed: the kernel program passes an IPv4 or IPv6 header whose version is not the ethertype's own, as the reader refuses it.) The socket transports get all of this from the kernel. Refuse these in the kernel program and check the sums."
    :date "2026-11-13" :origin "Review before v1.2.0")
 
-  (item "xdp-receive-stopped-uncounted" :group "review-v1-2" :area "rocketnet"
-   :title "XDP: datagrams received and not handed to the main thread at stop are counted nowhere"
-   :text "The XDP operations table passes NULL for receive_drop_totals (sdk/rocketnet_driver_builtin.cpp about 2523), the only feed of RECEIVE_DROPPED_STOPPED, so at stop (sdk/rocketnet_server_socket_linux.cpp about 4887-5285) the staged, ready, unread-tail (about 4761) and receive-ring datagrams are dropped uncounted. Every other rebuilt transport counts them. Feed the row, with a test that reads it by value. Separate from xdp-stop-abandoned-buffers, which is the send side."
-   :date "2026-11-13" :origin "Review before v1.2.0")
 
   (item "rio-lane-trace-harness-state" :group "review-v1-2" :area "proofs"
    :title "The rio-lane trace checks the harness's own slot table, not the transport's"
@@ -634,10 +630,6 @@
    :text "Since 2026-11-13 the gso drain counts the kernel's drops at a full queue socket (SO_RXQ_OVFL) in GSO_RECEIVE_DROPPED_OVERFLOW, so that row no longer aliases RECEIVE_DROPPED_FULL exactly (standard/TRANSPORT.md says so). io_uring keeps the same drops in its own URING_RECEIVE_DROPPED_SOCKET. A GSO_RECEIVE_DROPPED_SOCKET row would restore the alias and match io_uring; counter rows are ABI, so it waits for a release that may append rows."
    :date "2026-11-13" :origin "gso flood drops counted by no counter (W2-121); the existing row was chosen for the point release")
 
-  (item "xdp-receive-dropped-stopped" :group "after-v1-1-landing" :area "sdk"
-   :title "The xdp server counts no RECEIVE_DROPPED_STOPPED"
-   :text "The xdp operations table has no receive_drop_totals (sdk/rocketnet_driver_builtin.cpp, the NULL after xdp_begin_shutdown), so datagrams the xdp worker staged that main never took when the server stops are counted by no row, where gso and io_uring count them in RECEIVE_DROPPED_STOPPED. Since 2026-11-13 the xdp server uses the receive handoff (sdk/rocketnet_receive_handoff.h), so the count is the gso one: the tail's unread rest, main's buffer past its cursor, committed or not, and, when the worker moved on, the worker's buffer (rocketnet_server_gso_count_stopped), once the worker has exited. An expected-class counter, so it waits past the critical-and-high fix round."
-   :date "2026-11-13" :origin "2026-11-13 review round; low severity, moved off the fix round")
 
   (item "xdp-receive-lock-busy-row" :group "after-v1-1-landing" :area "sdk"
    :title "A counter for xdp receive calls that found the receive lock held"

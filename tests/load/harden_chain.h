@@ -96,8 +96,8 @@ static inline int64_t harden_refused_before_received( int64_t worker_refused, in
 template <typename Get> static inline int64_t harden_refused_from_terms( const Get & get )
 {
     int64_t outside_size_drops = get( "server.c2s_transport_URING_RECEIVE_DROPPED_SIZE" ) + get( "server.c2s_transport_IOCP_RECEIVE_TOO_SHORT" ) + get( "server.c2s_transport_IOCP_RECEIVE_TOO_LARGE" ) + get( "server.c2s_transport_RIO_RECEIVE_TOO_SHORT" ) + get( "server.c2s_transport_RIO_RECEIVE_TOO_LARGE" );
-    // xdp has no receive workers' totals (no receive_drop_totals in its
-    // driver table): its kernel program's drops and the frames it dropped
+    // xdp's receive workers refuse nothing before main (its receive_drop_totals
+    // holds only what a stop left behind): its kernel program's drops and the frames it dropped
     // before reading a datagram are counted by its own rows, outside
     // PACKETS_RECEIVED, so they are named here
     static const char * const xdp_drops[] = {

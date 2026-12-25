@@ -31,6 +31,7 @@ void rocketnet_xdp_receive_ring_finish( uint32_t num_packets, uint32_t num_consu
 #include "rocketnet_wire.h"
 #include "rocketnet_xdp_frame.h"
 #include "rocketnet_driver.h"
+#include "rocketnet_receive_prefilter.h"
 #include "rocketnet_hash.h"
 
 #include <ifaddrs.h>
@@ -496,6 +497,11 @@ struct rocketnet_server_socket_t
 
     int num_queues;
     int receive_start_queue; // the next receive_packets call starts at this queue
+
+    // main's: what the workers received that main never took
+    // (rocketnet_server_socket_count_stopped), counted once every worker has exited
+    bool stop_counted;
+    uint64_t receive_dropped_stopped;
     rocketnet_server_xdp_socket_t * socket;
 
     rocketnet_server_socket_process_packets_t process_packets;
@@ -3449,6 +3455,52 @@ void rocketnet_server_socket_stop( rocketnet_server_socket_t * server_socket )
     }
 }
 
+// Main, once, when stopped first finds every worker exited (its acquire), so
+// main owns every buffer and ring: what the workers received that main never
+// returned is counted RECEIVE_DROP_STOPPED. That is the unread tail, main's
+// buffer past its cursor, committed or not, the worker's own buffer when it had
+// moved on, and the frames still on the RX ring, those of the snapshot this call
+// takes. Main takes nothing after stop (rocketnet_server_socket_receive_packets),
+// so nothing is counted twice. The gso server's count is the same
+// (proofs/tla/RNGsoHandoff.tla StopCount).
+static void rocketnet_server_socket_count_stopped( rocketnet_server_socket_t * server_socket )
+{
+    for ( int i = 0; server_socket->socket && i < server_socket->num_queues; ++i )
+    {
+        rocketnet_server_xdp_socket_t * socket = &server_socket->socket[i];
+        struct rocketnet_receive_handoff_t * handoff = &socket->receive_handoff;
+
+        server_socket->receive_dropped_stopped += handoff->tail_end - handoff->tail_cursor;
+
+        const uint32_t held = socket->receive_buffer[handoff->main].num_packets;
+        if ( handoff->main_cursor < held )
+        {
+            server_socket->receive_dropped_stopped += held - handoff->main_cursor;
+        }
+
+        if ( handoff->worker != handoff->main )
+        {
+            server_socket->receive_dropped_stopped += socket->receive_buffer[handoff->worker].num_packets;
+        }
+
+        // a create that failed has queues without a ring
+        if ( socket->xsk )
+        {
+            server_socket->receive_dropped_stopped += (uint32_t) ( __atomic_load_n( socket->receive_queue.producer, __ATOMIC_ACQUIRE ) - *socket->receive_queue.consumer );
+        }
+    }
+}
+
+// the driver's receive_drop_totals. Main thread. The frames dropped before a
+// datagram was read from them are XDP_RECEIVE_FRAME_DROPPED, not here
+void rocketnet_server_socket_receive_drop_totals( rocketnet_server_socket_t * server_socket, uint64_t * values )
+{
+    rocketnet_assert( server_socket );
+    rocketnet_assert( values );
+    memset( values, 0, ROCKETNET_RECEIVE_NUM_DROPS * sizeof( uint64_t ) );
+    values[ROCKETNET_RECEIVE_DROP_STOPPED] = server_socket->receive_dropped_stopped;
+}
+
 bool rocketnet_server_socket_stopped( rocketnet_server_socket_t * server_socket )
 {
     if ( !server_socket || server_socket->state == ROCKETNET_SERVER_SOCKET_RUNNING )
@@ -3464,6 +3516,11 @@ bool rocketnet_server_socket_stopped( rocketnet_server_socket_t * server_socket 
         }
     }
     server_socket->state = ROCKETNET_SERVER_SOCKET_STOPPED;
+    if ( !server_socket->stop_counted )
+    {
+        server_socket->stop_counted = true;
+        rocketnet_server_socket_count_stopped( server_socket );
+    }
 
     return true;
 }
@@ -4460,6 +4517,73 @@ bool rocketnet_server_socket_test_receive_delivery()
     struct rocketnet_server_socket_test_receive_t * fixture = NULL;
     struct rocketnet_receive_delivery_rig_t rig = { reinterpret_cast<void *>( &fixture ), rocketnet_server_socket_test_delivery_pass, rocketnet_server_socket_test_delivery_call };
     const bool valid = rocketnet_receive_delivery_check_all( &rig, "xdp server", rocketnet_server_socket_test_delivery_reset );
+    rocketnet_server_socket_test_receive_close( fixture );
+    return valid;
+}
+
+// Datagrams the worker received that main never took are counted once, as
+// RECEIVE_DROP_STOPPED, when stopped first finds the worker exited: the unread
+// tail, main's buffer past its cursor, the worker's own and the RX ring's.
+// totals is the driver's receive_drop_totals, as the server reads it.
+bool rocketnet_server_socket_test_stop_counts( const rocketnet_server_transport_io_operations_t * xdp )
+{
+    struct rocketnet_server_socket_test_receive_t * fixture = rocketnet_server_socket_test_receive_open();
+    if ( !fixture )
+    {
+        return false;
+    }
+    rocketnet_server_socket_t * server = fixture->server;
+    rocketnet_server_xdp_socket_t * socket = fixture->socket;
+    server->state = ROCKETNET_SERVER_SOCKET_RUNNING;
+    int stand_in = 0;
+    socket->xdp_thread = (rocketnet_platform_thread_t *) &stand_in;     // stopped waits for the worker, and nothing here joins it
+    socket->xsk = (struct xsk_socket *) &stand_in;                      // the queue has a ring
+
+    // the ring's indexes wrap; three frames are left on it
+
+    uint32_t producer = 1;
+    uint32_t consumer = UINT32_MAX - 1;
+    socket->receive_queue.producer = &producer;
+    socket->receive_queue.consumer = &consumer;
+
+    uint64_t totals[ROCKETNET_RECEIVE_NUM_DROPS];
+    uint32_t first = 0;
+
+    // main sees three and takes one: a tail of two. Two more are committed, and
+    // the worker moves on; four are staged in its next buffer, not committed
+
+    bool valid = xdp->receive_drop_totals != NULL;
+    valid = valid && rocketnet_server_socket_test_receive_bank( fixture, 0, 3 ) && rocketnet_server_socket_test_receive_end_pass( fixture );
+    valid = valid && rocketnet_server_socket_test_receive_call( fixture, 1, false, &first ) == 1 && first == 0;
+    valid = valid && rocketnet_server_socket_test_receive_bank( fixture, 3, 2 ) && rocketnet_server_socket_test_receive_end_pass( fixture );
+    valid = valid && rocketnet_server_socket_test_receive_bank( fixture, 5, 4 );
+
+    // nothing is counted while the worker runs, and main takes nothing after stop
+
+    rocketnet_server_socket_stop( server );
+    valid = valid && rocketnet_server_socket_test_receive_call( fixture, 16, false, &first ) == 0;
+    valid = valid && !rocketnet_server_socket_stopped( server );
+    if ( valid )
+    {
+        xdp->receive_drop_totals( server, totals );
+        valid = totals[ROCKETNET_RECEIVE_DROP_STOPPED] == 0;
+    }
+
+    // the worker exits: 2 + 2 + 4 staged and 3 on the ring, once
+
+    socket->stopped.store( true, std::memory_order_release );
+    for ( int i = 0; valid && i < 2; i++ )
+    {
+        valid = rocketnet_server_socket_stopped( server ) && rocketnet_server_socket_test_receive_call( fixture, 16, false, &first ) == 0;
+        xdp->receive_drop_totals( server, totals );
+        for ( int drop = 0; drop < ROCKETNET_RECEIVE_NUM_DROPS; drop++ )
+        {
+            valid = valid && totals[drop] == ( drop == ROCKETNET_RECEIVE_DROP_STOPPED ? 11u : 0u );
+        }
+    }
+
+    socket->xdp_thread = NULL;
+    socket->xsk = NULL;
     rocketnet_server_socket_test_receive_close( fixture );
     return valid;
 }
@@ -5930,6 +6054,14 @@ void rocketnet_server_socket_receive_packets( rocketnet_server_socket_t * server
     rocketnet_assert( server_socket );
 
     server_socket->process_packets.num_packets = 0;
+
+    // after stop main takes nothing: what is left is counted once the workers
+    // have exited (rocketnet_server_socket_count_stopped)
+
+    if ( server_socket->state == ROCKETNET_SERVER_SOCKET_STOPPING || server_socket->stop_counted )
+    {
+        return;
+    }
 
     // proofs/tla/RNXdpGatewayRefresh.tla Join, Refresh, Resolve and WriteLow:
     // the fills are joined before receive (rocketnet_driver.h), so the

@@ -8,6 +8,7 @@
 
 #include "../sdk/rocketnet_internal.h"
 #include "../sdk/rocketnet_server_socket.h"
+#include "../sdk/rocketnet_driver.h"
 
 // The xdp server's receive delivery (sdk/rocketnet_receive_delivery_check.h,
 // proofs/tla/RNReceiveHandoff.tla DeliveredByNextCall): every receive call
@@ -43,5 +44,16 @@ static void test_receive_budget_exact_xdp()
 }
 
 REGISTER_UNIT_TEST( test_receive_budget_exact_xdp );
+
+// what the worker received that main never took is counted once, at the stop,
+// through the xdp table's receive_drop_totals: the feed of RECEIVE_DROPPED_STOPPED
+static void test_stop_counts_xdp()
+{
+    const rocketnet_transport_definition_t * xdp = rocketnet_transport_definition( ROCKETNET_TRANSPORT_XDP );
+    rocketnet_unit_check( xdp && xdp->backend && xdp->backend->server );
+    rocketnet_unit_check( rocketnet_server_socket_test_stop_counts( xdp->backend->server ) );
+}
+
+REGISTER_UNIT_TEST( test_stop_counts_xdp );
 
 #endif // #if defined( __linux__ ) && ROCKETNET_XDP && ROCKETNET_DEV
