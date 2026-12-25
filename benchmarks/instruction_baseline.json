@@ -3,19 +3,19 @@
   "compiler_id": "GNU-15.2.0",
   "valgrind_version": "valgrind-3.26.0",
   "build_type": "Release",
-  "commit": "697433d438386d3090dbd06449fab7e60ad2dc9d",
-  "reason": "server_tick 90429054 -> about 70.1M: 4f97ad1a4 (Received ACK stats: constant work per in-order receive) made a receive merge into one summary instead of rebuilding a 32-slot block, found by bisecting main between 38ef0b902 (90.4M) and 3e910760f (69.9M) on the pinned toolchain. client_frame 777592 -> about 757k: the same commit measures 777528 on the retired hetzner2-rocketnet runners and 756280 on the fleet image, so this is the measuring environment, not code. The old pin recorded 182347fc, a pull request merge ref that never landed; this pin records a branch commit. Measured on hetzner2 (fleet image) with the pinned toolchain; it agrees with CI run 43253911468 on hetzner1-2 at e6855c875.",
+  "commit": "8898187bae2c64707d2226a21e27a8eeba3a9dd8",
+  "reason": "server_tick 70.1M -> 71.8M, +2.35%: v1.7.2 had reached 71.3M, +1.65%, inside the threshold; v1.8.0 adds 0.5M, 0.69%, which is 120 instructions a packet received and sent. On receive the check of a packet's shape has two callers and is no longer inlined, and the function that takes a packet asks whether the pass over the clients has done its part. On send a thread finds its share of the packet numbers by its id, in place of four counters that every thread wrote. client_frame 757176 -> 754496, -0.35%. Compared by function with cachegrind, v1.7.2 against v1.8.0, on the pinned toolchain.",
   "threshold_pct": 2.0,
   "regions": {
     "client_frame": {
-      "ir": 757176,
+      "ir": 754496,
       "units": 64,
-      "per_unit": 11830.88
+      "per_unit": 11789.0
     },
     "server_tick": {
-      "ir": 70141144,
+      "ir": 71791920,
       "units": 64,
-      "per_unit": 1095955.38
+      "per_unit": 1121748.75
     }
   }
 }
