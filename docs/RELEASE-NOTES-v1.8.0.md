@@ -89,4 +89,6 @@ microseconds an update, with little else running on the machine.
 
 The two versions differ on 8 and 14 threads because v1.8.0 has
 `rocketnet_server_set_parallel_for` set; v1.7.2 uses the split update there.
-These are figures of that processor. Not measured on arm64.
+With one thread and nothing turned on, a server update takes 0.7% more
+instructions than in v1.7.2, 120 for a packet received and sent. The times above
+are figures of that processor. Not measured on arm64.
