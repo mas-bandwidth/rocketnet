@@ -1,0 +1,91 @@
+diff --git a/lib/includes/ngtcp2/ngtcp2.h b/lib/includes/ngtcp2/ngtcp2.h
+index 9bc9a7b..d602c19 100644
+--- a/lib/includes/ngtcp2/ngtcp2.h
++++ b/lib/includes/ngtcp2/ngtcp2.h
+@@ -1754,9 +1754,24 @@ typedef enum ngtcp2_cc_algo {
+   /**
+    * :enum:`NGTCP2_CC_ALGO_BBR` represents BBR v2.
+    */
+-  NGTCP2_CC_ALGO_BBR = 0x02
++  NGTCP2_CC_ALGO_BBR = 0x02,
++  /**
++   * :enum:`NGTCP2_CC_ALGO_FIXED` keeps a window of
++   * :macro:`NGTCP2_CC_FIXED_WINDOW` bytes whatever is lost, for an
++   * application that sets its own rate.
++   */
++  NGTCP2_CC_ALGO_FIXED = 0x03
+ } ngtcp2_cc_algo;
+ 
++/**
++ * @macro
++ *
++ * :macro:`NGTCP2_CC_FIXED_WINDOW` is the congestion window of
++ * :enum:`ngtcp2_cc_algo.NGTCP2_CC_ALGO_FIXED`: it only bounds what is
++ * remembered of a peer that no longer answers.
++ */
++#define NGTCP2_CC_FIXED_WINDOW (4 * 1024 * 1024)
++
+ /**
+  * @functypedef
+  *
+diff --git a/lib/ngtcp2_cc.c b/lib/ngtcp2_cc.c
+index 2d3c65d..fbc7940 100644
+--- a/lib/ngtcp2_cc.c
++++ b/lib/ngtcp2_cc.c
+@@ -88,6 +88,26 @@ ngtcp2_cc_pkt *ngtcp2_cc_pkt_init(ngtcp2_cc_pkt *pkt, int64_t pkt_num,
+   return pkt;
+ }
+ 
++static void fixed_cc_reset(ngtcp2_cc *cc, ngtcp2_conn_stat *cstat,
++                           ngtcp2_tstamp ts) {
++  (void)cc;
++  (void)ts;
++
++  cstat->cwnd = NGTCP2_CC_FIXED_WINDOW;
++
++  init_pacing_rate(cstat);
++}
++
++void ngtcp2_cc_fixed_init(ngtcp2_cc *cc, ngtcp2_log *log,
++                          ngtcp2_conn_stat *cstat) {
++  *cc = (ngtcp2_cc){
++    .log = log,
++    .reset = fixed_cc_reset,
++  };
++
++  fixed_cc_reset(cc, cstat, 0);
++}
++
+ static void reno_cc_reset(ngtcp2_cc_reno *reno, ngtcp2_conn_stat *cstat) {
+   reno->pending_add = 0;
+ 
+diff --git a/lib/ngtcp2_cc.h b/lib/ngtcp2_cc.h
+index a19e90b..1d37a7d 100644
+--- a/lib/ngtcp2_cc.h
++++ b/lib/ngtcp2_cc.h
+@@ -268,6 +268,10 @@ typedef struct ngtcp2_cc_reno {
+   uint64_t pending_add;
+ } ngtcp2_cc_reno;
+ 
++/* ngtcp2_cc_fixed_init sets up a window that never changes. */
++void ngtcp2_cc_fixed_init(ngtcp2_cc *cc, ngtcp2_log *log,
++                          ngtcp2_conn_stat *cstat);
++
+ void ngtcp2_cc_reno_init(ngtcp2_cc_reno *reno, ngtcp2_log *log,
+                          ngtcp2_conn_stat *cstat);
+ 
+diff --git a/lib/ngtcp2_conn.c b/lib/ngtcp2_conn.c
+index 12cca44..2e597e8 100644
+--- a/lib/ngtcp2_conn.c
++++ b/lib/ngtcp2_conn.c
+@@ -1447,6 +1447,10 @@ static int conn_new(ngtcp2_conn **pconn, const ngtcp2_cid *dcid,
+     ngtcp2_cc_bbr_init(&(*pconn)->bbr, &(*pconn)->log, &(*pconn)->cstat,
+                        &(*pconn)->rst, settings->initial_ts, &(*pconn)->pcg);
+ 
++    break;
++  case NGTCP2_CC_ALGO_FIXED:
++    ngtcp2_cc_fixed_init(&(*pconn)->cc, &(*pconn)->log, &(*pconn)->cstat);
++
+     break;
+   default:
+     ngtcp2_unreachable();

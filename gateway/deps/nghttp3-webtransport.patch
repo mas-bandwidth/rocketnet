@@ -1,0 +1,19 @@
+diff --git a/lib/nghttp3_stream.c b/lib/nghttp3_stream.c
+index 0929800..141a27d 100644
+--- a/lib/nghttp3_stream.c
++++ b/lib/nghttp3_stream.c
+@@ -370,6 +370,14 @@ int nghttp3_stream_write_settings(nghttp3_stream *stream,
+     };
+ 
+     ++fr.niv;
++
++    /* WebTransport, as each browser asks for it: Chrome (draft 2 to 6),
++       the final name, and Safari (draft 14) */
++    if (local_settings->h3_datagram) {
++      ents[fr.niv++] = (nghttp3_settings_entry){.id = 0x2b603742, .value = 1};
++      ents[fr.niv++] = (nghttp3_settings_entry){.id = 0x2c7cf000, .value = 1};
++      ents[fr.niv++] = (nghttp3_settings_entry){.id = 0x14e9cd29, .value = 1};
++    }
+   }
+ 
+   len = nghttp3_frame_write_settings_len(&payloadlen, &fr);

@@ -1,0 +1,14 @@
+A client seen at a new address is on a new path, and what the old one carried says nothing about it. Without this the
+size found on the old path is used at once, and it is never made smaller: where the new path carries less, every large
+packet would be lost for as long as the connection lives. It begins at 1200 again, and the new path is measured.
+
+--- a/lib/ngtcp2_conn.c
++++ b/lib/ngtcp2_conn.c
+@@ -8950,6 +8950,7 @@
+       dcid.bytes_sent = 0;
+       dcid.bytes_recv = 0;
+       dcid.flags &= (uint8_t)~NGTCP2_DCID_FLAG_PATH_VALIDATED;
++      dcid.max_udp_payload_size = NGTCP2_MAX_UDP_PAYLOAD_SIZE;
+     }
+ 
+     ngtcp2_dcid_set_path(&dcid, path);

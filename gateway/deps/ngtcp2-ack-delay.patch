@@ -1,0 +1,16 @@
+An acknowledgement waits for as long as the transport parameters allow, not for an eighth of the round trip: it
+then travels in a train that leaves anyway.
+
+--- a/lib/ngtcp2_conn.c
++++ b/lib/ngtcp2_conn.c
+@@ -1853,9 +1853,7 @@
+  * ACK.
+  */
+ static ngtcp2_duration conn_compute_ack_delay(const ngtcp2_conn *conn) {
+-  return ngtcp2_min(
+-    conn->local.transport_params.max_ack_delay,
+-    ngtcp2_max(conn->cstat.smoothed_rtt / 8, NGTCP2_NANOSECONDS));
++  return conn->local.transport_params.max_ack_delay;
+ }
+ 
+ /*

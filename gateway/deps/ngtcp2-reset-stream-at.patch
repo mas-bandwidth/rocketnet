@@ -1,0 +1,85 @@
+Stream resets with partial delivery (draft-ietf-quic-reliable-stream-reset): announced, and taken as plain resets. The
+later drafts of WebTransport ask it of a server, and quic-go announces it. SAFARI 27 OPENS NO SESSION WITHOUT IT: it
+closes the connection before its CONNECT, 0 of 10 opened, and with it 10 of 10. Our page opens no stream, so nothing
+is lost by not delivering a part of one.
+
+--- a/lib/ngtcp2_pkt.c
++++ b/lib/ngtcp2_pkt.c
+@@ -501,6 +501,30 @@
+   case NGTCP2_FRAME_RESET_STREAM:
+     return ngtcp2_pkt_decode_reset_stream_frame(&dest->reset_stream, payload,
+                                                 payloadlen);
++  case NGTCP2_FRAME_RESET_STREAM_AT: {
++    /* RESET_STREAM and, after it, how much of the stream still counts.  No
++       stream but the session's own is read here, so that is nothing. */
++    uint64_t reliable_size;
++    ngtcp2_ssize nread = ngtcp2_pkt_decode_reset_stream_frame(
++      &dest->reset_stream, payload, payloadlen);
++
++    if (nread < 0) {
++      return nread;
++    }
++
++    if (payloadlen == (size_t)nread ||
++        payloadlen - (size_t)nread < ngtcp2_get_uvarintlen(payload + nread)) {
++      return NGTCP2_ERR_FRAME_ENCODING;
++    }
++
++    ngtcp2_get_uvarint(&reliable_size, payload + nread);
++
++    if (reliable_size > dest->reset_stream.final_size) {
++      return NGTCP2_ERR_FRAME_ENCODING;
++    }
++
++    return nread + (ngtcp2_ssize)ngtcp2_get_uvarintlen(payload + nread);
++  }
+   case NGTCP2_FRAME_CONNECTION_CLOSE:
+   case NGTCP2_FRAME_CONNECTION_CLOSE_APP:
+     return ngtcp2_pkt_decode_connection_close_frame(&dest->connection_close,
+--- a/lib/ngtcp2_pkt.h
++++ b/lib/ngtcp2_pkt.h
+@@ -158,6 +158,7 @@
+ #define NGTCP2_FRAME_ACK 0x02U
+ #define NGTCP2_FRAME_ACK_ECN 0x03U
+ #define NGTCP2_FRAME_RESET_STREAM 0x04U
++#define NGTCP2_FRAME_RESET_STREAM_AT 0x24U
+ #define NGTCP2_FRAME_STOP_SENDING 0x05U
+ #define NGTCP2_FRAME_CRYPTO 0x06U
+ #define NGTCP2_FRAME_NEW_TOKEN 0x07U
+--- a/lib/ngtcp2_transport_params.c
++++ b/lib/ngtcp2_transport_params.c
+@@ -233,6 +233,10 @@
+   if (params->grease_quic_bit) {
+     len += zero_paramlen(NGTCP2_TRANSPORT_PARAM_GREASE_QUIC_BIT);
+   }
++  if (params->max_datagram_frame_size) {
++    len += zero_paramlen(NGTCP2_TRANSPORT_PARAM_RESET_STREAM_AT);
++    len += zero_paramlen(NGTCP2_TRANSPORT_PARAM_RESET_STREAM_AT_LEGACY);
++  }
+   if (params->version_info_present) {
+     version_infolen =
+       sizeof(uint32_t) + params->version_info.available_versionslen;
+@@ -378,6 +382,11 @@
+     p = write_zero_param(p, NGTCP2_TRANSPORT_PARAM_GREASE_QUIC_BIT);
+   }
+ 
++  if (params->max_datagram_frame_size) {
++    p = write_zero_param(p, NGTCP2_TRANSPORT_PARAM_RESET_STREAM_AT);
++    p = write_zero_param(p, NGTCP2_TRANSPORT_PARAM_RESET_STREAM_AT_LEGACY);
++  }
++
+   if (params->version_info_present) {
+     p = ngtcp2_put_uvarint(p, NGTCP2_TRANSPORT_PARAM_VERSION_INFORMATION);
+     p = ngtcp2_put_uvarint(p, version_infolen);
+--- a/lib/ngtcp2_transport_params.h
++++ b/lib/ngtcp2_transport_params.h
+@@ -55,6 +55,9 @@
+ /* https://datatracker.ietf.org/doc/html/rfc9221 */
+ #define NGTCP2_TRANSPORT_PARAM_MAX_DATAGRAM_FRAME_SIZE 0x20U
+ #define NGTCP2_TRANSPORT_PARAM_GREASE_QUIC_BIT 0x2AB2U
++/* draft-ietf-quic-reliable-stream-reset: its number, and the one before */
++#define NGTCP2_TRANSPORT_PARAM_RESET_STREAM_AT 0x1DU
++#define NGTCP2_TRANSPORT_PARAM_RESET_STREAM_AT_LEGACY 0x17F7586D2CB571ULL
+ /* https://datatracker.ietf.org/doc/html/rfc9368 */
+ #define NGTCP2_TRANSPORT_PARAM_VERSION_INFORMATION 0x11U
+ 
