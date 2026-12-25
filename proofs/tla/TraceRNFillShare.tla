@@ -37,7 +37,7 @@ CONSTANT TraceLog
 \* the log as a definition of no arguments, which TLC evaluates once when
 \* it starts; every formula below reads Trace, never TraceLog. Read through
 \* the substituted constant, TLC rebuilds the whole log at each access, and a
-\* 3200-record trace takes 68 s instead of 3 s (bench-nyc-6, 2026-11-12)
+\* 3200-record trace takes 68 s instead of 3 s
 Trace == TraceLog
 
 \* checked once, when TLC starts
