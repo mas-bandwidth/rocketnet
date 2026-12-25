@@ -92,7 +92,7 @@ struct tla_token_t
     struct rocketnet_client_protocol_t client;
     struct rocketnet_counters_t counters;
     uint8_t token[ROCKETNET_CONNECT_TOKEN_BYTES];
-    uint8_t identifier[ROCKETNET_TOKEN_IDENTIFIER_BYTES];       // the server's name for it, once a request opened
+    uint8_t identifier[ROCKETNET_TOKEN_IDENTIFIER_BYTES];       // the server's name for it
     uint8_t answer[ROCKETNET_RECEIVE_CEILING];                  // the response to the last challenge
     int answer_bytes;
     uint64_t sequence;                                          // of the last session packet
@@ -116,20 +116,35 @@ static inline bool tla_token_create( tla_token_t * t, uint64_t client_id, const 
     private_fields.client_id = client_id;
     memcpy( private_fields.client_to_server_key, rocketnet_test_token_c2s_key, 32 );
     memcpy( private_fields.server_to_client_key, rocketnet_test_token_s2c_key, 32 );
-    return rocketnet_address_parse( &t->address, address ) &&
-           rocketnet_write_connect_token( &fields, &private_fields, rocketnet_test_server_key, t->token );
+    if ( !rocketnet_address_parse( &t->address, address ) || !rocketnet_write_connect_token( &fields, &private_fields, rocketnet_test_server_key, t->token ) )
+    {
+        return false;
+    }
+    rocketnet_connect_token_identifier( t->identifier, t->token );
+    return true;
 }
+
+// The mapping a token's request made: tokens may share an address, which then
+// has the mapping of a connection and one that waits beside it.
 
 static inline struct rocketnet_encryption_mapping_t * tla_token_mapping( const tla_server_t * s, const tla_token_t * t )
 {
-    const int index = rocketnet_encryption_map_find( s->server.encryption_map, &t->address );
-    return index < 0 ? NULL : rocketnet_encryption_map_entry( s->server.encryption_map, index );
+    struct rocketnet_encryption_map_t * map = s->server.encryption_map;
+    for ( int index = rocketnet_encryption_map_find( map, &t->address ); index >= 0; index = rocketnet_encryption_map_beside( map, index ) )
+    {
+        struct rocketnet_encryption_mapping_t * mapping = rocketnet_encryption_map_entry( map, index );
+        if ( memcmp( mapping->token_identifier, t->identifier, sizeof( t->identifier ) ) == 0 )
+        {
+            return mapping;
+        }
+    }
+    return NULL;
 }
 
 // The token's client asks to connect, twice as every client does: for a
-// cookie, then with it. The server's answer to the second, or
-// ROCKETNET_SERVER_PROCESS_SEND_COOKIE when it gave no cookie. After a
-// challenge the client's answer is in t->answer.
+// cookie, then with it. The server's answer to the second, or to the first
+// when that got no cookie. After a challenge the client's answer is in
+// t->answer.
 
 static inline int tla_token_request( tla_server_t * s, tla_token_t * t, rocketnet_time_t now )
 {
@@ -144,9 +159,10 @@ static inline int tla_token_request( tla_server_t * s, tla_token_t * t, rocketne
         return -1;
     }
     rocketnet_client_protocol_update( &t->client, now, packet, &bytes );
-    if ( tla_server_process( s, &t->address, packet, bytes, now ) != ROCKETNET_SERVER_PROCESS_SEND_COOKIE )
+    const int first = tla_server_process( s, &t->address, packet, bytes, now );
+    if ( first != ROCKETNET_SERVER_PROCESS_SEND_COOKIE )
     {
-        return ROCKETNET_SERVER_PROCESS_SEND_COOKIE;
+        return first;
     }
     rocketnet_client_protocol_process_packet( &t->client, s->response, s->response_bytes, now, payload, (int) sizeof( payload ), &payload_bytes );
     rocketnet_client_protocol_update( &t->client, now, packet, &bytes );
@@ -155,7 +171,6 @@ static inline int tla_token_request( tla_server_t * s, tla_token_t * t, rocketne
     {
         rocketnet_client_protocol_process_packet( &t->client, s->response, s->response_bytes, now, payload, (int) sizeof( payload ), &payload_bytes );
         rocketnet_client_protocol_update( &t->client, now, t->answer, &t->answer_bytes );
-        memcpy( t->identifier, tla_token_mapping( s, t )->token_identifier, sizeof( t->identifier ) );
         t->sequence = 0;
     }
     return outcome;

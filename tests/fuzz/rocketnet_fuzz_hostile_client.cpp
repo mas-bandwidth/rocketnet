@@ -29,7 +29,8 @@
 //     7       its last datagram again, byte for byte
 //     8       its last plaintext many times, each under a new sequence
 //     9       its next sequence is moved
-//     10      it connects again, with its first token's client id or a new one
+//     10      it connects again from the same address, with its first token's
+//             client id or a new one
 //     11      a block of any size, whole or with a fragment missing, either way
 //             round
 //     others  one tick: the honest client and the server both send
@@ -47,7 +48,8 @@
 // THE SEED GENERATOR: ROCKETNET_FUZZ_SEED_DIR=<dir> writes one script for each
 // op, with the pass and the split update and without. Each is replayed first.
 // It prints INCOMPLETE and exits 1 unless a hostile client's records and a
-// hostile client's block have reached the server's application.
+// hostile client's block have reached the server's application, and a hostile
+// client has taken over its own silent connection.
 
 #include "rocketnet.h"
 #include "rocketnet_ack.h"
@@ -127,6 +129,7 @@ static const uint8_t fz_packet_filter[ROCKETNET_PACKET_FILTER_BYTES] = ROCKETNET
 
 static uint64_t fz_hostile_records;
 static uint64_t fz_hostile_blocks;
+static uint64_t fz_takeovers;               // ticks that saw a connection end as timed out: an input is shorter than a timeout, so it gave way
 
 // -----------------------------------------------------------------------
 //  deterministic randombytes, from any thread
@@ -644,6 +647,10 @@ static void fz_tick( fz_world_t * w )
             fz_server_say( w, slot, 1, ROCKETNET_RELIABILITY_RELIABLE_ORDERED, 40 );
             fz_server_say( w, slot, 0, ROCKETNET_RELIABILITY_UNRELIABLE_WITH_ACK_RECEIPT, 1000 );
         }
+        else if ( rocketnet_server_disconnect_reason( w->server, slot ) == ROCKETNET_DISCONNECT_REASON_TIMED_OUT )
+        {
+            fz_takeovers++;
+        }
     }
     rocketnet_server_send_packets( w->server );
 }
@@ -972,6 +979,8 @@ static const fz_seed_t fz_seeds[] = {
     FZ_SEED( "again", "\x04\x00\x02\x00\x07\x07\x07\x0c\x08\x20\x0c" ),
     FZ_SEED( "sequence_moved", "\x09\x03\x00\x10\x04\x00\x02\x00\x07\x0c\x09\x06\x04\x00\x02\x00\x07\x0c" ),
     FZ_SEED( "comes_again", "\x1a\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x8a\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c" ),
+    FZ_SEED( "takes_over", "\x1a\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c"
+                           "\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x04\x00\x02\x00\x07\x0c\x0c" ),
     FZ_SEED( "block", "\x0b\x02\x00\x20\x00\x0c\x0c\x8b\x06\x00\x40\x00\x0c\x0c" ),
     FZ_SEED( "largest_block", "\x0b\x01\x00\x00\x0c\x0c\x0c\x0c" ),
     FZ_SEED( "block_with_a_gap", "\x0b\x08\x00\x40\x00\x03\x0c\x0b\x00\x00\x40\x00\x0c\x0c" ),
@@ -998,9 +1007,10 @@ static bool fz_generate( const char * dir )
             }
         }
     }
-    if ( fz_hostile_records == 0 || fz_hostile_blocks == 0 )
+    if ( fz_hostile_records == 0 || fz_hostile_blocks == 0 || fz_takeovers == 0 )
     {
-        fprintf( stderr, "seed generator: the application was given %d messages and %d blocks of a hostile client\n", (int) fz_hostile_records, (int) fz_hostile_blocks );
+        fprintf( stderr, "seed generator: the application was given %d messages and %d blocks of a hostile client, and %d ticks saw a connection give way\n", (int) fz_hostile_records,
+                 (int) fz_hostile_blocks, (int) fz_takeovers );
         complete = false;
     }
     printf( "seed generator: %s\n", complete ? "a hostile client's messages and blocks reach the application, and the honest client keeps playing" : "INCOMPLETE" );

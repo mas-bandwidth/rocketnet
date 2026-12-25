@@ -102,5 +102,7 @@ GaveWay == thrown # {}
 KeptFree == \E k \in DOMAIN kept : Holder(k) = {} /\ kept[k] > now
 \* a full server on which a client that is heard is asked for by another token of his
 FullAndAsked == Cardinality(live) = Slots /\ \E t \in DOMAIN asked : Holder(Id(t)) # {}
+\* a handshake that waits beside the connection of its address
+Beside == \E t \in DOMAIN asked : LiveAt(t) # {}
 
 =============================================================================

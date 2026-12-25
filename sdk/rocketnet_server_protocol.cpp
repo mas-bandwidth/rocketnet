@@ -391,8 +391,12 @@ static int rocketnet_server_process_opened_request( struct rocketnet_server_prot
                                                     rocketnet_time_t current_time,
                                                     int fail_denied_writer,
                                                     int replace_index,
+                                                    int beside_index,
                                                     uint8_t * response_packet,
                                                     int * response_bytes );
+
+static bool rocketnet_server_silent( const struct rocketnet_server_protocol_t * server, const struct rocketnet_encryption_mapping_control_t * control,
+                                     rocketnet_time_t current_time );
 
 static void rocketnet_server_release_mapping_claim( struct rocketnet_server_protocol_t * server,
                                                     int mapping_index );
@@ -461,20 +465,35 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
     // The half-open mapping's own token may be bound (a response denied for
     // want of a slot); it is replaced all the same.
 
+    // A connection that has been silent long enough for takeover is the exception: its client may be behind the
+    // request, back on the same port. The request goes down the check sequence, and gets a mapping of its own beside
+    // the connection's, which stays as it is (proofs/tla/RNTakeover.tla Request). The same rules hold for that second
+    // mapping as for any handshake in flight.
+
     int replace_index = -1;
+    int beside_index = -1;
 
     {
-        const int existing = known_mapping_index != ROCKETNET_SERVER_MAPPING_NOT_LOOKED_UP ? known_mapping_index
-                                                                                           : rocketnet_encryption_map_find( server->encryption_map, from );
+        int existing = known_mapping_index != ROCKETNET_SERVER_MAPPING_NOT_LOOKED_UP ? known_mapping_index
+                                                                                     : rocketnet_encryption_map_find( server->encryption_map, from );
+        if ( existing != -1 )
+        {
+            const struct rocketnet_encryption_mapping_control_t * control = rocketnet_encryption_map_control( server->encryption_map, existing );
+            if ( control->client_index != -1 )
+            {
+                if ( !rocketnet_server_silent( server, control, current_time ) )
+                {
+                    rocketnet_debug( "server ignored connection request. a client is already connected from this address" );
+                    counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_ALREADY_CONNECTED]++;
+                    return ROCKETNET_SERVER_PROCESS_IGNORED;
+                }
+                beside_index = existing;
+                existing = rocketnet_encryption_map_beside( server->encryption_map, existing );
+            }
+        }
         if ( existing != -1 )
         {
             struct rocketnet_encryption_mapping_t * mapping = rocketnet_encryption_map_entry( server->encryption_map, existing );
-            if ( mapping->control->client_index != -1 )
-            {
-                rocketnet_debug( "server ignored connection request. a client is already connected from this address" );
-                counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_ALREADY_CONNECTED]++;
-                return ROCKETNET_SERVER_PROCESS_IGNORED;
-            }
 
             // standard/TRANSPORT.md t12 rule 3: a mapping answers a request from its address with its stored
             // challenge when the request carries the mapping's salt or the mapping's token.
@@ -748,15 +767,16 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
     // bound to no address, its own included: a replay of a token that has
     // already connected never displaces a handshake in flight. The history
     // refuses a bound token from an address that holds no binding, and the
-    // zero address holds none.
+    // zero address holds none. The same goes for a request from the address
+    // of a silent connection: only a fresh token takes a place over.
 
-    if ( replace_index != -1 )
+    if ( replace_index != -1 || beside_index != -1 )
     {
         struct rocketnet_address_t unbound;
         memset( &unbound, 0, sizeof( unbound ) );
         if ( !rocketnet_used_token_history_check( server->used_token_history, token_identifier, &unbound, current_timestamp ) )
         {
-            rocketnet_debug( "server ignored connection request. a used connect token cannot replace a half-open mapping" );
+            rocketnet_debug( "server ignored connection request. a used connect token cannot replace what is at its address" );
             counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_TOKEN_ALREADY_USED]++;
             return ROCKETNET_SERVER_PROCESS_IGNORED;
         }
@@ -851,6 +871,11 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
                 rocketnet_debug( "server ignored connection request. no client slots available, refused this update" );
                 counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_NO_SLOTS]++;
             }
+            else if ( server->repeat_reasons[i] == ROCKETNET_SERVER_REPEAT_ADDRESS_CONNECTED )
+            {
+                rocketnet_debug( "server ignored connection request. another client is connected from this address, refused this update" );
+                counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_ALREADY_CONNECTED]++;
+            }
             else
             {
                 rocketnet_debug( "server ignored connection request. a client with this id is already connected, refused this update" );
@@ -920,7 +945,7 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
     int result = rocketnet_server_process_opened_request( server, from, connection_salt, client_ephemeral_public_key,
                                                           &private_data, token_identifier,
                                                           token_expire_timestamp, current_timestamp, timeout_seconds,
-                                                          current_time, fail_denied_writer, replace_index, response_packet, response_bytes );
+                                                          current_time, fail_denied_writer, replace_index, beside_index, response_packet, response_bytes );
 
     sodium_memzero( &private_data, sizeof( private_data ) );
 
@@ -944,15 +969,17 @@ static int rocketnet_server_protocol_process_connection_request_known( struct ro
 static struct rocketnet_encryption_mapping_t * rocketnet_server_connected_mapping( struct rocketnet_server_protocol_t * server,
                                                                                    int client_index );
 
+static bool rocketnet_server_silent( const struct rocketnet_server_protocol_t * server, const struct rocketnet_encryption_mapping_control_t * control,
+                                     rocketnet_time_t current_time )
+{
+    return server->takeover_silence > 0 && control->timeout_seconds > 0 && current_time - control->last_receive_time >= server->takeover_silence;
+}
+
 static int rocketnet_server_silent_holder( struct rocketnet_server_protocol_t * server, uint64_t client_id, rocketnet_time_t current_time )
 {
     const int client_index = server->takeover_silence > 0 ? rocketnet_client_slots_find( server->client_slots, client_id ) : -1;
     const struct rocketnet_encryption_mapping_t * mapping = client_index != -1 ? rocketnet_server_connected_mapping( server, client_index ) : NULL;
-    if ( !mapping || mapping->control->timeout_seconds <= 0 || current_time - mapping->control->last_receive_time < server->takeover_silence )
-    {
-        return -1;
-    }
-    return client_index;
+    return mapping && rocketnet_server_silent( server, mapping->control, current_time ) ? client_index : -1;
 }
 
 static void rocketnet_server_drop_kept_place( struct rocketnet_server_protocol_t * server, uint64_t client_id )
@@ -1008,6 +1035,7 @@ static int rocketnet_server_process_opened_request( struct rocketnet_server_prot
                                                     rocketnet_time_t current_time,
                                                     int fail_denied_writer,
                                                     int replace_index,
+                                                    int beside_index,
                                                     uint8_t * response_packet,
                                                     int * response_bytes )
 {
@@ -1019,13 +1047,24 @@ static int rocketnet_server_process_opened_request( struct rocketnet_server_prot
     struct rocketnet_address_t unbound;
     memset( &unbound, 0, sizeof( unbound ) );
     const bool fresh = rocketnet_used_token_history_check( server->used_token_history, token_identifier, &unbound, current_timestamp ) != 0;
-    const bool takes_over = fresh && rocketnet_server_silent_holder( server, private_data->client_id, current_time ) != -1;
+    const int old_index = fresh ? rocketnet_server_silent_holder( server, private_data->client_id, current_time ) : -1;
+    const bool takes_over = old_index != -1;
 
     if ( !takes_over && rocketnet_client_slots_find( server->client_slots, private_data->client_id ) != -1 )
     {
         rocketnet_server_record_repeat( server, token_identifier, ROCKETNET_SERVER_REPEAT_CLIENT_ID_CONNECTED );
         rocketnet_debug( "server ignored connection request. a client with this id is already connected" );
         counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_CLIENT_ID_ALREADY_CONNECTED]++;
+        return ROCKETNET_SERVER_PROCESS_IGNORED;
+    }
+
+    // the connection at this address is another client's: only its own client comes in beside it
+
+    if ( beside_index != -1 && rocketnet_encryption_map_control( server->encryption_map, beside_index )->client_index != old_index )
+    {
+        rocketnet_server_record_repeat( server, token_identifier, ROCKETNET_SERVER_REPEAT_ADDRESS_CONNECTED );
+        rocketnet_debug( "server ignored connection request. another client is connected from this address" );
+        counters[ROCKETNET_COUNTER_CONNECTION_REQUEST_ALREADY_CONNECTED]++;
         return ROCKETNET_SERVER_PROCESS_IGNORED;
     }
 
@@ -1134,10 +1173,12 @@ static int rocketnet_server_process_opened_request( struct rocketnet_server_prot
         }
 
 #if ROCKETNET_FIXED_POINT
-        int index = rocketnet_encryption_map_add( server->encryption_map, from, current_time + server->handshake_deadline_seconds );
+        const rocketnet_time_t deadline = current_time + server->handshake_deadline_seconds;
 #else // #if ROCKETNET_FIXED_POINT
-        int index = rocketnet_encryption_map_add( server->encryption_map, from, current_time + (double) server->handshake_deadline_seconds );
+        const rocketnet_time_t deadline = current_time + (double) server->handshake_deadline_seconds;
 #endif // #if ROCKETNET_FIXED_POINT
+        const int index = beside_index != -1 ? rocketnet_encryption_map_add_beside( server->encryption_map, beside_index, deadline )
+                                             : rocketnet_encryption_map_add( server->encryption_map, from, deadline );
         if ( index == -1 )
         {
             sodium_memzero( &keys, sizeof( keys ) );
@@ -1776,6 +1817,15 @@ static int rocketnet_server_process_sealed_packet( struct rocketnet_server_proto
         rocketnet_spam( "server ignored sealed packet. no mapping for this address" );
         counters[type_counters->no_mapping]++;
         return ROCKETNET_SERVER_PROCESS_IGNORED;
+    }
+
+    // a response answers the handshake in flight: the one beside the connection it is to replace, where there is one
+    // (proofs/tla/RNTakeover.tla Respond). Every other packet is the connection's
+
+    if ( packet_type == ROCKETNET_CONNECTION_RESPONSE_PACKET )
+    {
+        const int beside = rocketnet_encryption_map_beside( server->encryption_map, mapping_index );
+        mapping_index = beside != -1 ? beside : mapping_index;
     }
 
     struct rocketnet_encryption_mapping_t * mapping = rocketnet_encryption_map_entry( server->encryption_map, mapping_index );

@@ -365,7 +365,7 @@ LAYERS = {
     "takeover": {
         "modules": ["RNTakeover.tla", "TraceRNTakeover.tla"],
         "untraced": {},
-        "reach": ["GaveWay", "KeptFree", "FullAndAsked"],
+        "reach": ["GaveWay", "KeptFree", "FullAndAsked", "Beside"],
         "steps": 300,
     },
     "client-pass": {

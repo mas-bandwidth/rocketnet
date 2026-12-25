@@ -394,6 +394,35 @@ int rocketnet_encryption_map_full( const struct rocketnet_encryption_map_t * map
     return map->num_free == 0 || map->next_generation == 0;
 }
 
+// a free slot taken for a mapping of address; the caller has checked that the table is not full
+static int rocketnet_encryption_map_take_slot( struct rocketnet_encryption_map_t * map, const struct rocketnet_address_t * address, rocketnet_time_t handshake_deadline )
+{
+    const int index = (int) map->free_indices[--map->num_free];
+    rocketnet_assert( index >= 0 && index < map->capacity );
+
+    const uint64_t generation = map->next_generation;
+    map->next_generation = map->next_generation == UINT64_MAX ? 0 : map->next_generation + 1;
+
+    map->address[index] = *address;
+    map->generation[index] = generation;
+
+    struct rocketnet_encryption_mapping_t * mapping = &map->mapping[index];
+    memset( mapping, 0, sizeof( struct rocketnet_encryption_mapping_t ) );
+    mapping->control = &map->control[index];
+    memset( mapping->control, 0, sizeof( *mapping->control ) );
+    mapping->control->client_index = -1;
+    mapping->control->handshake_deadline = handshake_deadline;
+    mapping->beside = -1;
+    mapping->send_sequence_handshake = 1;
+#if ROCKETNET_DEV
+    mapping->send_sequence_session = rocketnet_dev_session_sequence_start();    // 1 unless the DEV seam moves it
+#else // #if ROCKETNET_DEV
+    mapping->send_sequence_session = 1;
+#endif // #if ROCKETNET_DEV
+
+    return index;
+}
+
 // proofs/tla/RNOpenAddress.tla Insert: linear probe from the home cell to the first
 // empty one, wrapping at the end of the index
 // proofs/tla/RNFreeStackLayout.tla TakeMap: the pop of free_indices[--num_free] and the generation that steps to the exhausted 0
@@ -420,31 +449,37 @@ int rocketnet_encryption_map_add( struct rocketnet_encryption_map_t * map,
         return -1;
     }
 
-    const int index = (int) map->free_indices[--map->num_free];
-    rocketnet_assert( index >= 0 && index < map->capacity );
-
-    const uint64_t generation = map->next_generation;
-    map->next_generation = map->next_generation == UINT64_MAX ? 0 : map->next_generation + 1;
-
-    map->address[index] = *address;
-    map->generation[index] = generation;
-
-    struct rocketnet_encryption_mapping_t * mapping = &map->mapping[index];
-    memset( mapping, 0, sizeof( struct rocketnet_encryption_mapping_t ) );
-    mapping->control = &map->control[index];
-    memset( mapping->control, 0, sizeof( *mapping->control ) );
-    mapping->control->client_index = -1;
-    mapping->control->handshake_deadline = handshake_deadline;
-    mapping->send_sequence_handshake = 1;
-#if ROCKETNET_DEV
-    mapping->send_sequence_session = rocketnet_dev_session_sequence_start();    // 1 unless the DEV seam moves it
-#else // #if ROCKETNET_DEV
-    mapping->send_sequence_session = 1;
-#endif // #if ROCKETNET_DEV
-
+    const int index = rocketnet_encryption_map_take_slot( map, address, handshake_deadline );
     map->index[index_position] = (uint32_t) index;
 
     return index;
+}
+
+int rocketnet_encryption_map_add_beside( struct rocketnet_encryption_map_t * map, int index, rocketnet_time_t handshake_deadline )
+{
+    rocketnet_assert( map );
+    rocketnet_assert( index >= 0 && index < map->capacity );
+    rocketnet_assert( map->address[index].type != ROCKETNET_ADDRESS_NONE );
+    rocketnet_assert( map->mapping[index].beside == -1 );
+
+    if ( rocketnet_encryption_map_full( map ) || map->mapping[index].beside != -1 )
+    {
+        return -1;
+    }
+
+    const struct rocketnet_address_t address = map->address[index];
+    const int second = rocketnet_encryption_map_take_slot( map, &address, handshake_deadline );
+    map->mapping[index].beside = second;
+
+    return second;
+}
+
+int rocketnet_encryption_map_beside( const struct rocketnet_encryption_map_t * map, int index )
+{
+    rocketnet_assert( map );
+    rocketnet_assert( index >= 0 && index < map->capacity );
+    rocketnet_assert( map->address[index].type != ROCKETNET_ADDRESS_NONE );
+    return map->mapping[index].beside;
 }
 
 struct rocketnet_encryption_mapping_t * rocketnet_encryption_map_entry( struct rocketnet_encryption_map_t * map, int index )
@@ -513,13 +548,32 @@ static bool rocketnet_encryption_map_remove_generation( struct rocketnet_encrypt
 
     const uint64_t hash = rocketnet_encryption_map_hash( map, &map->address[index] );
     int index_position = -1;
-    if ( rocketnet_encryption_map_lookup( map, &map->address[index], hash, &index_position ) != index ||
-         index_position < 0 )
+    const int found = rocketnet_encryption_map_lookup( map, &map->address[index], hash, &index_position );
+    if ( found < 0 || index_position < 0 )
     {
         return false;
     }
 
-    rocketnet_encryption_map_erase_index( map, index_position );
+    // of two mappings at one address the index names the first: when that one
+    // leaves, its cell names the second; the second leaves without the index
+
+    const int second = map->mapping[found].beside;
+    if ( found == index && second != -1 )
+    {
+        map->index[index_position] = (uint32_t) second;
+    }
+    else if ( found == index )
+    {
+        rocketnet_encryption_map_erase_index( map, index_position );
+    }
+    else if ( second == index )
+    {
+        map->mapping[found].beside = -1;
+    }
+    else
+    {
+        return false;
+    }
 
     // the secrets are wiped; the rest of the entry is unreachable once it is
     // not live, and the next add writes it whole

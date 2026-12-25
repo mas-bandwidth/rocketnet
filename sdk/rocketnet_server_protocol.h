@@ -95,12 +95,13 @@ static inline int rocketnet_server_cookie_reply_source_words( int max_clients )
 
 // the repeat rung's table: one entry for each verify of one update at the
 // largest handshake work budget (ROCKETNET_SERVER_MAX_HANDSHAKES_PER_UPDATE,
-// checked equal in sdk/rocketnet_server_protocol.cpp), and the two reasons
-// an entry records
+// checked equal in sdk/rocketnet_server_protocol.cpp), and the reasons an
+// entry records
 
 #define ROCKETNET_SERVER_REPEAT_TOKENS_MAX              1024
 #define ROCKETNET_SERVER_REPEAT_CLIENT_ID_CONNECTED     0
 #define ROCKETNET_SERVER_REPEAT_NO_SLOTS                1
+#define ROCKETNET_SERVER_REPEAT_ADDRESS_CONNECTED       2
 #define ROCKETNET_SERVER_KEPT_PLACES_MAX                1024
 
 struct rocketnet_server_protocol_t
@@ -176,6 +177,7 @@ struct rocketnet_server_protocol_t
     // while its last connection still holds a slot gets that place once the old connection has been silent for
     // takeover_silence, 0 for never. Its response, which proves the token's keys, makes the old connection time out
     // in this update's sweep and keeps the place for its client id: nobody else is let in to it before kept_until.
+    // From the old connection's own address its mapping waits beside the old one (rocketnet_encryption_map_add_beside).
     // Past the last entry a returning client competes for the place like anybody
     rocketnet_time_t takeover_silence;
     uint64_t kept_client_ids[ROCKETNET_SERVER_KEPT_PLACES_MAX];

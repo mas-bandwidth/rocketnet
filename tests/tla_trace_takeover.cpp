@@ -22,7 +22,10 @@
 //   sweep    rocketnet_server_protocol_update, and then a second passes: Sweep
 //
 // A token is <<client, number>>. The tokens of a client come into use one
-// after the other, and earlier ones are tried again.
+// after the other, and earlier ones are tried again. Four in a row are used
+// from one address, and the third client's addresses are the first one's: a
+// client comes back from its old connection's address, or from another, and
+// finds a stranger at its address.
 //
 // Read from the server: asked and live from each token's mapping (its
 // handshake deadline, token_was_fresh and slot), heard from its
@@ -50,6 +53,7 @@
 
 #define TK_CLIENTS 3
 #define TK_TOKENS 16
+#define TK_TOKENS_AN_ADDRESS 4      // RNTakeover.tla At, "walk"
 #define TK_SLOTS 2
 #define TK_SILENCE 1
 #define TK_DEADLINE 2
@@ -171,7 +175,7 @@ static int trace_takeover( uint64_t seed, int steps, const char * out )
         for ( int k = 0; k < TK_TOKENS; k++ )
         {
             char address[64];
-            snprintf( address, sizeof( address ), "198.51.100.%d:%d", 60 + c, 1000 + k );
+            snprintf( address, sizeof( address ), "198.51.100.%d:%d", 60 + c % 2, 1000 + k / TK_TOKENS_AN_ADDRESS );
             ok = ok && tla_token_create( &w->tokens[c][k], tk_client_id( c ), address, TK_TIMEOUT );
         }
     }
@@ -199,10 +203,6 @@ static int trace_takeover( uint64_t seed, int steps, const char * out )
         if ( choice < 3 && !mapping )
         {
             const int outcome = tla_token_request( &w->server, t, tk_time( w->now ) );
-            if ( outcome == ROCKETNET_SERVER_PROCESS_SEND_COOKIE )
-            {
-                continue;       // an address has one cookie an update: not a step
-            }
             op = "request";
             act = outcome == ROCKETNET_SERVER_PROCESS_SEND_CHALLENGE ? "Request" : "Refuse";
             ok = outcome == ROCKETNET_SERVER_PROCESS_SEND_CHALLENGE || outcome == ROCKETNET_SERVER_PROCESS_SEND_DENIED || outcome == ROCKETNET_SERVER_PROCESS_IGNORED;
@@ -291,7 +291,8 @@ static int trace_takeover( uint64_t seed, int steps, const char * out )
     char constants[512];
     snprintf( constants, sizeof( constants ),
               "    Clients = {1, 2, 3}\n    TokensEach = %d\n    Slots = %d\n    Silence = %d\n    Deadline = %d\n    Timeout = %d\n    MaxTime = %d\n"
-              "    WaitForSilence = TRUE\n    OnlyResponses = TRUE\n    FreshOnly = TRUE\n    KeepsPlace = TRUE\n    CountsFreed = TRUE\n",
+              "    WaitForSilence = TRUE\n    OnlyResponses = TRUE\n    FreshOnly = TRUE\n    KeepsPlace = TRUE\n    CountsFreed = TRUE\n"
+              "    WaitsBeside = TRUE\n    OwnAddress = TRUE\n    Addresses = \"walk\"\n",
               TK_TOKENS, TK_SLOTS, TK_SILENCE, TK_DEADLINE, TK_TIMEOUT, steps );
     report.print();
     return tla_write_trace( out, "MCTraceTakeover", seed, "TraceRNTakeover", "", constants, records ) ? 0 : 1;

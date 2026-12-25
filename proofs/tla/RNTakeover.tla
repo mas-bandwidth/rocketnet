@@ -15,6 +15,14 @@
 (* that id until the handshake would have ended. Refuse is a request that  *)
 (* gets no challenge.                                                      *)
 (*                                                                         *)
+(* At is the address a token is used from. The server finds what it has of *)
+(* an address by the address, so a client that comes back from the address *)
+(* of its old connection is a second handshake there: its record waits     *)
+(* beside the connection's, which stays as it was until the response.      *)
+(* Only the connection's own client may wait beside it. Without a          *)
+(* connection, a request with a fresh token replaces the handshake that    *)
+(* was in flight from its address.                                         *)
+(*                                                                         *)
 (* README-RNTakeover.md.                                                   *)
 (*                                                                         *)
 (* Reversed witnesses, each a switch that must fail the invariant named:   *)
@@ -27,6 +35,10 @@
 (*   KeepsPlace = FALSE      NobodySlipsIn  (a stranger takes the place)   *)
 (*   CountsFreed = FALSE     OwnPlace       (a place kept for another, not *)
 (*                                           yet left, denies him his own) *)
+(*   WaitsBeside = FALSE     ProvenOnly     (a request takes the record of *)
+(*                                           the connection at its address)*)
+(*   OwnAddress = FALSE      OneForAddress  (a stranger waits beside a     *)
+(*                                           connection that is not his)   *)
 (***************************************************************************)
 EXTENDS Integers, FiniteSets
 
@@ -37,12 +49,18 @@ CONSTANTS Clients,          \* client ids
           Deadline,         \* handshake_deadline_seconds
           Timeout,          \* a connection's own
           MaxTime,
-          WaitForSilence, OnlyResponses, FreshOnly, KeepsPlace, CountsFreed
+          Addresses,        \* where the tokens are used from
+          WaitForSilence, OnlyResponses, FreshOnly, KeepsPlace, CountsFreed, WaitsBeside, OwnAddress
 
 ASSUME Silence <= Timeout
 
 Tokens == Clients \X (1 .. TokensEach)
 Id(t) == t[1]
+\* the address a token is used from. "walk" is the trace check's (tests/tla_trace_takeover.cpp), whose clients are numbers
+At(t) == CASE Addresses = "each" -> t
+           [] Addresses = "client" -> t[1]
+           [] Addresses = "one" -> 0
+           [] Addresses = "walk" -> <<t[1] % 2, (t[2] - 1) \div 4>>
 
 VARIABLES now,
           asked,            \* of each token with a mapping but no slot: when it gives up, and whether it was fresh
@@ -57,6 +75,9 @@ VARIABLES now,
 vars == <<now, asked, live, heard, kept, bound, promised, robbed, thrown>>
 
 Holder(c) == { t \in live : Id(t) = c }
+\* rocketnet_encryption_map_find, and rocketnet_encryption_map_beside
+LiveAt(t) == { x \in live : At(x) = At(t) }
+AskedAt(t) == { x \in DOMAIN asked : At(x) = At(t) }
 Without(f, d) == [ x \in DOMAIN f \ d |-> f[x] ]
 With(f, x, v) == [ y \in DOMAIN f \cup {x} |-> IF y = x THEN v ELSE f[y] ]
 \* rocketnet_server_silent_holder
@@ -77,15 +98,23 @@ GiveWay(t, old, response, fresh) ==
 
 CanRequest(t) ==
     LET old == Holder(Id(t))
-    IN IF old = {} THEN PlacesFor(Id(t)) > 0 ELSE (FreshOnly => t \notin bound) /\ Silent(old)
+    IN /\ IF old = {} THEN PlacesFor(Id(t)) > 0 ELSE (FreshOnly => t \notin bound) /\ Silent(old)
+       /\ IF OwnAddress THEN LiveAt(t) \subseteq old ELSE Silent(LiveAt(t))
+       /\ AskedAt(t) = {} \/ t \notin bound
 
 Request(t) ==
     /\ t \notin DOMAIN asked /\ t \notin live
     /\ CanRequest(t)
-    /\ asked' = With(asked, t, [until |-> now + Deadline, fresh |-> t \notin bound])
+    /\ asked' = With(Without(asked, AskedAt(t)), t, [until |-> now + Deadline, fresh |-> t \notin bound])
     /\ LET old == Holder(Id(t)) IN
-       IF ~OnlyResponses /\ old # {} THEN GiveWay(t, old, FALSE, TRUE) ELSE UNCHANGED <<heard, kept, promised, thrown>>
-    /\ UNCHANGED <<now, live, bound, robbed>>
+       IF ~WaitsBeside /\ LiveAt(t) # {}
+       THEN /\ live' = live \ LiveAt(t)
+            /\ heard' = Without(heard, LiveAt(t))
+            /\ thrown' = thrown \cup { <<o, now - heard[o], FALSE, TRUE>> : o \in LiveAt(t) }
+            /\ UNCHANGED <<kept, promised>>
+       ELSE /\ IF ~OnlyResponses /\ old # {} THEN GiveWay(t, old, FALSE, TRUE) ELSE UNCHANGED <<heard, kept, promised, thrown>>
+            /\ UNCHANGED live
+    /\ UNCHANGED <<now, bound, robbed>>
 
 \* the same request when it may not have a place: ignored, or denied
 Refuse(t) ==
@@ -139,6 +168,9 @@ Spec == Init /\ [][Next]_vars
 TypeOK == live \subseteq Tokens /\ DOMAIN heard = live
 NeverTooMany == Cardinality(live) <= Slots
 OneEach == \A c \in Clients : Cardinality(Holder(c)) <= 1
+\* the server never has two connections, nor two handshakes, for one address
+OneForAddress == /\ \A s, t \in live : At(s) = At(t) => s = t
+                 /\ \A s, t \in DOMAIN asked : At(s) = At(t) => s = t
 HeardKeeps == \A x \in thrown : x[2] >= Silence
 ProvenOnly == \A x \in thrown : x[3]
 FreshTakes == \A x \in thrown : x[4]

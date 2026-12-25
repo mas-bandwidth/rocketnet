@@ -91,7 +91,8 @@ static_assert( sizeof( struct rocketnet_encryption_mapping_control_t ) == 32, "t
     X( integrity_failures, uint64_t integrity_failures ) /* sealed packets that did not open under either key; ROCKETNET_INTEGRITY_LIMIT tears the mapping down */ \
     X( probe_update, uint64_t probe_update ) /* the server update a small probe or confirm was last opened in: one per mapping per update (proofs/tla/RNPathProbe.tla OneReplyPerUpdate) */ \
     X( probe_large_update, uint64_t probe_large_update ) /* the server update a large probe was last opened in: one per mapping per update (proofs/tla/RNPathProbe.tla OneReplyPerUpdate) */ \
-    X( packet_bytes, int packet_bytes ) /* the connection's packet size: from its connection response, raised only by the client's confirm, never lowered (proofs/tla/RNPathProbe.tla ServerRecvConfirm) */
+    X( packet_bytes, int packet_bytes ) /* the connection's packet size: from its connection response, raised only by the client's confirm, never lowered (proofs/tla/RNPathProbe.tla ServerRecvConfirm) */ \
+    X( beside, int beside ) /* the mapping that waits beside this one at its address, or -1 (rocketnet_encryption_map_add_beside) */
 
 struct rocketnet_encryption_mapping_t
 {
@@ -124,6 +125,19 @@ int rocketnet_encryption_map_full( const struct rocketnet_encryption_map_t * map
 int rocketnet_encryption_map_add( struct rocketnet_encryption_map_t * map,
                                   const struct rocketnet_address_t * address,
                                   rocketnet_time_t handshake_deadline );
+
+// A second mapping for the address of mapping index, which has none beside it
+// yet: a handshake that waits while the connection it is to replace still
+// lives (proofs/tla/RNTakeover.tla Request). It holds a slot of the table as
+// any mapping does and next yields it, but find keeps answering index until
+// that one is removed, and from then on the second. Returns the second's
+// index, or -1 when the table is full.
+
+int rocketnet_encryption_map_add_beside( struct rocketnet_encryption_map_t * map, int index, rocketnet_time_t handshake_deadline );
+
+// the mapping that waits beside index, or -1
+
+int rocketnet_encryption_map_beside( const struct rocketnet_encryption_map_t * map, int index );
 
 // the cold payload for an index returned by find or add
 

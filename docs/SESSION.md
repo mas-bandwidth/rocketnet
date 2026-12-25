@@ -20,8 +20,9 @@ Both refusals are silent: the server sends no denial, so the refused client
 reports a handshake timeout after the token's `timeout_seconds`.
 `rocketnet_server_set_takeover` changes the second: a client with a fresh token takes
 the place of its own old connection once that has been silent for the time you
-set, on a full server too. It must come from another address or port than the old
-connection's, as a client with a new socket does.
+set, on a full server too, from any address, its old one included. Until it has proven
+that token's keys the old connection stays as it is, and one packet of that connection
+keeps it.
 
 The session keys derive from the token keys, fresh endpoint ephemeral keys and
 the connection salt. Handshake secrets are wiped when their lifetime ends.
