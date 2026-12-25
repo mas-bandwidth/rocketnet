@@ -7,17 +7,22 @@
 #include <cstring>
 #include <new>
 
+// How many incoming packets are kept between two updates of the client. Raise it for a server that sends a burst of more
+// than this in one tick: what does not fit is lost, as on a full link
+
+#ifndef ROCKETNET_BROWSER_INCOMING_PACKETS
+#define ROCKETNET_BROWSER_INCOMING_PACKETS 128
+#endif // #ifndef ROCKETNET_BROWSER_INCOMING_PACKETS
+
 namespace
 {
-    constexpr int queue_capacity = 128;
-
     struct Datagram
     {
         int size;
         uint8_t data[ROCKETNET_RECEIVE_CEILING];
     };
 
-    struct Queue
+    template <int queue_capacity> struct Queue
     {
         Datagram packets[queue_capacity];
         int head = 0;
@@ -62,8 +67,8 @@ namespace
 
 struct rn_browser_transport_t
 {
-    Queue incoming;
-    Queue outgoing;
+    Queue<ROCKETNET_BROWSER_INCOMING_PACKETS> incoming;
+    Queue<128> outgoing;
     rocketnet_address_t server{};
     uint64_t send_failures = 0;
     bool attached = false;
