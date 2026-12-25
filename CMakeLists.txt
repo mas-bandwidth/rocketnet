@@ -5,10 +5,10 @@ cmake_minimum_required(VERSION 3.20)
 if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum supported macOS version" FORCE)
 endif()
-# CMake's VERSION holds numbers only, so it is the 1.8.0 of v1.8.0;
+# CMake's VERSION holds numbers only, so it is the 1.9.0 of v1.9.0;
 # the release label, prerelease included, is ROCKETNET_VERSION_STRING below,
 # read from sdk/rocketnet.h, and the installed package carries both.
-project(rocketnet VERSION 1.8.0 LANGUAGES C CXX)
+project(rocketnet VERSION 1.9.0 LANGUAGES C CXX)
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/sdk/rocketnet.h" ROCKETNET_VERSION_FULL_LINE
     REGEX "^ *#define ROCKETNET_VERSION_FULL +\"v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?\"$")
 list(LENGTH ROCKETNET_VERSION_FULL_LINE ROCKETNET_VERSION_FULL_COUNT)
@@ -46,6 +46,7 @@ option(ROCKETNET_BUILD_SHARED "Build the shared libraries (rocketnet_shared and 
 option(ROCKETNET_BUILD_DEV_LIBRARIES "Build the build-tree development libraries (rocketnet_dev and rocketnet_shared_dev)" ON)
 option(ROCKETNET_FIXED_POINT "Use Q32.32 seconds and Q48.16 rates throughout the SDK" OFF)
 option(ROCKETNET_BUILD_BROWSER_ECHO "Build the native browser echo fixture" OFF)
+option(ROCKETNET_BUILD_GATEWAY "Build the browser gateway's core and its tests (gateway/README.md, Linux)" OFF)
 set(rocketnet_float_harnesses ${ROCKETNET_TOP_LEVEL})
 if(ROCKETNET_FIXED_POINT)
     set(rocketnet_float_harnesses OFF)
@@ -646,6 +647,9 @@ endif()
 if(ROCKETNET_BUILD_BROWSER_ECHO)
     add_executable(rn_echo proxy/test/echo.cpp)
     target_link_libraries(rn_echo PRIVATE rocketnet_dev)
+endif()
+if(ROCKETNET_BUILD_GATEWAY)
+    add_subdirectory(gateway)
 endif()
 if(ROCKETNET_BUILD_EXAMPLES)
     add_executable(client tests/client_server/client.c)
@@ -1658,8 +1662,8 @@ endif()
 configure_package_config_file(cmake/RocketNetConfig.cmake.in
     "${CMAKE_CURRENT_BINARY_DIR}/RocketNetConfig.cmake"
     INSTALL_DESTINATION ${ROCKETNET_PACKAGE_DIR})
-# find_package compares numbers, so the package version is 1.8.0; the label
-# v1.8.0 rides beside it as RocketNet_VERSION_STRING; the prerelease string
+# find_package compares numbers, so the package version is 1.9.0; the label
+# v1.9.0 rides beside it as RocketNet_VERSION_STRING; the prerelease string
 # is empty for this release (cmake/RocketNetConfig.cmake.in).
 write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/RocketNetConfigVersion.cmake"
     VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
