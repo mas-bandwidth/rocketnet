@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the unit cases that judge bytes and need no socket, one process per
-# case, under an optional runner: the standard's byte vectors
+# case and eight at a time (BYTE_CASE_JOBS), under an optional runner: the standard's byte vectors
 # (tests/test_unit_standard_*.cpp, tests/test_unit_connect_token_vectors.cpp)
 # and the XDP filter compiled as host C (tests/xdp_host/,
 # tests/test_unit_xdp_filter_host.cpp). The per-commit big-endian leg in
@@ -126,17 +126,27 @@ if [ "$missing" != 0 ]; then
     exit 1
 fi
 
+# Side by side, for an emulated case takes most of a second to start. A case
+# that did not run leaves no .ok, and counts as failed.
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+printf '%s\n' $vectors $filter | xargs -n 1 -P "${BYTE_CASE_JOBS:-8}" bash -c '
+    work="$1"; shift
+    name="${!#}"
+    if "${@:1:$#-1}" --run "$name" > "$work/$name.out" 2>&1; then
+        touch "$work/$name.ok"
+    fi' _ "$work" "$@" "$binary"
+
 failed=0
 count=0
 for name in $vectors $filter; do
     count=$((count + 1))
-    if ! "$@" "$binary" --run "$name" > case.out 2>&1; then
+    if [ ! -e "$work/$name.ok" ]; then
         echo "check failed: $name"
-        cat case.out
+        cat "$work/$name.out" 2>/dev/null || echo "it did not run"
         failed=$((failed + 1))
     fi
 done
-rm -f case.out
 
 echo "byte cases: $count run, $failed failed ($nv vector, $nf XDP filter)"
 if [ "$failed" != 0 ] || [ "$count" != $((nv + nf)) ] || [ "$count" = 0 ]; then
