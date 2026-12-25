@@ -46,8 +46,9 @@ v1.8.0 and v1.7.2 talk to each other in every direction.
 - The game holds a player's place, not the browser: a place lasts while the
   server sends that client keep-alives, payloads or acks, and the transport
   choices of one grant share one place.
-- A datagram the browser refuses, or one too large for the path, is a lost packet
-  and no longer ends the session. `edge.refused` counts them.
+- In a browser that can open its datagram stream again (`datagrams.createWritable`),
+  a datagram it refuses, or one too large for the path, is a lost packet and no
+  longer ends the session. In others it still does. `edge.refused` counts them.
 - WebTransport's first packets are 1,200 bytes. A path that loses larger ones never
   opened a connection before.
 
