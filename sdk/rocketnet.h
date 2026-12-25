@@ -4372,7 +4372,9 @@ ROCKETNET_EXPORT void rocketnet_server_set_ack_of_ack( struct rocketnet_server_t
 /// on that for silence_milliseconds. The old connection ends as TIMED_OUT, and
 /// the freed slot goes to nobody else while the handshake lasts. A connection
 /// that is heard keeps its place, and a token that has connected before cannot
-/// take one.
+/// take one. The new connection must come from another address or port: a
+/// request from the old connection's own waits for its timeout, as without
+/// takeover. A client that opens a new socket has a new port.
 ///
 /// Off by default. Holds for the running server and after a restart. Thread:
 /// the caller owns the server one thread at a time.

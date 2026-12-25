@@ -28,7 +28,9 @@ v1.8.0 and v1.7.2 talk to each other in every direction.
   `rocketnet_server_set_takeover( server, silence_milliseconds )` lets a client
   with a fresh token for the same client id take the place of its old connection
   once that has been silent for so long, on a full server too. A connection that
-  is heard is never thrown out ([Sessions](SESSION.md)).
+  is heard is never thrown out ([Sessions](SESSION.md)). The client must come from
+  another address or port than before, as one that opens a new socket does. One
+  that binds a fixed port still waits for the timeout.
 - **Tell your own drops from the path's.** `rocketnet_conditions_t` ends with
   `unreliable_over_budget`, the unreliable messages the connection's own send
   budget dropped, and, on the client, `newest_received`.
