@@ -1,0 +1,3 @@
+---- MODULE MCQuicConnections ----
+EXTENDS QuicConnections
+====

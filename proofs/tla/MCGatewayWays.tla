@@ -1,0 +1,3 @@
+---- MODULE MCGatewayWays ----
+EXTENDS GatewayWays
+====
