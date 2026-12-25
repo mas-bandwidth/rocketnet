@@ -999,9 +999,24 @@ static void guard_check( rocketnet_server_transport_t * server, control_fixture_
     CHECK( f->aborts == 0 );
 }
 
+// The guards hold with the pass over the clients too (rocketnet_server_set_parallel_for),
+// which looks at a batch before each entry is checked: every case runs both ways.
+
+static bool guard_with_pass = false;
+
+static void guard_parallel_for( void *, rocketnet_parallel_task_function_t task, void * task_context, int count )
+{
+    task( task_context, 0, count );
+}
+
 static rocketnet_server_transport_t * guard_server( control_fixture_t * f, rocketnet_server_transport_io_operations_t * operations, bool staged )
 {
     auto * server = make_server( f, operations, 1, staged );
+    if ( guard_with_pass )
+    {
+        rocketnet_server_transport_set_parallel_for( server, guard_parallel_for, NULL );
+        CHECK( rocketnet_server_transport_passes_clients( server ) );
+    }
 
     // client 0's keep-alive is not due, so the requests' responses are the only sends
 
@@ -2192,8 +2207,13 @@ int main( int argc, char ** argv )
     test_staged_link_address_taught_at_view_zero();
     test_staged_refused_response_is_counted();
     test_deferred_accept_reads_only_this_batch();
-    test_staged_receive_guards();
-    test_unstaged_receive_guards();
+    for ( const bool with_pass : { false, true } )
+    {
+        guard_with_pass = with_pass;
+        test_staged_receive_guards();
+        test_unstaged_receive_guards();
+    }
+    guard_with_pass = false;
     test_staged_malformed_flood_takes_no_lookup();
     test_sweep_full_pass_keeps_its_start();
     test_sweep_each_client_once_per_round();

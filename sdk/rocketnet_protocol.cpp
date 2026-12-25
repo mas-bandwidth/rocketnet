@@ -224,7 +224,7 @@ int rocketnet_write_sealed_payload_in_place( uint8_t * wire_start,
     rocketnet_sequence_nonce( nonce, sequence );
 
     ROCKETNET_CRYPTO_TALLY( aead_seal );
-    rocketnet_aead_seal( p, p, (size_t) ( ack_block_bytes + payload_bytes ), associated_data, (size_t) associated_data_bytes, nonce, key );
+    rocketnet_aead_seal( p, p, (size_t) ack_block_bytes + (size_t) payload_bytes, associated_data, (size_t) associated_data_bytes, nonce, key );
 
     return (int) ( p - wire_start ) + ack_block_bytes + payload_bytes + ROCKETNET_PACKET_TAG_BYTES;
 }

@@ -85,7 +85,6 @@ clang-tidy	sdk/rocketnet_network_simulator.cpp	cert-err33-c	ebdc4481cbec8f8f
 clang-tidy	sdk/rocketnet_platform.cpp	cert-err33-c	e4b72b7b4e121787
 clang-tidy	sdk/rocketnet_protocol.cpp	bugprone-branch-clone	6a4ea71ffd39b752
 clang-tidy	sdk/rocketnet_protocol.cpp	bugprone-branch-clone	c4792778c82c8b71
-clang-tidy	sdk/rocketnet_protocol.cpp	bugprone-misplaced-widening-cast	97cac168f3d08eda
 clang-tidy	sdk/rocketnet_protocol.h	bugprone-macro-parentheses	4f48cc4afaa443a5
 clang-tidy	sdk/rocketnet_protocol.h	bugprone-macro-parentheses	8f32cc4b5dbc870c
 clang-tidy	sdk/rocketnet_protocol.h	bugprone-macro-parentheses	9b020571ef072691
@@ -114,7 +113,6 @@ clang-tidy	sdk/rocketnet_server_transport.cpp	bugprone-implicit-widening-of-mult
 clang-tidy	sdk/rocketnet_server_transport.cpp	bugprone-implicit-widening-of-multiplication-result	366328e98ab12524
 clang-tidy	sdk/rocketnet_server_transport.cpp	bugprone-implicit-widening-of-multiplication-result	3d6ef7bf2973bcd2
 clang-tidy	sdk/rocketnet_server_transport.cpp	bugprone-implicit-widening-of-multiplication-result	577252d24f29c3f9
-clang-tidy	sdk/rocketnet_server_transport.cpp	bugprone-implicit-widening-of-multiplication-result	a6899983245b1b24
 clang-tidy	sdk/rocketnet_server_transport.cpp	bugprone-implicit-widening-of-multiplication-result	a95af54e0052e31a
 clang-tidy	sdk/rocketnet_server_transport.cpp	bugprone-implicit-widening-of-multiplication-result	b846510c965c9b0f
 clang-tidy	sdk/rocketnet_server_transport.cpp	bugprone-implicit-widening-of-multiplication-result	c2998355ba4f6d30

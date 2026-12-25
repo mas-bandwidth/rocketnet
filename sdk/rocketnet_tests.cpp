@@ -3752,7 +3752,7 @@ void rocketnet_test_takeover_everybody()
     const auto ask = [&]( int life, int i, rocketnet_time_t time )
     {
         char text[64];
-        snprintf( text, sizeof( text ), "198.51.100.%d:%d", 60 + i, 1000 + life );
+        (void) snprintf( text, sizeof( text ), "198.51.100.%d:%d", 60 + i, 1000 + life );
         rocketnet_check( rocketnet_address_parse( &address[life][i], text ) );
         uint8_t request[ROCKETNET_CONNECTION_REQUEST_WIRE_BYTES];
         rocketnet_test_build_request( request, 0xAAAA0000 + (uint64_t) i, rocketnet_test_salt );
@@ -3844,7 +3844,7 @@ void rocketnet_test_takeover_walk()
         for ( int k = 0; k < Each; k++ )
         {
             char text[64];
-            snprintf( text, sizeof( text ), "198.51.100.%d:%d", 60 + c, 1000 + k );
+            (void) snprintf( text, sizeof( text ), "198.51.100.%d:%d", 60 + c, 1000 + k );
             rocketnet_check( rocketnet_address_parse( &tokens[c][k].address, text ) );
             rocketnet_test_build_request( tokens[c][k].request, client_id( c ), rocketnet_test_salt );
         }

@@ -4752,7 +4752,7 @@ static void rocketnet_server_open_packets( struct rocketnet_server_transport_t *
         }
 
         open->owner_generation = rocketnet_encryption_map_owner_generation( protocol->encryption_map, open->mapping_index );
-        open->opened = server_transport->payload_storage + server_transport->open_num_slots++ * ROCKETNET_SERVER_PAYLOAD_SLOT_BYTES;
+        open->opened = server_transport->payload_storage + (size_t) server_transport->open_num_slots++ * ROCKETNET_SERVER_PAYLOAD_SLOT_BYTES;
 
         if ( server_transport->open_first[client_index] < 0 )
         {
@@ -4806,7 +4806,7 @@ static void rocketnet_server_receive_one( struct rocketnet_server_transport_t * 
     const int next_slot = server_transport->parallel_for ? server_transport->open_num_slots : server_transport->payloads.num_payloads;
     const bool payload_slot_free = server_transport->payloads.num_payloads < batch_capacity && ( has_slot || next_slot < server_transport->payloads.capacity );
     uint8_t * opened = has_slot            ? open->opened
-                       : payload_slot_free ? server_transport->payload_storage + next_slot * ROCKETNET_SERVER_PAYLOAD_SLOT_BYTES
+                       : payload_slot_free ? server_transport->payload_storage + (size_t) next_slot * ROCKETNET_SERVER_PAYLOAD_SLOT_BYTES
                                            : payload_overflow;
     const uint8_t * payload = NULL;
     int payload_bytes = 0;
@@ -5084,7 +5084,10 @@ static void rocketnet_server_transport_update_receive_body( struct rocketnet_ser
                                                                                    : server_transport->payloads.capacity;
         if ( server_transport->parallel_for )
         {
-            rocketnet_server_open_packets( server_transport, received->from, received->packet_bytes, num_opens, [received]( int i )
+            // with nothing received, and with no view at all, the pass still runs: every client's timers are in it
+            const rocketnet_address_t * from = received ? received->from : NULL;
+            const int * packet_bytes = received ? received->packet_bytes : NULL;
+            rocketnet_server_open_packets( server_transport, from, packet_bytes, num_opens, [received]( int i )
                                            { return received->packet_data[i]; } );
         }
 
@@ -5147,7 +5150,7 @@ static void rocketnet_server_transport_update_receive_body( struct rocketnet_ser
         {
             rocketnet_server_open_packets( server_transport, receive_buffer->from, receive_buffer->packet_bytes, num_received,
                                            [receive_buffer]( int i )
-                                           { return (const uint8_t *) receive_buffer->data + i * ROCKETNET_RECEIVE_CEILING; } );
+                                           { return (const uint8_t *) receive_buffer->data + (size_t) i * ROCKETNET_RECEIVE_CEILING; } );
         }
 
         for ( int i = 0; i < num_received; i++ )
