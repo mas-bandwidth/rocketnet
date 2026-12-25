@@ -15,7 +15,9 @@ v1.8.0 and v1.7.2 talk to each other in every direction.
   it. The result is the same with any number of threads.
 - **Game threads that send no longer share counters.** Filling packets from many
   threads wrote the same four counters for every packet. Each thread now takes
-  numbers in shares of 32. Nothing to turn on.
+  numbers in shares of 32. Nothing to turn on. What a thread has left of its share
+  when the fill ends was counted and not used, so a fill that is nearly full is
+  refused slightly sooner: 48 threads got 64,315 of 65,536 packets.
 - **Your own carrier for some datagrams.** With the io_uring transport,
   `rocketnet_server_set_datagram_hooks` lets you put many clients' packets in
   one datagram to a relay on the same machine
