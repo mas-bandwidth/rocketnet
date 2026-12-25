@@ -4500,8 +4500,9 @@ struct rocketnet_server_datagram_hooks_t
 };
 
 /// Installs the hooks on a running server, which keeps a copy of the struct.
-/// The context must outlive the server's stop. Ends with the server's run: call
-/// it again after a restart.
+/// Network threads may call receive after rocketnet_server_stop has returned: the
+/// context must live until rocketnet_server_stopped returns true. Ends with the
+/// server's run: call it again after a restart.
 ///
 /// Thread: a main thread call, after rocketnet_server_start and before the
 /// first rocketnet_server_update.

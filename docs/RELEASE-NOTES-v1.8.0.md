@@ -20,6 +20,7 @@ v1.8.0 and v1.7.2 talk to each other in every direction.
   `rocketnet_server_set_datagram_hooks` lets you put many clients' packets in
   one datagram to a relay on the same machine
   ([Transports](TRANSPORTS.md#carrying-many-clients-packets-in-one-datagram)).
+  Keep the hooks' context until `rocketnet_server_stopped` returns true.
 
 ## For players on bad connections
 

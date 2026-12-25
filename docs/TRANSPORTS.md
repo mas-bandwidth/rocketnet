@@ -200,7 +200,9 @@ sees each finished datagram and may take it, `flush` sends what was taken, and
 Every packet stays sealed, and one that comes back from `receive` is checked
 like any other from that address. `receive` runs on a network thread, on bytes
 that anybody may have sent: accept a bundle only from your relay's own address
-and port, and check every length in it.
+and port, and check every length in it. It may still be called after
+`rocketnet_server_stop` has returned: keep the hooks' context until
+`rocketnet_server_stopped` returns true.
 
 ## The XDP receive filter
 
