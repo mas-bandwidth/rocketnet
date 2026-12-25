@@ -82,6 +82,8 @@ here, and on a row that matches no site. Its syntactic limits still apply.
 | sdk/rocketnet_allocator.cpp | rn_span_link | span_next | index links in the fixed array of Q descriptors (a descriptor index) |
 | sdk/rocketnet_ack.cpp | rocketnet_server_acks_apply_queued | next | index links in a fixed, bounded array (each client's received ack blocks chained by entry index through the one pending array, `rocketnet_server_ack_pending_t`; no pointers, no allocation) |
 | sdk/rocketnet_ack.cpp | rocketnet_server_acks_receive_block | next | index links in a fixed, bounded array (the append at a client's tail in the same pending array) |
+| gateway/core/packet_io.cpp | wait_in_core | next | index links in the fixed array of runs waiting for their socket's turn (the browser gateway) |
+| gateway/core/packet_io.cpp | hand_up_runs | next | the same array: a socket's runs in the order they came, and the free places |
 | sdk/rocketnet_message_server.cpp | rn_message_client_pass | next | index links in the fixed array of one batch's opened packets: a client's own, in the order they arrived |
 | sdk/rocketnet_server_protocol.cpp | rocketnet_server_protocol_pass_client | next | index links in the fixed array of one batch's opened packets: a client's own, in the order they arrived |
 | sdk/rocketnet_server_transport.cpp | rocketnet_server_pass_clients | next | index links in the fixed array of one batch's opened packets: a client's own, in the order they arrived |

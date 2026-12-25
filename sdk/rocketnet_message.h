@@ -202,6 +202,12 @@ uint64_t rn_message_payload_copy_count();
 
 int rocketnet_message_writer_finish( struct rocketnet_message_writer_t * writer );
 
+// the same, but a payload of one plain UNRELIABLE record leaves in the SINGLE form,
+// ROCKETNET_MESSAGE_RECORD_FIXED_BYTES shorter (standard/MESSAGES.md m2). Its message
+// moves to the payload root: a pointer into the payload is no longer good.
+
+int rocketnet_message_writer_finish_shortest( struct rocketnet_message_writer_t * writer );
+
 // the SINGLE form, zero copy. The caller writes the message at payload offset
 // 0 -- frame + payload_index, 16-aligned -- in place, then finish writes the
 // one form byte after it. single_capacity is the message room in a payload of

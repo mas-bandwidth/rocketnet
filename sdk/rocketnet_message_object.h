@@ -436,6 +436,10 @@ struct rn_message_object_t * rn_message_object_create( void * context, const str
 
 void rn_message_object_destroy( struct rn_message_object_t * object );
 
+// a plain UNRELIABLE message that travels alone leaves in the SINGLE form, three bytes shorter
+// (standard/MESSAGES.md m2). Every connection of the object, now and later
+void rn_message_object_set_short_messages( struct rn_message_object_t * object, bool enabled );
+
 // the update, RNSlots BeginUpdate to EndUpdate. ROCKETNET_OK, or
 // ROCKETNET_UPDATE_MESSAGE_NOT_RELEASED when a received message was held.
 int rn_message_object_update( struct rn_message_object_t * object, rocketnet_time_t time );

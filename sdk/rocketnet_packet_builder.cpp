@@ -578,7 +578,7 @@ int rn_packet_builder_write( struct rn_packet_builder_t * builder, struct rn_pac
 
         // proofs/tla/RNBuilderPlanLayout.tla Stop: an empty packet ends the call
 
-        const int payload_bytes = rocketnet_message_writer_finish( &writer );
+        const int payload_bytes = builder->region->short_messages ? rocketnet_message_writer_finish_shortest( &writer ) : rocketnet_message_writer_finish( &writer );
         if ( payload_bytes <= 0 )
         {
             break;                                              // an empty plan writes nothing (9.3)

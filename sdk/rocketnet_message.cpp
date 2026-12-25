@@ -412,6 +412,23 @@ int rocketnet_message_writer_finish( struct rocketnet_message_writer_t * writer 
     return writer->bytes + 1;
 }
 
+int rocketnet_message_writer_finish_shortest( struct rocketnet_message_writer_t * writer )
+{
+    rocketnet_assert( writer );
+
+    // one record of code 0 has a header of flags and a length, both of which the
+    // SINGLE form says by itself: the message moves to the payload root
+
+    if ( writer->records == 1 && writer->payload[0] == ROCKETNET_MESSAGE_CODE_UNRELIABLE )
+    {
+        const int bytes = writer->bytes - ROCKETNET_MESSAGE_RECORD_FIXED_BYTES;
+        memmove( writer->payload, writer->payload + ROCKETNET_MESSAGE_RECORD_FIXED_BYTES, (size_t) bytes );
+        return rocketnet_message_single_finish( writer->payload, writer->capacity, bytes );
+    }
+
+    return rocketnet_message_writer_finish( writer );
+}
+
 int rocketnet_message_single_capacity( int payload_capacity )
 {
     // SINGLE (standard/MESSAGES.md m3, m2): the form byte goes last, so the message is

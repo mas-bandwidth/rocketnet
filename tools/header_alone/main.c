@@ -548,6 +548,8 @@ int main( void )
 
     rocketnet_client_set_ack_of_ack( client, false );
     rocketnet_server_set_ack_of_ack( server, false );
+    rocketnet_client_set_short_messages( client, true );
+    rocketnet_server_set_short_messages( server, true );
     rocketnet_server_set_takeover( server, 500 );
     rocketnet_server_set_takeover( server, 0 );
     rocketnet_server_set_parallel_for( server, NULL, NULL );

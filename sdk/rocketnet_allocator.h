@@ -481,6 +481,7 @@ struct rn_region_t
     int32_t exhausted_reason;           // ROCKETNET_DISCONNECT_REASON_*: NONE, or MESSAGE_MEMORY_EXHAUSTED
 
     uint32_t send_room_armed;           // 1 until the send room watch reports a crossing, 1 again below half (rn_region_send_room_watch)
+    uint32_t short_messages;            // 1: a packet of one plain message leaves in the SINGLE form (rn_message_object_set_short_messages). Kept across connections
 
     uint64_t held_key_a;                // the held index's home key (rn_held_home): drawn at every carve, never logged or sent
     uint64_t held_key_b;

@@ -5504,6 +5504,105 @@ static void test_public_takeover()
 }
 REGISTER_UNIT_TEST( test_public_takeover );
 
+// rocketnet_client_set_short_messages and rocketnet_server_set_short_messages through the
+// public calls: a packet of one plain message is three bytes shorter each way and says the
+// same, on this connection and the next. Any other packet is as long as before.
+
+struct short_messages_bytes_t
+{
+    uint64_t up, down;
+};
+
+static short_messages_bytes_t short_messages_turn( lifecycle_world_t * world, enum rocketnet_reliability_t reliability, int count )
+{
+    rocketnet_client_t * client = world->clients[0];
+    const int slot = rocketnet_client_index( client );
+    for ( int i = 0; i < 6; ++i )
+    {
+        lifecycle_pump( world );                        // nothing owed: what is sent next is all there is
+    }
+    while ( rocketnet_client_receive_messages( client ) != NULL || rocketnet_server_receive_messages( world->server ) != NULL )
+    {
+    }
+
+    for ( int i = 0; i < count; ++i )
+    {
+        uint8_t * up = rocketnet_client_start_message( client, 0, reliability, 5 );
+        check( up != NULL );
+        memset( up, 0x40 + i, 5 );
+        check( rocketnet_client_finish_message( client, 5 ) != 0 );
+        uint8_t * down = rocketnet_server_start_message( world->server, (uint64_t) slot, 0, reliability, 7 );
+        check( down != NULL );
+        memset( down, 0x50 + i, 7 );
+        check( rocketnet_server_finish_message( world->server, 7 ) != 0 );
+    }
+
+    const struct rocketnet_client_stats_t before = rn_client_stats_of( client );
+    rocketnet_client_send_packets( client );
+    rocketnet_server_send_packets( world->server );
+    int heard_up = 0, heard_down = 0;
+    short_messages_bytes_t bytes = {};
+    bytes.up = rn_client_stats_of( client ).bytes_sent - before.bytes_sent;
+    rocketnet_client_update( client, world->time );
+    bytes.down = rn_client_stats_of( client ).bytes_received - before.bytes_received;
+    rocketnet_server_update( world->server, world->time );
+    while ( const struct rocketnet_message_batch_t * batch = rocketnet_client_receive_messages( client ) )
+    {
+        for ( int i = 0; i < batch->num_messages; ++i, ++heard_down )
+        {
+            check( batch->bytes[i] == 7 && batch->data[i][0] == 0x50 + heard_down && batch->data[i][6] == 0x50 + heard_down );
+        }
+    }
+    while ( const struct rocketnet_message_batch_t * batch = rocketnet_server_receive_messages( world->server ) )
+    {
+        for ( int i = 0; i < batch->num_messages; ++i, ++heard_up )
+        {
+            check( batch->bytes[i] == 5 && batch->data[i][0] == 0x40 + heard_up && batch->data[i][4] == 0x40 + heard_up );
+        }
+    }
+    check( heard_up == count && heard_down == count );
+    return bytes;
+}
+
+static void test_public_short_messages()
+{
+    lifecycle_world_t world;
+    lifecycle_world_create( &world, 1, 1 );
+    lifecycle_connect( &world, 0, 1 );
+
+    const short_messages_bytes_t one = short_messages_turn( &world, ROCKETNET_RELIABILITY_UNRELIABLE, 1 );
+    const short_messages_bytes_t two = short_messages_turn( &world, ROCKETNET_RELIABILITY_UNRELIABLE, 2 );
+    const short_messages_bytes_t sequenced = short_messages_turn( &world, ROCKETNET_RELIABILITY_UNRELIABLE_SEQUENCED, 1 );
+
+    // one end alone, for the ends need not agree
+    rocketnet_client_set_short_messages( world.clients[0], true );
+    short_messages_bytes_t now = short_messages_turn( &world, ROCKETNET_RELIABILITY_UNRELIABLE, 1 );
+    check( now.up == one.up - 3 && now.down == one.down );
+    rocketnet_server_set_short_messages( world.server, true );
+
+    for ( int connection = 0; connection < 2; ++connection )
+    {
+        now = short_messages_turn( &world, ROCKETNET_RELIABILITY_UNRELIABLE, 1 );
+        check( now.up == one.up - 3 && now.down == one.down - 3 );
+        now = short_messages_turn( &world, ROCKETNET_RELIABILITY_UNRELIABLE, 2 );
+        check( now.up == two.up && now.down == two.down );
+        now = short_messages_turn( &world, ROCKETNET_RELIABILITY_UNRELIABLE_SEQUENCED, 1 );
+        check( now.up == sequenced.up && now.down == sequenced.down );
+        if ( connection == 0 )
+        {
+            lifecycle_disconnect( &world, 0 );
+            lifecycle_connect( &world, 0, 2 );
+        }
+    }
+
+    rocketnet_client_set_short_messages( world.clients[0], false );
+    rocketnet_server_set_short_messages( world.server, false );
+    now = short_messages_turn( &world, ROCKETNET_RELIABILITY_UNRELIABLE, 1 );
+    check( now.up == one.up && now.down == one.down );
+    lifecycle_world_destroy( &world );
+}
+REGISTER_UNIT_TEST( test_public_short_messages );
+
 // rocketnet_conditions_t's two newest fields: what the connection's own send
 // budget dropped, which is no loss of the path's, and the newest packet the
 // client has from the server. A caller built before them passes a smaller size,

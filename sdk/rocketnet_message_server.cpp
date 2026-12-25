@@ -675,7 +675,7 @@ static void rn_message_flush_unreliable( rn_message_object_t * object, int index
     const int records = build->writer.records;
     int admitted = 0;
     int failed_counter = ROCKETNET_COUNTER_MESSAGE_UNRELIABLE_SEND_FAILED;
-    const int bytes = rocketnet_message_writer_finish( &build->writer );
+    const int bytes = connection->region->short_messages ? rocketnet_message_writer_finish_shortest( &build->writer ) : rocketnet_message_writer_finish( &build->writer );
 
     if ( !discard && records > 0 && connection->send_budget_enabled )
     {
@@ -739,6 +739,14 @@ static void rn_message_flush_unreliable( rn_message_object_t * object, int index
     }
 
     memset( build, 0, sizeof( *build ) );
+}
+
+void rn_message_object_set_short_messages( struct rn_message_object_t * object, bool enabled )
+{
+    for ( int i = 0; i < object->num_connections; ++i )
+    {
+        object->connections[i].region->short_messages = enabled ? 1 : 0;
+    }
 }
 
 void rn_message_object_destroy( struct rn_message_object_t * object )

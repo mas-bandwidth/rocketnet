@@ -686,6 +686,7 @@ struct rn_client_head_t
     struct rocketnet_message_config_t message;
     uint32_t kbps;
     bool ack_of_ack;                                    // retained between connections
+    bool short_messages;                                // likewise
     uint64_t memory_budget_bytes;                       // ROCKETNET_CLIENT_MEMORY_BUDGET_BYTES as create read it; 0 is none
     int owns_block;                                     // 1: this struct and the block are one rocketnet_malloc
     uint8_t * block;                                    // the connection's memory, ROCKETNET_ALLOCATION_ALIGNMENT aligned
@@ -1821,6 +1822,7 @@ static enum rocketnet_status_t rn_client_connect( struct rocketnet_client_t * cl
     if ( client->connection )
     {
         rocketnet_client_transport_set_ack_of_ack( rocketnet_message_client_transport( client->connection ), client->ack_of_ack );
+        rn_message_object_set_short_messages( &client->connection->object, client->short_messages );
         return ROCKETNET_STATUS_OK;
     }
 
@@ -2503,6 +2505,20 @@ void rocketnet_client_set_ack_of_ack( struct rocketnet_client_t * client, bool e
     }
 }
 
+void rocketnet_client_set_short_messages( struct rocketnet_client_t * client, bool enabled )
+{
+    if ( !rocketnet_api_null_guard( client ) || !rn_client_reentry_guard( client, "rocketnet_client_set_short_messages" ) )
+    {
+        return;
+    }
+
+    client->short_messages = enabled;
+    if ( client->connection )
+    {
+        rn_message_object_set_short_messages( &client->connection->object, enabled );
+    }
+}
+
 void rocketnet_client_ack_stats( const struct rocketnet_client_t * client, struct rocketnet_ack_stats_t * stats )
 {
     if ( !rocketnet_api_null_guard( stats ) )
@@ -2625,6 +2641,7 @@ struct rocketnet_server_t
     struct rocketnet_message_config_t message;
     uint32_t kbps;
     bool ack_of_ack;                                    // retained between server runs
+    bool short_messages;                                // likewise
     int takeover_milliseconds;                          // likewise, 0 for off
     rocketnet_parallel_for_function_t parallel_for;            // retained between server runs
     void * parallel_for_context;
@@ -3385,6 +3402,7 @@ enum rocketnet_status_t rocketnet_server_start( struct rocketnet_server_t * serv
     if ( server->running )
     {
         rocketnet_server_transport_set_ack_of_ack( rn_server_transport( server ), server->ack_of_ack );
+        rn_message_object_set_short_messages( &rn_server( server )->object, server->short_messages );
         rocketnet_server_transport_set_takeover( rn_server_transport( server ), server->takeover_milliseconds );
         rocketnet_server_transport_set_parallel_for( rn_server_transport( server ), server->parallel_for, server->parallel_for_context );
         if ( server->one_thread_a_client )
@@ -4826,6 +4844,27 @@ void rocketnet_server_set_ack_of_ack( struct rocketnet_server_t * server, bool e
     if ( running )
     {
         rocketnet_server_transport_set_ack_of_ack( rocketnet_message_server_transport( running ), enabled );
+    }
+}
+
+void rocketnet_server_set_short_messages( struct rocketnet_server_t * server, bool enabled )
+{
+    if ( !rocketnet_api_null_guard( server ) )
+    {
+        return;
+    }
+
+    struct rocketnet_message_server_t * running = rn_server_sending( server );
+    rocketnet_fill_phase_main_scope_t phase( rn_server_fill_phase( running ) );
+    if ( !phase.entered || rn_server( server ) != running )
+    {
+        return;
+    }
+
+    server->short_messages = enabled;
+    if ( running )
+    {
+        rn_message_object_set_short_messages( &running->object, enabled );
     }
 }
 

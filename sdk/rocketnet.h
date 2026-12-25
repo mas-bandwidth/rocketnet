@@ -69,7 +69,7 @@
     /// The SDK version as text. Development builds use "dev" and 255 for each
     /// numeric component.
 
-    #define ROCKETNET_VERSION_FULL                         "v1.8.0"
+    #define ROCKETNET_VERSION_FULL                         "v1.9.0"
 
     /// The major component of the SDK version.
 
@@ -77,7 +77,7 @@
 
     /// The minor component of the SDK version.
 
-    #define ROCKETNET_VERSION_MINOR                        8
+    #define ROCKETNET_VERSION_MINOR                        9
 
     /// The patch component of the SDK version.
 
@@ -3458,6 +3458,19 @@ ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_client_set_send_kbps( struct 
 
 ROCKETNET_EXPORT void rocketnet_client_set_ack_of_ack( struct rocketnet_client_t * client, bool enabled );
 
+/// Sends a plain unreliable message that travels alone in three bytes less,
+/// the single form the standard has for it. Every RocketNet receiver reads both
+/// forms, so the server needs no setting. Reliable, sequenced and receipted
+/// messages, and several sent together, are as before. For this and future
+/// connections.
+/// Off by default.
+/// Thread: the caller owns the client one thread at a time.
+///
+/// @param client The client. NULL counts as API misuse.
+/// @param enabled True to send the shorter form.
+
+ROCKETNET_EXPORT void rocketnet_client_set_short_messages( struct rocketnet_client_t * client, bool enabled );
+
 /// Copies the client's outgoing ACK and resend counts. The counts are zero
 /// while disconnected. Thread: the caller owns the client one thread at a time.
 ///
@@ -4365,6 +4378,19 @@ ROCKETNET_EXPORT enum rocketnet_status_t rocketnet_server_set_send_kbps( struct 
 
 ROCKETNET_EXPORT void rocketnet_server_set_ack_of_ack( struct rocketnet_server_t * server, bool enabled );
 
+/// Sends a plain unreliable message that travels alone in three bytes less,
+/// the single form the standard has for it. Every RocketNet receiver reads both
+/// forms, so the clients need no setting. Reliable, sequenced and receipted
+/// messages, and several sent together, are as before. To every client, now
+/// and after a restart.
+/// Off by default.
+/// Thread: the caller owns the server one thread at a time.
+///
+/// @param server The server. NULL counts as API misuse.
+/// @param enabled True to send the shorter form.
+
+ROCKETNET_EXPORT void rocketnet_server_set_short_messages( struct rocketnet_server_t * server, bool enabled );
+
 /// Lets a client that lost its connection come back at once. Without this a
 /// client id is refused until its old connection has timed out, and on a full
 /// server so is everybody. With it, a client that proves a fresh token for the
@@ -4373,7 +4399,8 @@ ROCKETNET_EXPORT void rocketnet_server_set_ack_of_ack( struct rocketnet_server_t
 /// the freed slot goes to nobody else while the handshake lasts. A connection
 /// that is heard keeps its place, and a token that has connected before cannot
 /// take one. The new connection may come from any address and port, the old
-/// connection's own too.
+/// connection's own too. So a client id has to be one client's: whoever has a
+/// token for the same id can take the place when its owner falls silent.
 ///
 /// Off by default. Holds for the running server and after a restart. Thread:
 /// the caller owns the server one thread at a time.

@@ -19,7 +19,8 @@
 //              (rocketnet_server_set_parallel_for)
 //   how bit 1: the pass, and rocketnet_server_update_client, on threads of
 //              their own
-//   how bit 2: the server's update in its three calls
+//   how bit 2: the server's update in its three calls, and short messages
+//              both ways (rocketnet_server_set_short_messages)
 //   how bit 3: the honest client sends blocks too
 //   op bit 7 picks which of the two hostile clients acts, op & 15 what it does:
 //     0       a datagram of the input's own bytes, unsealed
@@ -688,6 +689,7 @@ static void fz_create( fz_world_t * w, uint8_t how )
     rocketnet_fuzz_require( w->server != NULL, "the server creates" );
     rocketnet_fuzz_require( rocketnet_server_start( w->server ) == ROCKETNET_STATUS_OK, "the server starts" );
     rocketnet_server_set_takeover( w->server, 500 );
+    rocketnet_server_set_short_messages( w->server, ( how & FZ_HOW_SPLIT ) != 0 );
     if ( ( how & FZ_HOW_PASS ) != 0 )
     {
         rocketnet_server_set_parallel_for( w->server, fz_run_slots, w );
@@ -709,6 +711,7 @@ static void fz_create( fz_world_t * w, uint8_t how )
     memcpy( client.packet_filter, fz_packet_filter, sizeof( client.packet_filter ) );
     w->honest = rocketnet_client_create( w, &client, &status );
     rocketnet_fuzz_require( w->honest != NULL, "the honest client creates" );
+    rocketnet_client_set_short_messages( w->honest, ( how & FZ_HOW_SPLIT ) != 0 );
     char text[ROCKETNET_MAX_CONNECT_TOKEN_STRING_BYTES];
     fz_make_token( text, FZ_HONEST_ID, w->tick );
     rocketnet_fuzz_require( rocketnet_client_connect( w->honest, text ) == ROCKETNET_STATUS_OK, "the honest client starts its connect" );

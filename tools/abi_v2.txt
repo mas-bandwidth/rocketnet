@@ -25,6 +25,7 @@ export rocketnet_client_required_memory
 export rocketnet_client_send_packets
 export rocketnet_client_set_ack_of_ack
 export rocketnet_client_set_send_kbps
+export rocketnet_client_set_short_messages
 export rocketnet_client_start_message
 export rocketnet_client_state
 export rocketnet_client_state_name
@@ -81,6 +82,7 @@ export rocketnet_server_set_ack_of_ack
 export rocketnet_server_set_parallel_for
 export rocketnet_server_set_datagram_hooks
 export rocketnet_server_set_send_kbps
+export rocketnet_server_set_short_messages
 export rocketnet_server_set_takeover
 export rocketnet_server_start
 export rocketnet_server_start_message
@@ -125,6 +127,7 @@ prototype rocketnet_client_required_memory size_t rocketnet_client_required_memo
 prototype rocketnet_client_send_packets void rocketnet_client_send_packets(struct rocketnet_client_t*)
 prototype rocketnet_client_set_ack_of_ack void rocketnet_client_set_ack_of_ack(struct rocketnet_client_t*, bool)
 prototype rocketnet_client_set_send_kbps enum rocketnet_status_t rocketnet_client_set_send_kbps(struct rocketnet_client_t*, int)
+prototype rocketnet_client_set_short_messages void rocketnet_client_set_short_messages(struct rocketnet_client_t*, bool)
 prototype rocketnet_client_start_message uint8_t*rocketnet_client_start_message(struct rocketnet_client_t*, int, enum rocketnet_reliability_t, int)
 prototype rocketnet_client_state enum rocketnet_client_state_t rocketnet_client_state(const struct rocketnet_client_t*)
 prototype rocketnet_client_state_name const char*rocketnet_client_state_name(enum rocketnet_client_state_t)
@@ -186,6 +189,7 @@ prototype rocketnet_server_set_ack_of_ack void rocketnet_server_set_ack_of_ack(s
 prototype rocketnet_server_set_parallel_for void rocketnet_server_set_parallel_for(struct rocketnet_server_t*, rocketnet_parallel_for_function_t, void*)
 prototype rocketnet_server_set_datagram_hooks bool rocketnet_server_set_datagram_hooks(struct rocketnet_server_t*, const struct rocketnet_server_datagram_hooks_t*, int)
 prototype rocketnet_server_set_send_kbps enum rocketnet_status_t rocketnet_server_set_send_kbps(struct rocketnet_server_t*, int, int)
+prototype rocketnet_server_set_short_messages void rocketnet_server_set_short_messages(struct rocketnet_server_t*, bool)
 prototype rocketnet_server_set_takeover void rocketnet_server_set_takeover(struct rocketnet_server_t*, int)
 prototype rocketnet_server_start enum rocketnet_status_t rocketnet_server_start(struct rocketnet_server_t*)
 prototype rocketnet_server_start_message uint8_t*rocketnet_server_start_message(struct rocketnet_server_t*, uint64_t, int, enum rocketnet_reliability_t, int)

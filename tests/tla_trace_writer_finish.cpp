@@ -21,7 +21,8 @@
 // staged one, runs with a send budget (Budgeted = TRUE): before a small
 // start the walk may lower the bucket to what pays a frame of the message's
 // own and not a packed one (the whole-frame form), or to less (no capacity),
-// and gives the bucket back after the start returns. Two writers are two
+// and gives the bucket back after the start returns. Seeds 2 and 3 modulo 4
+// send short messages (rocketnet_server_set_short_messages). Two writers are two
 // real threads, because a client's owner is named by a thread's id
 // (sdk/rocketnet_fill_phase.h); the walk hands one call at a time to one of
 // them and waits for it, so a seed is one order of whole calls. Each step is
@@ -583,6 +584,10 @@ static int trace_writer_finish( uint64_t seed, int steps, const char * out )
         return 1;
     }
     walk.object = &walk.server->object;
+
+    // half of the seeds, one of each transport's kind, seal a lone plain message in the SINGLE form,
+    // whose finish moves the message in the frame: the steps are the same
+    rn_message_object_set_short_messages( walk.object, seed % 4 >= 2 );
 
     struct rocketnet_server_transport_io_operations_t fake;
     memset( &fake, 0, sizeof( fake ) );

@@ -9128,6 +9128,7 @@ static const char * rocketnet_test_exports[] = {
     "rocketnet_client_receipts",
     "rocketnet_client_set_send_kbps",
     "rocketnet_client_set_ack_of_ack",
+    "rocketnet_client_set_short_messages",
     "rocketnet_client_ack_stats",
     "rocketnet_client_stats",
     "rocketnet_client_conditions",
@@ -9173,6 +9174,7 @@ static const char * rocketnet_test_exports[] = {
     "rocketnet_server_receipts",
     "rocketnet_server_set_send_kbps",
     "rocketnet_server_set_ack_of_ack",
+    "rocketnet_server_set_short_messages",
     "rocketnet_server_set_takeover",
     "rocketnet_server_set_parallel_for",
     "rocketnet_server_client_ack_stats",
@@ -9211,6 +9213,7 @@ static const char * rocketnet_test_public_null_case_exports[] = {
     "rocketnet_client_receipts",
     "rocketnet_client_set_send_kbps",
     "rocketnet_client_set_ack_of_ack",
+    "rocketnet_client_set_short_messages",
     "rocketnet_client_ack_stats",
     "rocketnet_client_stats",
     "rocketnet_client_conditions",
@@ -9254,6 +9257,7 @@ static const char * rocketnet_test_public_null_case_exports[] = {
     "rocketnet_server_receipts",
     "rocketnet_server_set_send_kbps",
     "rocketnet_server_set_ack_of_ack",
+    "rocketnet_server_set_short_messages",
     "rocketnet_server_set_takeover",
     "rocketnet_server_set_parallel_for",
     "rocketnet_server_client_ack_stats",
@@ -9719,6 +9723,7 @@ void rocketnet_test_public_api_null()
     RN_TEST_ONE_MISUSE( rocketnet_check( rocketnet_client_set_send_kbps( NULL, 1000 ) != ROCKETNET_STATUS_OK ) );
 
     RN_TEST_ONE_MISUSE( rocketnet_client_set_ack_of_ack( NULL, true ) );
+    RN_TEST_ONE_MISUSE( rocketnet_client_set_short_messages( NULL, true ) );
     {
         struct rocketnet_ack_stats_t stats;
         RN_TEST_ONE_MISUSE( rocketnet_client_ack_stats( NULL, NULL ) );
@@ -9803,6 +9808,7 @@ void rocketnet_test_public_api_null()
     RN_TEST_ONE_MISUSE( rocketnet_check( rocketnet_server_receive_messages( NULL ) == NULL ) );
     RN_TEST_ONE_MISUSE( rocketnet_check( rocketnet_server_receipts( NULL, 0, receipts, 2 ) == 0 ) );
     RN_TEST_ONE_MISUSE( rocketnet_server_set_ack_of_ack( NULL, true ) );
+    RN_TEST_ONE_MISUSE( rocketnet_server_set_short_messages( NULL, true ) );
     RN_TEST_ONE_MISUSE( rocketnet_server_set_takeover( NULL, 500 ) );
     RN_TEST_ONE_MISUSE( rocketnet_server_set_parallel_for( NULL, NULL, NULL ) );
     {
@@ -11337,6 +11343,64 @@ static void rocketnet_test_ack_connect( struct rocketnet_test_server_t * test,
     rocketnet_check( rocketnet_client_protocol_connect( client, token_data, ROCKETNET_TIME_SECONDS( 100 ), ROCKETNET_TEST_CREATE_TS ) );
 
     rocketnet_check( rocketnet_test_pump( test, client, -1, ROCKETNET_TIME_SECONDS( 5 ) ) == ROCKETNET_CLIENT_TRANSPORT_STATE_CONNECTED );
+}
+
+// a payload of one plain unreliable message leaves in the SINGLE form and reads as the same message; two records, or one
+// of another code, keep the RECORDS form to the byte
+
+void rocketnet_test_message_shortest_form()
+{
+    struct rocketnet_message_limits_t limits = {};
+    limits.enabled_codes = ( 1u << ROCKETNET_MESSAGE_CODE_UNRELIABLE ) | ( 1u << ROCKETNET_MESSAGE_CODE_UNRELIABLE_SEQUENCED );
+    limits.max_message_bytes = ROCKETNET_MESSAGE_SINGLE_BYTES;
+    limits.num_channels = 2;
+
+    uint8_t message[ROCKETNET_MESSAGE_SINGLE_BYTES];
+    for ( int i = 0; i < (int) sizeof( message ); i++ )
+    {
+        message[i] = (uint8_t) ( i * 7 + 1 );
+    }
+
+    const int sizes[] = { 1, 2, 3, 4, 100, ROCKETNET_MESSAGE_SINGLE_BYTES - ROCKETNET_MESSAGE_RECORD_FIXED_BYTES };
+    for ( int bytes : sizes )
+    {
+        for ( int kind = 0; kind < 3; kind++ )
+        {
+            if ( kind && bytes > 100 )
+            {
+                continue;
+            }
+            uint8_t payload[2][ROCKETNET_MAX_PACKET_PAYLOAD_BYTES];
+            int length[2];
+            for ( int form = 0; form < 2; form++ )
+            {
+                struct rocketnet_message_writer_t writer;
+                rocketnet_message_writer_begin( &writer, payload[form], ROCKETNET_MAX_PACKET_PAYLOAD_BYTES );
+                struct rocketnet_message_record_t record = {};
+                record.code = kind == 1 ? ROCKETNET_MESSAGE_CODE_UNRELIABLE_SEQUENCED : ROCKETNET_MESSAGE_CODE_UNRELIABLE;
+                record.data = message;
+                record.bytes = bytes;
+                rocketnet_check( rocketnet_message_writer_add( &writer, &record ) );
+                if ( kind == 2 )
+                {
+                    rocketnet_check( rocketnet_message_writer_add( &writer, &record ) );
+                }
+                length[form] = form ? rocketnet_message_writer_finish_shortest( &writer ) : rocketnet_message_writer_finish( &writer );
+            }
+            if ( kind )
+            {
+                rocketnet_check( length[0] == length[1] && memcmp( payload[0], payload[1], (size_t) length[0] ) == 0 );
+                continue;
+            }
+            rocketnet_check( length[1] == bytes + 1 && length[1] == length[0] - ROCKETNET_MESSAGE_RECORD_FIXED_BYTES );
+            struct rocketnet_message_reader_t reader;
+            struct rocketnet_message_record_t record;
+            rocketnet_check( rocketnet_message_reader_begin( &reader, payload[1], length[1], &limits ) == ROCKETNET_MESSAGE_VIOLATION_NONE );
+            rocketnet_check( rocketnet_message_reader_next( &reader, &record ) );
+            rocketnet_check( record.code == ROCKETNET_MESSAGE_CODE_UNRELIABLE && (int) record.bytes == bytes && memcmp( record.data, message, (size_t) bytes ) == 0 );
+            rocketnet_check( !rocketnet_message_reader_next( &reader, &record ) );
+        }
+    }
 }
 
 void rocketnet_test_ack_debt()
@@ -17447,6 +17511,7 @@ static const struct rocketnet_unit_test_t rocketnet_unit_tests[] = {
     { "test_ack_apply_skips_acked_range", rocketnet_test_ack_apply_skips_acked_range },
     { "test_ack_apply_counts_unknown_in_acked_run", rocketnet_test_ack_apply_counts_unknown_in_acked_run },
     { "test_ack_reconcile_u64max", rocketnet_test_ack_reconcile_u64max },
+    { "test_message_shortest_form", rocketnet_test_message_shortest_form },
     { "test_ack_debt", rocketnet_test_ack_debt },
     { "test_client_standalone_ack_stamps_send_clock", rocketnet_test_client_standalone_ack_stamps_send_clock },
     { "test_ack_non_elicitation", rocketnet_test_ack_non_elicitation },
