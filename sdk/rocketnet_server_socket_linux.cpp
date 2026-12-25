@@ -3459,8 +3459,8 @@ void rocketnet_server_socket_stop( rocketnet_server_socket_t * server_socket )
 // main owns every buffer and ring: what the workers received that main never
 // returned is counted RECEIVE_DROP_STOPPED. That is the unread tail, main's
 // buffer past its cursor, committed or not, the worker's own buffer when it had
-// moved on, and the frames still on the RX ring, those of the snapshot this call
-// takes. Main takes nothing after stop (rocketnet_server_socket_receive_packets),
+// moved on, and the frames on the RX ring at that time.
+// Main takes nothing after stop (rocketnet_server_socket_receive_packets),
 // so nothing is counted twice. The gso server's count is the same
 // (proofs/tla/RNGsoHandoff.tla StopCount).
 static void rocketnet_server_socket_count_stopped( rocketnet_server_socket_t * server_socket )
@@ -4535,9 +4535,10 @@ bool rocketnet_server_socket_test_stop_counts( const rocketnet_server_transport_
     rocketnet_server_socket_t * server = fixture->server;
     rocketnet_server_xdp_socket_t * socket = fixture->socket;
     server->state = ROCKETNET_SERVER_SOCKET_RUNNING;
-    int stand_in = 0;
-    socket->xdp_thread = (rocketnet_platform_thread_t *) &stand_in;     // stopped waits for the worker, and nothing here joins it
-    socket->xsk = (struct xsk_socket *) &stand_in;                      // the queue has a ring
+    int storage = 0;
+    void * stand_in = &storage;
+    socket->xdp_thread = static_cast<rocketnet_platform_thread_t *>( stand_in );     // stopped waits for the worker, and nothing here joins it
+    socket->xsk = static_cast<struct xsk_socket *>( stand_in );                      // the queue has a ring
 
     // the ring's indexes wrap; three frames are left on it
 
