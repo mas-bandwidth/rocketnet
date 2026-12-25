@@ -6,14 +6,14 @@ Planned work for RocketNet that is not on main. Work lands on main before new wo
 
 ## Contents
 
-- [Suspected defects not yet fixed](#suspected-defects-not-yet-fixed) (22)
-- [Investigations that need a quiet host](#investigations-that-need-a-quiet-host) (4)
+- [Suspected defects not yet fixed](#suspected-defects-not-yet-fixed) (21)
+- [Investigations that need a quiet host](#investigations-that-need-a-quiet-host) (5)
 - [Existing nightly proof debt](#existing-nightly-proof-debt) (6)
 - [Found while preparing v1.0.1](#found-while-preparing-v101) (23)
 - [Trace check: gaps the README declares](#trace-check-gaps-the-readme-declares) (9)
-- [Decisions](#decisions) (6)
-- [Found while landing and re-measuring the v1.1.x transport work](#found-while-landing-and-re-measuring-the-v11x-transport-work) (28)
-- [Found by the review before v1.2.0, not fixed for it](#found-by-the-review-before-v120-not-fixed-for-it) (88)
+- [Decisions](#decisions) (9)
+- [Found while landing and re-measuring the v1.1.x transport work](#found-while-landing-and-re-measuring-the-v11x-transport-work) (27)
+- [Found by the review before v1.2.0, not fixed for it](#found-by-the-review-before-v120-not-fixed-for-it) (86)
 
 ## Suspected defects not yet fixed
 
@@ -61,9 +61,9 @@ posix_hk_quiesce (tests/functional/posix_hard_killed_client.cpp) updates the cli
 
 From: v1.1.x CI review
 
-### rio destroy: free the stopped lanes when one lane is stuck
+### rio stop: a lane that never stops keeps the whole server
 
-rocketnet_server_rio_destroy returns before destroying any lane when one lane never reports stopped (a completion queue reported corrupt, or a send the kernel never completes). The lanes that did stop stay allocated until process exit. Measured as intended for this change: the leak is bounded and named. Fix: destroy every lane that reports stopped and leak only the stuck one, as the create rollback already does (rocketnet_server_rio_create_leaks), with a unit case that holds one lane's sends.
+A rio lane whose completion queue is corrupt, or whose send the kernel never completes, never reports stopped, so rocketnet_server_stopped never turns true and the server is kept, whole, until process exit. Checked on 2026-12-24: the item asked rocketnet_server_rio_destroy to free the lanes that did stop, but nothing in the library reaches it before every lane has stopped (rocketnet_server_destroy, rocketnet_server_transport_destroy and rocketnet_server_transport_io_close each refuse first), so that change alone frees nothing. What would help is a bounded stop: past a limit the stuck lane is abandoned whole, named and counted (as the create rollback does), and the transport reports stopped. The worker of that lane still runs, so everything it can reach must be the lane's own first: its view into lane 0, the allocator's context and the drop tallies. Needs the case in proofs/tla/RNRioWorker.tla and a Windows test that holds one lane's sends.
 
 From: Review of the rebuilt rio transport
 
@@ -139,12 +139,6 @@ A receive whose control area is truncated or malformed (GRO_CMSG_FAULTS) is take
 
 From: Review of the io_uring transport work
 
-### The io_uring receive re-arm spins on a kernel that refuses multishot
-
-A kernel that refuses multishot receive (Linux before 6.0) ends every arm at once; the worker arms again on its next pass without a bound, burning its core. The refusals are visible as RECEIVE_FAILED now (the receive module's ERRORS reach the drop totals). Bound the re-arms, back off, and name the kernel in the create log.
-
-From: Review of the io_uring transport work
-
 ### A transient ENOMEM at the io_uring availability probe turns io_uring off for the process
 
 rocketnet_server_uring_available (sdk/rocketnet_server_uring_linux.cpp, the probe near line 331) caches its answer for the life of the process and does not retry. A transient ENOMEM at the first probe's ring setup or buffer ring registration therefore leaves io_uring off until the process restarts: under auto the server runs gso, and the refusal is logged as a warning. Server create now retries ENOMEM within one budget (ROCKETNET_URING_SETUP_ENOMEM_RETRIES); decide whether the probe should share that retry, or not cache an ENOMEM answer, and test it with a planted refusal.
@@ -178,6 +172,12 @@ From: v1.0.1 review
 The XDP packet blaster, bare-metal XDP LAN runs and the zero-copy load_split series need a private 10G link between the XDP bench and a second 10G machine; today the XDP bench's only cabled port is its uplink.
 
 From: Requested, 2026-11-10; docs/runs/xdp-zero-copy.md
+
+### The planted violations run must not share a host with two-minute jobs
+
+The planted violations workflow (.github/workflows/planted-violations.yml) builds and runs whole suites under each plant. On 2026-12-24 it had run for more than 7 hours on a 16-thread runner host, with a load of 34 to 52, when it was cancelled; the four per-commit runners of that host ran jobs past their two-minute limit in the same hours. Give it a host, or hours, that no per-commit job uses.
+
+From: v1.8.0 release run
 
 ## Existing nightly proof debt
 
@@ -459,6 +459,24 @@ A session packet (keep-alive, payload, disconnect, ack) from a source with no se
 
 From: Hostile-input-cost round 1, item 3c
 
+### WebSockets of a whole class behind one address
+
+A page without WebTransport opens up to 64 WebSockets behind the game (gateway/web/edge.mjs), and the door takes 200 new connections a second from one address (gateway/door/limit.go). Thirty pages behind one school's address that all fall back in the same second use that up, and a neighbour's first request may be closed unread; the page then tries again. Open the first few at once and the rest a few milliseconds apart, and measure it with real browsers.
+
+From: v1.9.0 gateway review
+
+### A way for browsers behind proxies that break WebSockets
+
+The gateway has WebTransport and WebSockets. A grant already names a third handle (Grant.HTTP in gateway/door/grant.go), which no way uses. Decide whether HTTP polling is worth its cost, or take the handle out in a major version.
+
+From: v1.9.0 gateway
+
+### Five addresses can use up the gateway's new connections
+
+The door lets 1,000 new connections in a second and 200 from one address (gateway/door/limit.go), and holds 256 questions, 32 from one address (gateway/door/socket.go). A few addresses that take all they may leave little for anybody else, so hardly anybody new joins while they go on; who plays is not touched. When the turns run short, refuse first the addresses that already had some in this second, with a test in which five addresses flood and a sixth comes in.
+
+From: v1.9.0 gateway review
+
 ## Found while landing and re-measuring the v1.1.x transport work
 
 Known and not done after the transport work landed on main as v1.1.x point releases and was measured again from main (2026-11-13). Each says where it is and how it was found.
@@ -534,12 +552,6 @@ From: cold read of the v1.1.54 gso CI repair
 Since 2026-11-13 the gso drain counts the kernel's drops at a full queue socket (SO_RXQ_OVFL) in GSO_RECEIVE_DROPPED_OVERFLOW, so that row no longer aliases RECEIVE_DROPPED_FULL exactly (standard/TRANSPORT.md says so). io_uring keeps the same drops in its own URING_RECEIVE_DROPPED_SOCKET. A GSO_RECEIVE_DROPPED_SOCKET row would restore the alias and match io_uring; counter rows are ABI, so it waits for a release that may append rows.
 
 From: gso flood drops counted by no counter (W2-121); the existing row was chosen for the point release
-
-### The xdp server counts no RECEIVE_DROPPED_STOPPED
-
-The xdp operations table has no receive_drop_totals (sdk/rocketnet_driver_builtin.cpp, the NULL after xdp_begin_shutdown), so datagrams the xdp worker staged that main never took when the server stops are counted by no row, where gso and io_uring count them in RECEIVE_DROPPED_STOPPED. Since 2026-11-13 the xdp server uses the receive handoff (sdk/rocketnet_receive_handoff.h), so the count is the gso one: the tail's unread rest, main's buffer past its cursor, committed or not, and, when the worker moved on, the worker's buffer (rocketnet_server_gso_count_stopped), once the worker has exited. An expected-class counter, so it waits past the critical-and-high fix round.
-
-From: 2026-11-13 review round; low severity, moved off the fix round
 
 ### A counter for xdp receive calls that found the receive lock held
 
@@ -677,12 +689,6 @@ On XDP, rocketnet_server_socket_receive_packets (sdk/rocketnet_server_socket_lin
 
 From: Review before v1.2.0
 
-### IOCP stop can hang on a receive reposted after its owner's worker exited
-
-Any IOCP worker reposts a refused receive on the owning endpoint's socket (sdk/rocketnet_server_iocp_windows.cpp about 1684-1699), reading stopping (1184) before it raises pending and posts (1235-1237); each stopping worker cancels only its own endpoint's receives and exits when the global pending count reads 0 (1501-1516). A repost that lands after its owner's worker has exited is never cancelled: rocketnet_server_iocp_stopped never turns true, destroy refuses (3722-3726) and create's failure path waits with no bound (3027-3035). Very rare. The model hides it: RNIocpEndpoints.tla Retry (89-96) checks ~stopping and posts in one atomic step. Fix: raise pending before the stopping check, or have every stopping worker cancel every endpoint's receives; split Retry in the model with a reversed witness.
-
-From: Review before v1.2.0
-
 ### Send capacity is reported for frames the caller cannot take, so an overloaded frame walks every client
 
 send_capacity_available counts own frames and every queue's budget (sdk/rocketnet_server_transport.cpp about 1510-1528), more than the next start can take, so under overload the serial walk visits every client and is refused for each (sdk/rocketnet_message_server.cpp about 2073-2080, 2195, 2225): main thread work grows with the client count on exactly the frames that are already over. Report what the caller can take.
@@ -728,12 +734,6 @@ From: Review before v1.2.0
 ### XDP accepts sources the kernel stack drops as martian, and does not verify checksums on receive
 
 sdk/xdp/server_xdp.c has no source check, and userspace refuses only IPv4-mapped IPv6 (sdk/rocketnet_xdp_frame.h about 675, sdk/rocketnet_address.h about 65): 0.0.0.0/8, 127/8, 224/4, 255.255.255.255, the server's own address, ::, ::1, ff00::/8 and source port 0 reach the main thread and get replies. IPv4 header and UDP checksums are not verified on receive (rocketnet_xdp_frame_parse_vlan about 420-537). (The version nibble half is closed: the kernel program passes an IPv4 or IPv6 header whose version is not the ethertype's own, as the reader refuses it.) The socket transports get all of this from the kernel. Refuse these in the kernel program and check the sums.
-
-From: Review before v1.2.0
-
-### XDP: datagrams received and not handed to the main thread at stop are counted nowhere
-
-The XDP operations table passes NULL for receive_drop_totals (sdk/rocketnet_driver_builtin.cpp about 2523), the only feed of RECEIVE_DROPPED_STOPPED, so at stop (sdk/rocketnet_server_socket_linux.cpp about 4887-5285) the staged, ready, unread-tail (about 4761) and receive-ring datagrams are dropped uncounted. Every other rebuilt transport counts them. Feed the row, with a test that reads it by value. Separate from xdp-stop-abandoned-buffers, which is the send side.
 
 From: Review before v1.2.0
 
